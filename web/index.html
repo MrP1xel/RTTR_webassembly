@@ -32,6 +32,15 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
+form{margin:0}
+.field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
+.field label{font-size:14px;color:var(--muted)}
+input[type=text],input[type=password]{font:inherit;color:var(--ink);background:#0005;border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;width:100%}
+input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);outline-offset:1px;border-color:var(--gold)}
+.link{appearance:none;background:none;border:0;padding:0;min-height:0;color:var(--gold);text-decoration:underline;cursor:pointer;font:inherit;display:inline}
+.who{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
+.who strong{color:var(--ink)}
+#sync{position:fixed;top:8px;right:8px;max-width:min(360px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--err);color:var(--err);border-radius:6px;padding:6px 10px;font-size:13px}
 </style>
 </head>
 <body>
@@ -47,7 +56,27 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
       <progress id="progress" max="100" value="0"></progress>
     </div>
 
+    <div id="step-account" hidden>
+      <form id="login-form" autocomplete="on">
+        <p>Connectez-vous pour retrouver vos réglages, vos sauvegardes et vos replays, depuis n'importe quel navigateur.</p>
+        <div class="field">
+          <label for="login-name">Nom de joueur</label>
+          <input id="login-name" name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required minlength="3" maxlength="32">
+        </div>
+        <div class="field">
+          <label for="login-password">Mot de passe</label>
+          <input id="login-password" name="password" type="password" autocomplete="current-password" required>
+        </div>
+        <div class="row">
+          <button id="login" class="primary" type="submit" value="login">Se connecter</button>
+          <button id="register" type="submit" value="register">Créer un compte</button>
+        </div>
+      </form>
+      <p class="small" style="margin-top:16px">Ou <button id="guest" class="link" type="button">jouer sans compte</button> : réglages et sauvegardes restent alors dans ce navigateur seulement.</p>
+    </div>
+
     <div id="step-files" hidden>
+      <p class="who" id="who" hidden></p>
       <p>Le jeu a besoin des fichiers d'une installation originale de <strong>Settlers II Gold Edition</strong>.
         Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>).</p>
       <p class="small">Les fichiers sont copiés uniquement dans le stockage local de votre navigateur ; rien n'est envoyé.</p>
@@ -62,24 +91,29 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     <div id="status" role="status"></div>
   </div>
 </div>
+<div id="sync" role="status" hidden></div>
 
 <script>
 {
   const GAME_DIR = '/rttr/share/s25rttr/S2';
   const USER_DIR = '/home/web_user/.s25rttr';
   const REQUIRED = ['DATA/IO/IO.DAT', 'DATA/RESOURCE.DAT', 'GFX/PALETTE/PAL5.BBM'];
+  // Folders of the game's user directory that are not kept in the player's account (large, not needed elsewhere)
+  const NOT_SYNCED = /^(logs|screenshots)$/i;
 
   const $ = id => document.getElementById(id);
   const statusEl = $('status');
   const setStatus = (msg, isError) => { statusEl.textContent = msg || ''; statusEl.classList.toggle('error', !!isError); };
   const show = (id, visible) => { $(id).hidden = !visible; };
+  const syncfs = populate => new Promise((resolve, reject) => FS.syncfs(populate, err => err ? reject(err) : resolve()));
 
-  let syncing = false;
-  const persist = () => {
-    if (syncing || !window.FS) return;
-    syncing = true;
-    FS.syncfs(false, err => { syncing = false; if (err) console.warn('Sauvegarde impossible', err); });
-  };
+  // ---- State --------------------------------------------------------------------------------------------------------
+  let accounts = {available: false, signup: false};  // Does the server keep player accounts (serve.py)?
+  let mode = null;        // 'user' (signed in: data on the server), 'guest' (data in this browser) or null (not chosen)
+  let userName = null;
+  let runtimeReady = false;
+  let started = false;
+
   const fileExists = p => { try { FS.stat(p); return true; } catch (e) { return false; } };
   const hasGameFiles = () => REQUIRED.every(p => fileExists(GAME_DIR + '/' + p));
   const rmTree = path => {
@@ -89,12 +123,231 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
       if (FS.isDir(FS.stat(full).mode)) { rmTree(full); FS.rmdir(full); } else FS.unlink(full);
     }
   };
+  const writeTree = (target, data) => {
+    FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
+    FS.writeFile(target, data);
+  };
   const updateFilesStep = () => {
     const ok = hasGameFiles();
     show('play', ok); show('forget', ok);
-    if (ok) setStatus('Fichiers de Settlers II trouvés. Prêt à jouer.');
+    if (ok && !statusEl.classList.contains('error')) setStatus('Fichiers de Settlers II trouvés. Prêt à jouer.');
   };
 
+  // Show the steps matching the current state: account choice first, then the Settlers II files and "Play"
+  function refreshSteps() {
+    if (started) return;
+    show('step-account', accounts.available && !mode);
+    show('register', accounts.signup);
+    show('step-files', runtimeReady && !!mode);
+    const who = $('who');
+    who.replaceChildren();
+    if (mode === 'user') {
+      const name = document.createElement('strong');
+      name.textContent = userName;
+      who.append('Connecté : ', name, ' — réglages et sauvegardes enregistrés sur le serveur.');
+      who.append(linkButton('Se déconnecter', logout));
+    } else if (mode === 'guest' && accounts.available) {
+      who.append('Mode invité : réglages et sauvegardes restent dans ce navigateur.');
+      who.append(linkButton('Se connecter', () => { mode = null; setStatus(''); refreshSteps(); $('login-name').focus(); }));
+    }
+    who.hidden = !who.childNodes.length;
+    if (runtimeReady && mode) updateFilesStep();
+  }
+  function linkButton(text, onClick) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'link'; b.textContent = text;
+    b.addEventListener('click', onClick);
+    return b;
+  }
+
+  // ---- Accounts (served by serve.py; absent on static hosting such as GitHub Pages) ---------------------------------
+  const api = (path, opts = {}) => fetch('api/' + path, {
+    cache: 'no-store', credentials: 'same-origin', ...opts, headers: {'X-RTTR': '1', ...(opts.headers || {})}
+  });
+  const apiError = async res => {
+    try { return (await res.json()).error || ('Erreur ' + res.status); } catch (e) { return 'Erreur ' + res.status; }
+  };
+
+  async function checkAccount() {
+    try {
+      const res = await api('status');
+      const info = res.ok && (res.headers.get('Content-Type') || '').includes('json') ? await res.json() : null;
+      if (info && info.accounts) {
+        accounts = {available: true, signup: !!info.signup};
+        if (info.user) { mode = 'user'; userName = info.user; }
+      }
+    } catch (e) { /* No server-side accounts */ }
+    if (!accounts.available) mode = 'guest';
+    refreshSteps();
+  }
+
+  $('login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    const action = e.submitter && e.submitter.value === 'register' ? 'register' : 'login';
+    const buttons = [$('login'), $('register')];
+    buttons.forEach(b => b.disabled = true);
+    setStatus(action === 'register' ? 'Création du compte…' : 'Connexion…');
+    try {
+      const res = await api(action, {
+        method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: $('login-name').value.trim(), password: $('login-password').value})
+      });
+      if (!res.ok) { setStatus(await apiError(res), true); return; }
+      userName = (await res.json()).user;
+      mode = 'user';
+      $('login-password').value = '';
+      setStatus(action === 'register' ? 'Compte créé. Bienvenue, ' + userName + ' !' : 'Bienvenue, ' + userName + ' !');
+      refreshSteps();
+    } catch (err) {
+      setStatus('Serveur injoignable : ' + err.message, true);
+    } finally {
+      buttons.forEach(b => b.disabled = false);
+    }
+  });
+  $('guest').addEventListener('click', () => { mode = 'guest'; setStatus(''); refreshSteps(); });
+
+  async function logout() {
+    try { await api('logout', {method: 'POST'}); } catch (e) { /* The cookie expires anyway */ }
+    mode = null; userName = null;
+    setStatus('Vous êtes déconnecté.');
+    refreshSteps();
+  }
+
+  // ---- The player's files ------------------------------------------------------------------------------------------
+  // Read a tar archive, calling onFile(path, data) for each regular file (ustar, GNU long names and PAX paths)
+  function untar(tar, onFile) {
+    const td = new TextDecoder();
+    const str = (bytes) => td.decode(bytes).replace(/\0.*$/s, '');
+    let longName = null;
+    for (let off = 0; off + 512 <= tar.length;) {
+      const header = tar.subarray(off, off + 512);
+      const name = str(header.subarray(0, 100));
+      if (!name) break;
+      const size = parseInt(str(header.subarray(124, 136)).trim() || '0', 8);
+      const type = str(header.subarray(156, 157)) || '0';
+      const ustarPrefix = str(header.subarray(257, 263)) === 'ustar' ? str(header.subarray(345, 500)) : '';
+      const data = tar.subarray(off + 512, off + 512 + size);
+      off += 512 + Math.ceil(size / 512) * 512;
+      if (type === 'L') { longName = str(data); continue; }                  // GNU long name of the next entry
+      if (type === 'x') {                                                     // PAX header of the next entry
+        const m = /(?:^|\n)\d+ path=([^\n]*)\n/.exec(td.decode(data));
+        if (m) longName = m[1];
+        continue;
+      }
+      const path = (longName !== null ? longName : (ustarPrefix ? ustarPrefix + '/' : '') + name)
+        .replace(/^\.\//, '').replace(/\/$/, '');
+      longName = null;
+      if (type === '0') onFile(path, data);
+    }
+  }
+
+  // Relative path -> "size:mtime" of the synced files of the game's user directory
+  function scanUserDir() {
+    const found = new Map();
+    const walk = (dir, rel) => {
+      for (const name of FS.readdir(dir)) {
+        if (name === '.' || name === '..' || (!rel && NOT_SYNCED.test(name))) continue;
+        const full = dir + '/' + name, st = FS.stat(full);
+        if (FS.isDir(st.mode)) walk(full, rel + name + '/');
+        else if (FS.isFile(st.mode)) found.set(rel + name, st.size + ':' + (+st.mtime));
+      }
+    };
+    walk(USER_DIR, '');
+    return found;
+  }
+
+  let synced = new Map();  // What the server holds, as of the last successful upload
+  let pushing = null;
+  const syncEl = $('sync');
+  const showSyncError = msg => { syncEl.textContent = msg; syncEl.hidden = !msg; };
+  const encodePath = p => p.split('/').map(encodeURIComponent).join('/');
+
+  // Send the files changed since the last upload to the server (only what changed: config, new saves...)
+  function pushChanges(keepalive) {
+    if (mode !== 'user' || pushing) return pushing || Promise.resolve();
+    pushing = (async () => {
+      let error = '';
+      for (const [path, key] of scanUserDir()) {
+        if (synced.get(path) === key) continue;
+        // Re-read now: the game keeps running between two uploads
+        const st = FS.stat(USER_DIR + '/' + path), current = st.size + ':' + (+st.mtime);
+        const data = FS.readFile(USER_DIR + '/' + path);
+        const res = await api('files/' + encodePath(path), {method: 'PUT', body: data, keepalive: !!keepalive && data.length < 60000});
+        if (res.ok) synced.set(path, current); else error = error || await apiError(res);
+      }
+      const present = scanUserDir();
+      for (const path of [...synced.keys()]) {
+        if (present.has(path)) continue;
+        const res = await api('files/' + encodePath(path), {method: 'DELETE', keepalive: !!keepalive});
+        if (res.ok) synced.delete(path); else error = error || await apiError(res);
+      }
+      showSyncError(error ? 'Sauvegarde en ligne impossible : ' + error : '');
+    })().catch(err => showSyncError('Sauvegarde en ligne impossible : ' + err.message))
+       .finally(() => { pushing = null; });
+    return pushing;
+  }
+  const hasUnsyncedChanges = () => {
+    if (mode !== 'user' || !started) return false;
+    const now = scanUserDir();
+    if (now.size !== synced.size) return true;
+    for (const [path, key] of now) if (synced.get(path) !== key) return true;
+    return false;
+  };
+
+  // Signed in: fetch the player's folder from the server into the game's user directory (in memory)
+  async function loadAccountFiles() {
+    setStatus('Récupération de vos réglages et sauvegardes…');
+    const res = await api('files');
+    if (res.status === 401) { mode = null; refreshSteps(); throw new Error('session expirée, reconnectez-vous.'); }
+    if (!res.ok) throw new Error(await apiError(res));
+    const tar = new Uint8Array(await new Response(res.body.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer());
+    rmTree(USER_DIR);
+    let count = 0;
+    untar(tar, (path, data) => { writeTree(USER_DIR + '/' + path, data.slice()); count++; });
+    synced = scanUserDir();
+    if (count === 0) {
+      // New account: bring along what this browser already holds from games played without an account
+      const imported = await readGuestData();
+      for (const [path, data] of imported) writeTree(USER_DIR + '/' + path, data);
+      if (imported.size) {
+        setStatus('Envoi des réglages et sauvegardes de ce navigateur vers votre compte…');
+        await pushChanges();
+        if (!syncEl.hidden) throw new Error(syncEl.textContent);
+      }
+    }
+  }
+
+  // The data kept in this browser by games played without an account
+  async function readGuestData() {
+    const files = new Map();
+    FS.mount(IDBFS, {}, USER_DIR);
+    try {
+      await syncfs(true);
+      for (const path of scanUserDir().keys()) files.set(path, FS.readFile(USER_DIR + '/' + path));
+    } catch (e) {
+      console.warn('Stockage du navigateur indisponible', e);
+    } finally {
+      FS.unmount(USER_DIR);
+    }
+    return files;
+  }
+
+  // Guest: the game's user directory is kept in this browser (IndexedDB)
+  async function mountGuestStorage() {
+    FS.mount(IDBFS, {}, USER_DIR);
+    try { await syncfs(true); } catch (e) { console.warn('Stockage du navigateur indisponible', e); }
+  }
+
+  let syncing = false;
+  const persist = keepalive => {
+    if (!window.FS) return;
+    if (mode === 'user') pushChanges(keepalive);
+    if (syncing) return;
+    syncing = true;
+    FS.syncfs(false, err => { syncing = false; if (err) console.warn('Sauvegarde impossible', err); });
+  };
+
+  // ---- Settlers II files -------------------------------------------------------------------------------------------
   async function importFiles(fileList) {
     const files = Array.from(fileList);
     let root = null;
@@ -117,9 +370,7 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     $('loading-text').textContent = 'Copie des fichiers…';
     for (let k = 0; k < wanted.length; k++) {
       const rel = wanted[k].webkitRelativePath.slice(prefix.length).toUpperCase();
-      const target = GAME_DIR + '/' + rel;
-      FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
-      FS.writeFile(target, new Uint8Array(await wanted[k].arrayBuffer()));
+      writeTree(GAME_DIR + '/' + rel, new Uint8Array(await wanted[k].arrayBuffer()));
       $('progress').value = Math.round(100 * (k + 1) / wanted.length);
       if (k % 50 === 0) setStatus('Copie… ' + (k + 1) + ' / ' + wanted.length);
     }
@@ -128,17 +379,33 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     setStatus('Enregistrement dans le navigateur…');
     FS.syncfs(false, err => {
       if (err) setStatus('Fichiers copiés, mais ils ne pourront pas être conservés pour la prochaine visite.', true);
+      else setStatus('');
       updateFilesStep();
     });
   }
 
-  function start() {
+  async function start() {
+    $('play').disabled = true;
+    try {
+      if (mode === 'user') await loadAccountFiles(); else await mountGuestStorage();
+    } catch (err) {
+      setStatus('Impossible de récupérer vos données : ' + err.message, true);
+      $('play').disabled = false;
+      return;
+    }
+    started = true;
     $('overlay').hidden = true;
     $('canvas').focus();
     Module.callMain([]);
-    setInterval(persist, 15000);
+    setInterval(persist, mode === 'user' ? 10000 : 15000);
     document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
-    window.addEventListener('pagehide', persist);
+    window.addEventListener('pagehide', () => persist(true));
+    window.addEventListener('beforeunload', e => {
+      if (!hasUnsyncedChanges()) return;
+      persist(true);
+      e.preventDefault();
+      e.returnValue = '';
+    });
   }
 
   $('s2dir').addEventListener('change', e => {
@@ -150,6 +417,7 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     FS.syncfs(false, () => { updateFilesStep(); setStatus('Fichiers de Settlers II effacés.'); });
   });
 
+  // ---- Engine -------------------------------------------------------------------------------------------------------
   let dataBuffer = null;
   window.Module = {
     canvas: $('canvas'),
@@ -157,8 +425,8 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     preRun: [() => {
       FS.mkdirTree(GAME_DIR);
       FS.mkdirTree(USER_DIR);
+      // The user directory is set up when "Play" is pressed: from the account, or from this browser for guests
       FS.mount(IDBFS, {}, GAME_DIR);
-      FS.mount(IDBFS, {}, USER_DIR);
       Module.addRunDependency('idbfs');
       FS.syncfs(true, err => {
         if (err) console.warn('Stockage du navigateur indisponible', err);
@@ -168,9 +436,9 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     onRuntimeInitialized: () => {
       installBundledS2().catch(err => setStatus('Échec de l\'installation des fichiers S2 joints : ' + err.message, true)).finally(() => {
         show('step-loading', false);
-        show('step-files', true);
         if (!statusEl.classList.contains('error')) setStatus('');
-        updateFilesStep();
+        runtimeReady = true;
+        refreshSteps();
       });
     },
     onGameExit: () => {
@@ -183,6 +451,7 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     print: t => console.log(t),
     printErr: t => console.warn(t),
     onAbort: what => {
+      persist();
       $('overlay').hidden = false;
       setStatus('Le jeu a planté : ' + what + '\nDétails dans la console du navigateur.', true);
     }
@@ -229,25 +498,12 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     if (installedId === manifest.id && hasGameFiles()) return;
     const tar = await loadParts(manifest, 's2/', 'Téléchargement des fichiers Settlers II joints…', 0, 80);
     rmTree(GAME_DIR);
-    const td = new TextDecoder();
-    const field = (off, len) => td.decode(tar.subarray(off, off + len)).replace(/\0.*$/s, '');
     let count = 0;
-    for (let off = 0; off + 512 <= tar.length;) {
-      const name = field(off, 100);
-      if (!name) break;
-      const size = parseInt(field(off + 124, 12).trim() || '0', 8);
-      const type = field(off + 156, 1) || '0';
-      const prefix = field(off + 345, 155);
-      const path = ((prefix ? prefix + '/' : '') + name).replace(/^\.\//, '').replace(/\/$/, '').toUpperCase();
+    untar(tar, (name, data) => {
+      const path = name.toUpperCase();
       const top = path.split('/')[0];
-      if ((type === '0' || type === '') && (top === 'DATA' || top === 'GFX')) {
-        const target = GAME_DIR + '/' + path;
-        FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
-        FS.writeFile(target, tar.subarray(off + 512, off + 512 + size));
-        count++;
-      }
-      off += 512 + Math.ceil(size / 512) * 512;
-    }
+      if (top === 'DATA' || top === 'GFX') { writeTree(GAME_DIR + '/' + path, data); count++; }
+    });
     FS.writeFile(marker, manifest.id);
     $('progress').value = 100;
     await new Promise(resolve => FS.syncfs(false, () => resolve()));
@@ -270,6 +526,7 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     script.onerror = () => setStatus('Impossible de charger s25client.js', true);
     document.body.appendChild(script);
   }
+  checkAccount();
   loadData().catch(err => setStatus('Échec du chargement : ' + err.message, true));
 }
 </script>

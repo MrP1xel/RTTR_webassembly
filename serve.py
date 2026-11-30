@@ -5,18 +5,31 @@
   python3 serve.py --update        # fetch the newest build first
   python3 serve.py --dir dist      # serve your own build (./build.sh output)
   python3 serve.py --port 80 --host 0.0.0.0
+  python3 serve.py --add-user NAME # create a player account (asks for the password)
+
+Player accounts: players sign in on the page before starting a game. Their settings, saved games and
+replays are stored on this server (in ./accounts by default) and found again from any browser.
 
 Only the Python standard library is used (Python 3.8+).
 """
 import argparse
+import getpass
+import hashlib
+import hmac
 import http.server
 import io
 import json
 import os
+import re
+import secrets
 import shutil
 import socket
 import subprocess
 import sys
+import tarfile
+import threading
+import time
+import urllib.parse
 import urllib.request
 import zipfile
 from functools import partial
@@ -66,6 +79,223 @@ def download_latest(repo, dest):
         print(open(version).read().strip())
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# Player accounts
+#
+# accounts/users.json     name -> salted PBKDF2 password hash
+# accounts/sessions.json  SHA-256 of the session token -> user, expiry (the token itself is only in the player's cookie)
+# accounts/files/<name>/  the player's game folder (~/.s25rttr in the game): CONFIG.INI, SAVE/, REPLAYS/...
+# ---------------------------------------------------------------------------------------------------------------------
+USERNAME_RE = re.compile(r'^[A-Za-z0-9_-][A-Za-z0-9_.-]{2,31}$')
+MIN_PASSWORD = 6
+PBKDF2_ITERATIONS = 600000
+SESSION_DAYS = 30
+COOKIE = 'rttr_session'
+MAX_FILE = 64 << 20
+BAD_CHARS = set('<>:"|?*\\\x7f') | {chr(c) for c in range(32)}
+WINDOWS_RESERVED = {'CON', 'PRN', 'AUX', 'NUL'} | {'COM%d' % i for i in range(1, 10)} | {'LPT%d' % i for i in range(1, 10)}
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def hash_password(password, salt=None, iterations=PBKDF2_ITERATIONS):
+    salt = salt or secrets.token_bytes(16)
+    digest = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, iterations)
+    return {'salt': salt.hex(), 'hash': digest.hex(), 'iterations': iterations}
+
+
+def check_password(password, record):
+    digest = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), bytes.fromhex(record['salt']),
+                                 record['iterations'])
+    return hmac.compare_digest(digest.hex(), record['hash'])
+
+
+def safe_relpath(path):
+    """Validate a path inside a player's folder: returns its parts, or raises ApiError"""
+    parts = path.split('/')
+    if not path or len(path.encode('utf-8')) > 400 or len(parts) > 8:
+        raise ApiError(400, 'Chemin invalide')
+    for p in parts:
+        if p in ('', '.', '..') or len(p.encode('utf-8')) > 200 or any(c in BAD_CHARS for c in p) \
+                or p.endswith((' ', '.')) or p.split('.')[0].upper() in WINDOWS_RESERVED:
+            raise ApiError(400, 'Nom de fichier invalide : %s' % p)
+    return parts
+
+
+class Accounts:
+    def __init__(self, root, signup=True, quota_mb=200):
+        self.root = os.path.abspath(root)
+        self.signup = signup
+        self.quota = quota_mb << 20
+        self.lock = threading.Lock()
+        self.failures = {}  # client address -> times of the recent failed logins
+        os.makedirs(os.path.join(self.root, 'files'), exist_ok=True)
+        try:
+            os.chmod(self.root, 0o700)
+        except OSError:
+            pass
+        self.users = self._load('users.json')
+        self.sessions = self._load('sessions.json')
+        now = time.time()
+        self.sessions = {k: v for k, v in self.sessions.items() if v['expires'] > now and v['user'] in self.users}
+
+    # -- storage ------------------------------------------------------------------------------------------------------
+    def _load(self, name):
+        try:
+            with open(os.path.join(self.root, name), encoding='utf-8') as f:
+                return json.load(f)
+        except FileNotFoundError:
+            return {}
+
+    def _save(self, name, data):
+        path = os.path.join(self.root, name)
+        tmp = path + '.tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=1)
+        os.replace(tmp, path)
+
+    def user_dir(self, key):
+        return os.path.join(self.root, 'files', key)
+
+    # -- users --------------------------------------------------------------------------------------------------------
+    def create_user(self, name, password):
+        if not USERNAME_RE.match(name or ''):
+            raise ApiError(400, 'Nom de joueur invalide : 3 à 32 caractères parmi lettres, chiffres, « _ », « - » et « . ».')
+        if len(password or '') < MIN_PASSWORD:
+            raise ApiError(400, 'Le mot de passe doit faire au moins %d caractères.' % MIN_PASSWORD)
+        key = name.lower()
+        record = dict(hash_password(password), name=name, created=int(time.time()))
+        with self.lock:
+            if key in self.users:
+                raise ApiError(409, 'Ce nom de joueur est déjà pris.')
+            self.users[key] = record
+            self._save('users.json', self.users)
+        os.makedirs(self.user_dir(key), exist_ok=True)
+        return key
+
+    def set_password(self, key, password):
+        if len(password or '') < MIN_PASSWORD:
+            raise ApiError(400, 'Le mot de passe doit faire au moins %d caractères.' % MIN_PASSWORD)
+        with self.lock:
+            self.users[key].update(hash_password(password))
+            self._save('users.json', self.users)
+
+    def drop_sessions(self, key, keep=None):
+        with self.lock:
+            self.sessions = {k: v for k, v in self.sessions.items() if v['user'] != key or k == keep}
+            self._save('sessions.json', self.sessions)
+
+    def verify(self, name, password, client):
+        now = time.time()
+        with self.lock:
+            recent = [t for t in self.failures.get(client, []) if now - t < 600]
+            self.failures[client] = recent
+            if len(recent) >= 10:
+                raise ApiError(429, 'Trop de tentatives. Réessayez dans quelques minutes.')
+        key = (name or '').lower()
+        record = self.users.get(key)
+        # Hash even for unknown players, so that the answer time does not reveal which names exist
+        ok = check_password(password or '', record or {'salt': '00', 'hash': '', 'iterations': PBKDF2_ITERATIONS})
+        if not (record and ok):
+            with self.lock:
+                self.failures.setdefault(client, []).append(now)
+            raise ApiError(401, 'Nom de joueur ou mot de passe incorrect.')
+        if record.get('iterations') != PBKDF2_ITERATIONS:
+            self.set_password(key, password)
+        return key
+
+    # -- sessions -----------------------------------------------------------------------------------------------------
+    @staticmethod
+    def _token_id(token):
+        return hashlib.sha256(token.encode('ascii', 'replace')).hexdigest()
+
+    def open_session(self, key):
+        token = secrets.token_urlsafe(32)
+        with self.lock:
+            self.sessions[self._token_id(token)] = {'user': key, 'expires': time.time() + SESSION_DAYS * 86400}
+            self._save('sessions.json', self.sessions)
+        return token
+
+    def session_user(self, token):
+        if not token:
+            return None, None
+        tid = self._token_id(token)
+        s = self.sessions.get(tid)
+        if not s or s['expires'] < time.time() or s['user'] not in self.users:
+            return None, None
+        if s['expires'] - time.time() < (SESSION_DAYS - 1) * 86400:  # Slide the expiry, at most once a day
+            with self.lock:
+                s['expires'] = time.time() + SESSION_DAYS * 86400
+                self._save('sessions.json', self.sessions)
+        return s['user'], tid
+
+    def close_session(self, tid):
+        with self.lock:
+            if self.sessions.pop(tid, None):
+                self._save('sessions.json', self.sessions)
+
+    # -- files --------------------------------------------------------------------------------------------------------
+    def usage(self, key):
+        total = 0
+        for root, _, files in os.walk(self.user_dir(key)):
+            total += sum(os.path.getsize(os.path.join(root, f)) for f in files)
+        return total
+
+    def write_file(self, key, path, data):
+        parts = safe_relpath(path)
+        base = self.user_dir(key)
+        target = os.path.join(base, *parts)
+        with self.lock:
+            old = os.path.getsize(target) if os.path.isfile(target) else 0
+            if self.usage(key) - old + len(data) > self.quota:
+                raise ApiError(413, 'Espace de stockage du compte plein (%d Mo).' % (self.quota >> 20))
+            if os.path.isdir(target):
+                raise ApiError(409, 'Un dossier porte déjà ce nom.')
+            os.makedirs(os.path.dirname(target), exist_ok=True)
+            tmp = target + '.uploading'
+            with open(tmp, 'wb') as f:
+                f.write(data)
+            os.replace(tmp, target)
+
+    def delete_file(self, key, path):
+        parts = safe_relpath(path)
+        base = self.user_dir(key)
+        target = os.path.join(base, *parts)
+        with self.lock:
+            if os.path.isfile(target):
+                os.remove(target)
+            # Remove the folders left empty
+            d = os.path.dirname(target)
+            while d != base and os.path.isdir(d) and not os.listdir(d):
+                os.rmdir(d)
+                d = os.path.dirname(d)
+
+    def archive(self, key):
+        """All the player's files as a .tar.gz (GNU format: UTF-8 names, long names supported)"""
+        base = self.user_dir(key)
+        buf = io.BytesIO()
+        count = 0
+        with self.lock, tarfile.open(fileobj=buf, mode='w:gz', format=tarfile.GNU_FORMAT, encoding='utf-8') as tar:
+            for root, dirs, files in os.walk(base):
+                dirs.sort()
+                for f in sorted(files):
+                    if f.endswith('.uploading'):
+                        continue
+                    full = os.path.join(root, f)
+                    info = tar.gettarinfo(full, arcname=os.path.relpath(full, base).replace(os.sep, '/'))
+                    info.uid = info.gid = 0
+                    info.uname = info.gname = ''
+                    with open(full, 'rb') as fh:
+                        tar.addfile(info, fh)
+                    count += 1
+        return buf.getvalue(), count
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **TYPES}
 
@@ -82,6 +312,135 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         if not self.server.quiet:
             super().log_message(fmt, *args)
+
+    # -- API ------------------------------------------------------------------------------------------------------------
+    def _api_path(self):
+        """The path below /api/, or None for a static file. Works when the site is served below a sub-path."""
+        path = urllib.parse.urlsplit(self.path).path
+        i = path.find('/api/')
+        return path[i + 5:] if i >= 0 else None
+
+    def do_GET(self):
+        if self._api_path() is not None:
+            return self._api('GET')
+        return super().do_GET()
+
+    def do_HEAD(self):
+        if self._api_path() is not None:
+            return self.send_error(405)
+        return super().do_HEAD()
+
+    def do_POST(self):
+        self._api('POST')
+
+    def do_PUT(self):
+        self._api('PUT')
+
+    def do_DELETE(self):
+        self._api('DELETE')
+
+    def _send(self, status, body=b'', ctype='application/json; charset=utf-8', cookie=None, headers=None):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode('utf-8')
+        self.send_response(status)
+        self.send_header('Content-Type', ctype)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Cache-Control', 'no-store')
+        if cookie is not None:
+            self.send_header('Set-Cookie', cookie)
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
+        # end_headers() of this class would add "no-cache" too: call the base one
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        http.server.BaseHTTPRequestHandler.end_headers(self)
+        if self.command != 'HEAD':
+            self.wfile.write(body)
+
+    def _cookie(self, token, max_age):
+        secure = self.headers.get('X-Forwarded-Proto', '').lower() == 'https'
+        return '%s=%s; Path=/; Max-Age=%d; HttpOnly; SameSite=Strict%s' % (
+            COOKIE, token, max_age, '; Secure' if secure else '')
+
+    def _token(self):
+        for part in self.headers.get('Cookie', '').split(';'):
+            k, _, v = part.strip().partition('=')
+            if k == COOKIE:
+                return v
+        return None
+
+    def _body(self, limit):
+        length = int(self.headers.get('Content-Length') or 0)
+        if length > limit:
+            raise ApiError(413, 'Fichier trop gros.')
+        return self.rfile.read(length) if length else b''
+
+    def _json(self):
+        try:
+            data = json.loads(self._body(64 << 10) or b'{}')
+        except ValueError:
+            raise ApiError(400, 'Requête invalide') from None
+        if not isinstance(data, dict):
+            raise ApiError(400, 'Requête invalide')
+        return data
+
+    def _api(self, method):
+        accounts = self.server.accounts
+        route = self._api_path()
+        try:
+            if accounts is None:
+                raise ApiError(404, 'Comptes désactivés sur ce serveur.')
+            # Requests that change something must come from the page itself: a custom header cannot be sent by
+            # another site without a CORS preflight, which this server never accepts.
+            if method != 'GET' and self.headers.get('X-RTTR') != '1':
+                raise ApiError(403, 'Requête refusée.')
+            key, tid = accounts.session_user(self._token())
+
+            if route == 'status' and method == 'GET':
+                user = accounts.users[key]['name'] if key else None
+                return self._send(200, {'accounts': True, 'signup': accounts.signup, 'user': user,
+                                        'quotaMb': accounts.quota >> 20})
+            if route in ('login', 'register') and method == 'POST':
+                data = self._json()
+                name, password = str(data.get('name', '')).strip(), str(data.get('password', ''))
+                if route == 'register':
+                    if not accounts.signup:
+                        raise ApiError(403, 'La création de comptes est désactivée sur ce serveur.')
+                    new_key = accounts.create_user(name, password)
+                else:
+                    new_key = accounts.verify(name, password, self.client_address[0])
+                if tid:
+                    accounts.close_session(tid)
+                token = accounts.open_session(new_key)
+                return self._send(200, {'user': accounts.users[new_key]['name']},
+                                  cookie=self._cookie(token, SESSION_DAYS * 86400))
+            if route == 'logout' and method == 'POST':
+                if tid:
+                    accounts.close_session(tid)
+                return self._send(200, {'user': None}, cookie=self._cookie('', 0))
+
+            if not key:
+                raise ApiError(401, 'Session expirée : reconnectez-vous.')
+            if route == 'password' and method == 'POST':
+                data = self._json()
+                accounts.verify(accounts.users[key]['name'], str(data.get('old', '')), self.client_address[0])
+                accounts.set_password(key, str(data.get('new', '')))
+                accounts.drop_sessions(key, keep=tid)
+                return self._send(200, {'ok': True})
+            if route == 'files' and method == 'GET':
+                data, count = accounts.archive(key)
+                return self._send(200, data, ctype='application/gzip', headers={'X-File-Count': str(count)})
+            if route.startswith('files/') and method in ('PUT', 'DELETE'):
+                path = urllib.parse.unquote(route[6:], errors='strict')
+                if method == 'PUT':
+                    accounts.write_file(key, path, self._body(MAX_FILE))
+                else:
+                    accounts.delete_file(key, path)
+                return self._send(200, {'ok': True})
+            raise ApiError(404, 'Inconnu')
+        except ApiError as e:
+            self._send(e.status, {'error': e.message})
+        except UnicodeDecodeError:
+            self._send(400, {'error': 'Chemin invalide'})
 
 
 def local_addresses():
@@ -104,7 +463,36 @@ def main():
     ap.add_argument('--repo', default=DEFAULT_REPO, help='GitHub repository publishing the builds')
     ap.add_argument('--s2', metavar='PATH', help='Attach YOUR Settlers II files (folder or .zip) for a private server')
     ap.add_argument('--quiet', action='store_true', help='Do not log every request')
+    acc = ap.add_argument_group('player accounts')
+    acc.add_argument('--accounts', metavar='DIR', default=os.path.join(ROOT, 'accounts'),
+                     help='Where accounts, settings and saved games are stored (default: ./accounts)')
+    acc.add_argument('--no-accounts', action='store_true',
+                     help='No accounts: the data of each player stays in their browser only')
+    acc.add_argument('--no-signup', action='store_true',
+                     help='Players cannot create accounts themselves (create them with --add-user)')
+    acc.add_argument('--quota', type=int, default=200, metavar='MB', help='Storage per player (default: 200 MB)')
+    acc.add_argument('--add-user', metavar='NAME', help='Create a player account, then exit')
+    acc.add_argument('--reset-password', metavar='NAME', help='Change the password of a player, then exit')
     args = ap.parse_args()
+
+    if args.add_user or args.reset_password:
+        accounts = Accounts(args.accounts)
+        name = args.add_user or args.reset_password
+        if args.reset_password and name.lower() not in accounts.users:
+            sys.exit('No player named %s' % name)
+        password = getpass.getpass('Password for %s: ' % name)
+        if password != getpass.getpass('Again: '):
+            sys.exit('The passwords differ.')
+        try:
+            if args.add_user:
+                accounts.create_user(name, password)
+            else:
+                accounts.set_password(name.lower(), password)
+                accounts.drop_sessions(name.lower())
+        except ApiError as e:
+            sys.exit(e.message)
+        print('Done.')
+        return
 
     if args.dir:
         site = os.path.abspath(args.dir)
@@ -131,7 +519,11 @@ def main():
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), partial(Handler, directory=site))
     server.quiet = args.quiet
+    server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota)
     print('\nServing %s' % site)
+    if server.accounts:
+        print('Player accounts: %s (%d player(s)%s)' % (server.accounts.root, len(server.accounts.users),
+                                                        '' if server.accounts.signup else ', sign-up disabled'))
     print('Open  http://localhost:%d/' % args.port)
     if args.host in ('0.0.0.0', '::'):
         for addr in local_addresses():

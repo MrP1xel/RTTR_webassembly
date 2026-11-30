@@ -135,6 +135,10 @@ Côté joueur :
   noms en minuscules (version GOG) sont acceptés.
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
+- Avec `serve.py`, le joueur peut **se connecter à un compte** avant de lancer une partie : ses réglages, ses
+  sauvegardes et ses replays sont alors gardés sur le serveur et retrouvés depuis n'importe quel navigateur
+  (voir « Comptes joueurs »). Sur un hébergement statique (GitHub Pages…), il n'y a pas de comptes : la page
+  fonctionne comme avant.
 
 ### Serveur Python prêt à l'emploi (`serve.py`)
 
@@ -159,6 +163,12 @@ autre machine.
 | `python3 serve.py --host 127.0.0.1` | Accessible seulement depuis cette machine (par défaut : tout le réseau) |
 | `python3 serve.py --dir chemin` | Sert un autre dossier |
 | `python3 serve.py --s2 /chemin/Settlers2` | Joint **vos** fichiers Settlers II (dossier ou `.zip`) : serveur privé uniquement, voir ci-dessous |
+| `python3 serve.py --no-signup` | Les joueurs ne peuvent pas créer de compte eux-mêmes (voir « Comptes joueurs ») |
+| `python3 serve.py --add-user NOM` | Crée un compte joueur (demande le mot de passe), puis s'arrête |
+| `python3 serve.py --reset-password NOM` | Change le mot de passe d'un joueur et le déconnecte partout, puis s'arrête |
+| `python3 serve.py --accounts chemin` | Dossier des comptes et des sauvegardes (défaut : `accounts/`) |
+| `python3 serve.py --quota 500` | Espace de stockage par joueur, en Mo (défaut : 200) |
+| `python3 serve.py --no-accounts` | Pas de comptes : chaque joueur garde ses données dans son navigateur |
 
 Sous Windows, remplacez `python3` par `py`. Arrêt avec `Ctrl+C`.
 
@@ -195,6 +205,47 @@ WantedBy=multi-user.target
 ```bash
 sudo systemctl enable --now rttr     # démarre maintenant et à chaque redémarrage
 sudo systemctl restart rttr          # pour passer à la dernière version
+```
+
+### Comptes joueurs
+
+Quand le site est servi par `serve.py`, la page commence par un écran de connexion :
+
+- **Se connecter** / **Créer un compte** (nom de joueur et mot de passe). Une fois connecté, le dossier
+  utilisateur du jeu (`CONFIG.INI`, `IngameOptions.ini`, `SAVE/`, `REPLAYS/`, `WORLDS/`, `PRESETS/`…) est
+  téléchargé depuis le serveur au clic sur **Jouer**. Pendant la partie, les fichiers modifiés sont renvoyés
+  au serveur toutes les 10 s, quand l'onglet passe en arrière-plan et quand le jeu se ferme. Seuls les fichiers
+  modifiés sont envoyés. Les journaux (`LOGS/`) et les captures d'écran ne sont pas gardés.
+- **Jouer sans compte** : comme avant, tout reste dans le navigateur.
+- À la **première connexion** à un compte encore vide, les réglages et sauvegardes déjà présents dans ce
+  navigateur (parties jouées sans compte) sont copiés dans le compte.
+- On reste connecté 30 jours sur un navigateur (cookie). Le lien **Se déconnecter** est sur l'écran de
+  lancement.
+- Les fichiers de Settlers II ne sont **jamais** envoyés au serveur : ils restent dans le navigateur de chaque
+  joueur.
+
+Côté serveur, tout est dans le dossier `accounts/` (à sauvegarder pour ne rien perdre) :
+
+```
+accounts/users.json        joueurs et mots de passe (hachés : PBKDF2-SHA256, sel aléatoire)
+accounts/sessions.json     sessions ouvertes (seule une empreinte du jeton est stockée)
+accounts/files/<joueur>/   réglages, sauvegardes et replays de chaque joueur
+```
+
+Sécurité :
+
+- Après 10 échecs de connexion en 10 minutes depuis une même adresse, les tentatives sont refusées.
+- Le cookie de session est `HttpOnly` et `SameSite=Strict`, et les requêtes qui modifient quelque chose
+  doivent venir de la page elle-même.
+- Les mots de passe circulent en clair en HTTP : **sur Internet, placez `serve.py` derrière un serveur HTTPS**
+  (nginx, Caddy…) qui transmet l'en-tête `X-Forwarded-Proto: https`, pour que le cookie soit marqué `Secure`.
+  En réseau local, le HTTP simple suffit.
+
+Pour un serveur réservé à vos amis, désactivez l'inscription et créez les comptes vous-même :
+
+```bash
+python3 serve.py --add-user Alice          # demande le mot de passe
+python3 serve.py --no-signup               # puis lancez le serveur sans inscription libre
 ```
 
 ### Option : joindre vos fichiers Settlers II au site
@@ -274,6 +325,9 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
 - Import du dossier Settlers II (normalisation des noms en majuscules, seuls `DATA` et `GFX` sont gardés),
   stockage persistant IndexedDB, sauvegarde automatique toutes les 15 s et à la fermeture de l'onglet.
 - Pack S2 joint optionnel (`s2/manifest.json`), installé une seule fois.
+- Comptes joueurs (avec `serve.py`) : écran de connexion, dossier utilisateur du jeu chargé depuis le compte
+  (`GET api/files`, archive `.tar.gz`) et renvoyé fichier par fichier (`PUT` / `DELETE api/files/<chemin>`).
+  Sans serveur de comptes (`api/status` absent), mode navigateur seul.
 
 ### Limitations
 
@@ -315,6 +369,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
 | `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
+| Bandeau « Sauvegarde en ligne impossible » en jeu | Le serveur est injoignable, la session a expiré ou l'espace du compte est plein (`--quota`). Les données restent dans la page : ne la fermez pas avant le retour du serveur. |
+| Pas d'écran de connexion | Le site n'est pas servi par `serve.py` (hébergement statique), ou `--no-accounts` est utilisé. |
 
 ---
 
@@ -322,7 +378,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
-serve.py               Serveur Python : télécharge la dernière version et la sert
+serve.py               Serveur Python : télécharge la dernière version, la sert, gère les comptes joueurs
 .github/workflows/     Compilation automatique (GitHub Actions) et publication GitHub Pages optionnelle
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
