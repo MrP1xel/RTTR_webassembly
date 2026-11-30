@@ -3,7 +3,8 @@
 # - on every push to main that changes the build (patches, scripts, page)
 # - manually (Actions tab -> "Build RTTR WebAssembly" -> Run workflow), optionally for another RTTR version
 # - every day: rebuilds only when RTTR has new commits; opens an issue if the patches no longer apply
-# The result is attached to each run (artifact "rttr-web-<commit>"). It is also published on GitHub Pages
+# The result is attached to each run (artifact "rttr-web-<commit>") and, for RTTR master, to the release "latest"
+# (rttr-web.zip, used by serve.py). It is also published on GitHub Pages
 # when Pages is enabled for the repository with the source "GitHub Actions".
 name: Build RTTR WebAssembly
 
@@ -30,7 +31,7 @@ on:
     - cron: '17 3 * * *'
 
 permissions:
-  contents: read
+  contents: write  # publish the "latest" release
   pages: write
   id-token: write
   issues: write
@@ -127,6 +128,26 @@ jobs:
           name: rttr-web-${{ steps.rttr.outputs.sha }}
           path: dist
           retention-days: 30
+
+      # Public download without GitHub login, used by serve.py (artifacts require a login)
+      - name: Publish the "latest" release
+        if: >-
+          steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+          && steps.rttr.outputs.ref == 'master' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd dist && zip -qr ../rttr-web.zip .)
+          sha="${{ steps.rttr.outputs.sha }}"
+          notes="Compilation automatique de Return to the Roots (master, ${sha:0:8}) pour navigateur.
+
+          Pour l'utiliser : décompressez rttr-web.zip et servez le dossier en HTTP, ou lancez simplement
+          \`python3 serve.py\` depuis ce dépôt (téléchargement automatique). Voir le README.
+
+          $(cat dist/VERSION.txt)"
+          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
+          gh release create latest rttr-web.zip --repo "${{ github.repository }}" --target "$GITHUB_SHA" \
+            --title "Dernière version (RTTR ${sha:0:8})" --notes "$notes" --latest
 
       # Publishing is opt-in: only when GitHub Pages is enabled for the repository (Settings -> Pages -> GitHub Actions)
       - name: Is GitHub Pages enabled?

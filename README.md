@@ -136,6 +136,67 @@ Côté joueur :
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
 
+### Serveur Python prêt à l'emploi (`serve.py`)
+
+Pour faire tourner le jeu sur un serveur ou un PC, sans rien compiler. Seul Python 3.8+ est nécessaire, sans
+dépendance :
+
+```bash
+git clone https://github.com/MrP1xel/RTTR_webassembly.git
+cd RTTR_webassembly
+python3 serve.py
+```
+
+Le script télécharge la dernière version compilée (la release `latest` publiée par GitHub Actions), puis la
+sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
+autre machine.
+
+| Commande | Effet |
+|---|---|
+| `python3 serve.py` | Sert `dist/` s'il existe (votre propre build), sinon la dernière version téléchargée dans `site/` |
+| `python3 serve.py --update` | Télécharge d'abord la version la plus récente |
+| `python3 serve.py --port 80` | Change le port (les ports inférieurs à 1024 demandent les droits administrateur) |
+| `python3 serve.py --host 127.0.0.1` | Accessible seulement depuis cette machine (par défaut : tout le réseau) |
+| `python3 serve.py --dir chemin` | Sert un autre dossier |
+| `python3 serve.py --s2 /chemin/Settlers2` | Joint **vos** fichiers Settlers II (dossier ou `.zip`) : serveur privé uniquement, voir ci-dessous |
+
+Sous Windows, remplacez `python3` par `py`. Arrêt avec `Ctrl+C`.
+
+Le serveur envoie les bons types de fichiers (`application/wasm`…), oblige le navigateur à vérifier les mises à
+jour, et n'affiche jamais la liste des fichiers. C'est un serveur simple, parfait pour un usage personnel ou un
+réseau local. Pour un site public à fort trafic, préférez GitHub Pages ou un serveur web classique (nginx,
+Apache) qui sert le dossier.
+
+Pour qu'il tourne en permanence sur un serveur Linux, installez le dépôt dans `/opt` :
+
+```bash
+sudo git clone https://github.com/MrP1xel/RTTR_webassembly.git /opt/RTTR_webassembly
+sudo chown -R www-data: /opt/RTTR_webassembly
+```
+
+puis créez le service systemd `/etc/systemd/system/rttr.service` :
+
+```ini
+[Unit]
+Description=Return to the Roots (WebAssembly)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/opt/RTTR_webassembly
+# --update : récupère la dernière version à chaque démarrage du service
+ExecStart=/usr/bin/python3 serve.py --update --quiet
+Restart=on-failure
+User=www-data
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl enable --now rttr     # démarre maintenant et à chaque redémarrage
+sudo systemctl restart rttr          # pour passer à la dernière version
+```
+
 ### Option : joindre vos fichiers Settlers II au site
 
 Pour un déploiement **privé** uniquement, vous pouvez joindre les fichiers de **votre** installation. La page
@@ -252,6 +313,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | `The patches … do not apply` | La version de RTTR a trop changé : voir « Quand RTTR évolue ». |
 | `Could NOT find Gettext` | Installez `gettext` (fournit `msgfmt`). |
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
+| `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
 
 ---
@@ -260,6 +322,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
+serve.py               Serveur Python : télécharge la dernière version et la sert
 .github/workflows/     Compilation automatique (GitHub Actions) et publication GitHub Pages optionnelle
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
