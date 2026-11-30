@@ -112,8 +112,8 @@ chez vous.
   Actions**. Chaque compilation réussie est alors publiée sur `https://<utilisateur>.github.io/RTTR_webassembly/`.
   Sans ce réglage, rien n'est publié.
 
-Les caches de GitHub gardent emsdk, Boost et Lua entre deux exécutions : la première compilation prend environ
-40 minutes, les suivantes environ 15.
+Une compilation prend environ 6 minutes sur GitHub. Les caches gardent emsdk, Boost et Lua entre deux
+exécutions.
 
 ---
 
