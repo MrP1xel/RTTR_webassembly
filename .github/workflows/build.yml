@@ -1,0 +1,191 @@
+# Builds Return to the Roots for the web with build.sh and publishes it on GitHub Pages.
+#
+# - on every push to main that changes the build (patches, scripts, page)
+# - manually (Actions tab -> "Build RTTR WebAssembly" -> Run workflow), optionally for another RTTR version
+# - every day: rebuilds only when RTTR has new commits; opens an issue if the patches no longer apply
+# The result is attached to each run (artifact "rttr-web-<commit>"). It is also published on GitHub Pages
+# when Pages is enabled for the repository with the source "GitHub Actions".
+name: Build RTTR WebAssembly
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'build.sh'
+      - 'patches/**'
+      - 'web/**'
+      - 'tools/**'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: 'RTTR version to build (branch, tag or commit)'
+        default: 'master'
+        required: true
+      deploy:
+        description: 'Publish the result on GitHub Pages'
+        type: boolean
+        default: true
+  schedule:
+    - cron: '17 3 * * *'
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  issues: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  EMSDK_VERSION: '7.0.1'
+  RTTR_REPO: 'https://github.com/Return-To-The-Roots/s25client.git'
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    outputs:
+      skipped: ${{ steps.check.outputs.skip }}
+      pages: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Resolve the RTTR version
+        id: rttr
+        run: |
+          ref="${{ github.event.inputs.ref || 'master' }}"
+          # Resolve branches/tags to a commit, keep commit ids as they are
+          sha=$(git ls-remote "$RTTR_REPO" "refs/heads/$ref" "refs/tags/$ref^{}" "refs/tags/$ref" | head -n1 | cut -f1)
+          [ -n "$sha" ] || sha="$ref"
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+          echo "Building RTTR $ref ($sha)"
+
+      # Daily runs only rebuild when RTTR or this repository changed since the last successful build
+      - name: Check for changes since the last build
+        id: built
+        uses: actions/cache/restore@v4
+        with:
+          path: .last-build
+          key: built-${{ steps.rttr.outputs.sha }}-${{ hashFiles('build.sh', 'patches/**', 'web/**', 'tools/**') }}
+          lookup-only: true
+
+      - name: Decide
+        id: check
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ] && [ "${{ steps.built.outputs.cache-hit }}" = "true" ]; then
+            echo "Nothing changed since the last build."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Install build tools
+        if: steps.check.outputs.skip != 'true'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ninja-build gettext xz-utils
+
+      - name: Cache Emscripten
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: work/emsdk
+          key: emsdk-${{ env.EMSDK_VERSION }}-v1
+
+      - name: Cache Boost and Lua
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/cache@v4
+        with:
+          path: work/deps/prefix
+          # The dependency build is defined in the first s25client patch (tools/web/build.sh)
+          key: deps-${{ env.EMSDK_VERSION }}-${{ hashFiles('patches/s25client/0001-*.patch') }}
+
+      - name: Build (build.sh)
+        if: steps.check.outputs.skip != 'true'
+        id: build
+        run: |
+          set -o pipefail
+          ./build.sh --ref "${{ steps.rttr.outputs.sha }}" --emsdk "$EMSDK_VERSION" --out dist 2>&1 | tee build.log
+
+      - name: Summary
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        run: |
+          {
+            echo "### RTTR WebAssembly"
+            echo '```'
+            cat dist/VERSION.txt
+            du -sh dist | cut -f1 | sed 's/^/Size: /'
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the result (download it from the run page)
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: rttr-web-${{ steps.rttr.outputs.sha }}
+          path: dist
+          retention-days: 30
+
+      # Publishing is opt-in: only when GitHub Pages is enabled for the repository (Settings -> Pages -> GitHub Actions)
+      - name: Is GitHub Pages enabled?
+        id: pages
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --jq '.build_type' 2>/dev/null | grep -q workflow; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is not enabled with source 'GitHub Actions': not publishing." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload the site for GitHub Pages
+        if: steps.pages.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist
+
+      - name: Remember this build
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        run: echo "${{ steps.rttr.outputs.sha }}" > .last-build
+
+      - name: Save build marker
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        uses: actions/cache/save@v4
+        with:
+          path: .last-build
+          key: built-${{ steps.rttr.outputs.sha }}-${{ hashFiles('build.sh', 'patches/**', 'web/**', 'tools/**') }}
+
+      - name: Report incompatible RTTR version
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if grep -q "do not apply" build.log 2>/dev/null; then
+            title="Les patchs ne s'appliquent plus à RTTR master"
+            body="Le build automatique a échoué : les patchs ne s'appliquent plus à RTTR ${{ steps.rttr.outputs.sha }}. Voir la section « Quand RTTR évolue » du README. Journal : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          else
+            title="Le build automatique de RTTR a échoué"
+            body="Le build de RTTR ${{ steps.rttr.outputs.sha }} a échoué. Journal : ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          fi
+          existing=$(gh issue list --repo "${{ github.repository }}" --state open --search "in:title \"$title\"" --json number --jq 'length')
+          if [ "$existing" = "0" ]; then
+            gh issue create --repo "${{ github.repository }}" --title "$title" --body "$body"
+          else
+            echo "An issue is already open."
+          fi
+
+  deploy:
+    needs: build
+    if: needs.build.outputs.pages == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.deploy == 'true')
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish on GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

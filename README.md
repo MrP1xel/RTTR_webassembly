@@ -93,6 +93,30 @@ utilisé tel quel (version testée : **7.0.1**).
 
 ---
 
+## Automatisation (GitHub Actions)
+
+Le workflow `.github/workflows/build.yml` exécute `build.sh` sur les serveurs de GitHub, sans rien installer
+chez vous.
+
+| Quand | Ce qui se passe |
+|---|---|
+| À chaque modification du dépôt (patchs, scripts, page) sur `main` | Compilation de RTTR `master` |
+| Chaque jour (3 h 17 UTC) | Recompilation **uniquement si RTTR a de nouveaux commits**. Si les patchs ne s'appliquent plus, une issue est ouverte automatiquement |
+| À la demande : onglet **Actions** → *Build RTTR WebAssembly* → **Run workflow** | Compilation de la version de RTTR de votre choix (branche, tag ou commit) |
+
+**Résultat :**
+
+- Le dossier `dist/` est joint à chaque exécution : ouvrez l'exécution dans l'onglet **Actions**, puis
+  téléchargez l'artefact `rttr-web-<commit>` en bas de page (conservé 30 jours).
+- **Publication en ligne (optionnelle)** : activez GitHub Pages dans **Settings → Pages → Source : GitHub
+  Actions**. Chaque compilation réussie est alors publiée sur `https://<utilisateur>.github.io/RTTR_webassembly/`.
+  Sans ce réglage, rien n'est publié.
+
+Les caches de GitHub gardent emsdk, Boost et Lua entre deux exécutions : la première compilation prend environ
+40 minutes, les suivantes environ 15.
+
+---
+
 ## Héberger et jouer
 
 `dist/` est un site statique : n'importe quel serveur web convient (Apache, nginx, GitHub Pages, Netlify…).
@@ -236,6 +260,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
+.github/workflows/     Compilation automatique (GitHub Actions) et publication GitHub Pages optionnelle
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
