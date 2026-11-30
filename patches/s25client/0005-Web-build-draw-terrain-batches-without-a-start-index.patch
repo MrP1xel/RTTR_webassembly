@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 16:13:40 +0000
+Subject: [PATCH 5/5] Web build: draw terrain batches without a start index
+
+Emscripten's fixed function emulation ignores the start index of
+glDrawArrays for some attributes, so terrain triangles got the texture
+of other triangles (coloured stripes). Point the arrays at the first
+triangle of each batch instead.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ libs/s25main/TerrainRenderer.cpp | 21 +++++++++++++++++----
+ 1 file changed, 17 insertions(+), 4 deletions(-)
+
+diff --git a/libs/s25main/TerrainRenderer.cpp b/libs/s25main/TerrainRenderer.cpp
+index 651d10d..edfd4a1 100644
+--- a/libs/s25main/TerrainRenderer.cpp
++++ b/libs/s25main/TerrainRenderer.cpp
+@@ -787,6 +787,21 @@ void TerrainRenderer::draw(const Position& firstPt, const Position& lastPt, cons
+ 
+     lastOffset = Position(0, 0);
+ 
++    // Draws `count` triangles starting at triangle `first` of the bound arrays
++    const auto drawTriangles = [this](unsigned first, unsigned count) {
++#ifdef __EMSCRIPTEN__
++        // Emscripten's fixed function emulation mishandles a non-zero start index (wrong or no texture):
++        // point the arrays at the first triangle instead. VBOs are never used there.
++        static_assert(sizeof(Triangle) == 3 * 2 * sizeof(GLfloat) && sizeof(ColorTriangle) == 3 * 3 * sizeof(GLfloat));
++        glVertexPointer(2, GL_FLOAT, 0, &gl_vertices[first]);
++        glTexCoordPointer(2, GL_FLOAT, 0, &gl_texcoords[first]);
++        glColorPointer(3, GL_FLOAT, 0, &gl_colors[first]);
++        glDrawArrays(GL_TRIANGLES, 0, count * 3);
++#else
++        glDrawArrays(GL_TRIANGLES, first * 3, count * 3); // Arguments are in elements. 1 triangle has 3 values
++#endif
++    };
++
+     glEnableClientState(GL_COLOR_ARRAY);
+ 
+     if(vbo_vertices.isValid())
+@@ -843,8 +858,7 @@ void TerrainRenderer::draw(const Position& firstPt, const Position& lastPt, cons
+             }
+ 
+             RTTR_Assert(texture.tileOffset + texture.count <= size_.x * size_.y * 2u);
+-            glDrawArrays(GL_TRIANGLES, texture.tileOffset * 3,
+-                         texture.count * 3); // Arguments are in Elements. 1 triangle has 3 values
++            drawTriangles(texture.tileOffset, texture.count);
+         }
+     }
+     glPopMatrix();
+@@ -868,8 +882,7 @@ void TerrainRenderer::draw(const Position& firstPt, const Position& lastPt, cons
+                 lastOffset = texture.posOffset;
+             }
+             RTTR_Assert(texture.tileOffset + texture.count <= gl_vertices.size());
+-            glDrawArrays(GL_TRIANGLES, texture.tileOffset * 3,
+-                         texture.count * 3); // Arguments are in elements. 1 triangle has 3 values
++            drawTriangles(texture.tileOffset, texture.count);
+         }
+     }
+     glPopMatrix();

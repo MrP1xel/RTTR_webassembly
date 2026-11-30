@@ -1,0 +1,1135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 15:40:33 +0000
+Subject: [PATCH 1/5] Add WebAssembly (Emscripten) build of the client
+
+- Platform config cmake/emscripten.cmake using Emscripten ports (SDL2, SDL2_mixer, bzip2, zlib)
+- Link video/audio drivers statically (RTTR_STATIC_DRIVERS) with a built-in driver table
+- Browser-driven main loop, no frame limiter sleep, fixed /rttr prefix path
+- WebGL 1 via LEGACY_GL_EMULATION: BGRA<->RGBA conversion, no proxy textures, ES context
+- HTML shell storing the S2 game files and user data in IndexedDB
+- tools/web/build.sh to cross-compile Boost/Lua and build, docs in tools/web/README.md
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ cmake/emscripten.cmake                  |  21 +++
+ cmake/emscripten/FindBZip2.cmake        |  12 ++
+ cmake/emscripten/FindSDL2.cmake         |  10 +
+ cmake/emscripten/FindSDL_mixer.cmake    |  10 +
+ external/CMakeLists.txt                 |   4 +-
+ extras/CMakeLists.txt                   |   8 +-
+ extras/audioDrivers/SDL/CMakeLists.txt  |  19 +-
+ extras/videoDrivers/SDL2/CMakeLists.txt |  19 +-
+ extras/videoDrivers/SDL2/VideoSDL2.cpp  |  18 ++
+ libs/rttrConfig/src/RttrConfig.cpp      |   8 +
+ libs/s25client/CMakeLists.txt           |  26 +++
+ libs/s25client/s25client.cpp            |  34 ++++
+ libs/s25main/CMakeLists.txt             |   4 +
+ libs/s25main/FrameCounter.cpp           |   5 +
+ libs/s25main/Minimap.cpp                |   1 +
+ libs/s25main/drivers/DriverWrapper.cpp  | 112 +++++++++++
+ libs/s25main/drivers/DriverWrapper.h    |  14 +-
+ libs/s25main/ogl/OpenGLRenderer.cpp     |  80 +++++++-
+ libs/s25main/ogl/glTexturePacker.cpp    |  12 ++
+ tools/web/README.md                     |  41 ++++
+ tools/web/build.sh                      |  92 +++++++++
+ tools/web/shell.html                    | 236 ++++++++++++++++++++++++
+ 22 files changed, 769 insertions(+), 17 deletions(-)
+ create mode 100644 cmake/emscripten.cmake
+ create mode 100644 cmake/emscripten/FindBZip2.cmake
+ create mode 100644 cmake/emscripten/FindSDL2.cmake
+ create mode 100644 cmake/emscripten/FindSDL_mixer.cmake
+ create mode 100644 tools/web/README.md
+ create mode 100755 tools/web/build.sh
+ create mode 100644 tools/web/shell.html
+
+diff --git a/cmake/emscripten.cmake b/cmake/emscripten.cmake
+new file mode 100644
+index 0000000..0aae20b
+--- /dev/null
++++ b/cmake/emscripten.cmake
+@@ -0,0 +1,21 @@
++# Copyright (C) 2005 - 2026 Settlers Freaks <sf-team at siedler25.org>
++#
++# SPDX-License-Identifier: GPL-2.0-or-later
++
++# Platform configuration for building the client to WebAssembly with Emscripten.
++# Third party libraries (SDL2, SDL2_mixer, bzip2, zlib) come from the Emscripten ports,
++# Boost and Lua have to be cross-compiled and passed via CMAKE_PREFIX_PATH / LUA_* variables.
++
++# Use our own find modules for the Emscripten ports (take precedence over cmake/Modules)
++list(INSERT CMAKE_MODULE_PATH 0 "${CMAKE_CURRENT_LIST_DIR}/emscripten")
++
++set(RTTR_EMSCRIPTEN_PORT_FLAGS -sUSE_SDL=2 -sUSE_BZIP2=1 -sUSE_ZLIB=1)
++add_compile_options(${RTTR_EMSCRIPTEN_PORT_FLAGS} -fwasm-exceptions)
++add_link_options(${RTTR_EMSCRIPTEN_PORT_FLAGS} -fwasm-exceptions)
++
++# Not useful / not possible in a browser
++set(RTTR_BUILD_UPDATER OFF CACHE BOOL "" FORCE)
++set(RTTR_BUILD_EDITOR OFF CACHE BOOL "" FORCE)
++
++# Drivers are linked statically into the main module (no dlopen)
++set(RTTR_STATIC_DRIVERS ON CACHE INTERNAL "")
+diff --git a/cmake/emscripten/FindBZip2.cmake b/cmake/emscripten/FindBZip2.cmake
+new file mode 100644
+index 0000000..0cb5891
+--- /dev/null
++++ b/cmake/emscripten/FindBZip2.cmake
+@@ -0,0 +1,12 @@
++# bzip2 provided by the Emscripten port (-sUSE_BZIP2=1)
++if(NOT TARGET BZip2::BZip2)
++    add_library(BZip2::BZip2 INTERFACE IMPORTED)
++    set_target_properties(BZip2::BZip2 PROPERTIES
++        INTERFACE_COMPILE_OPTIONS "-sUSE_BZIP2=1"
++        INTERFACE_LINK_OPTIONS "-sUSE_BZIP2=1")
++endif()
++set(BZIP2_FOUND TRUE)
++set(BZip2_FOUND TRUE)
++set(BZIP2_VERSION_STRING "1.0.6")
++set(BZIP2_LIBRARIES BZip2::BZip2)
++set(BZIP2_INCLUDE_DIR "")
+diff --git a/cmake/emscripten/FindSDL2.cmake b/cmake/emscripten/FindSDL2.cmake
+new file mode 100644
+index 0000000..aa589a6
+--- /dev/null
++++ b/cmake/emscripten/FindSDL2.cmake
+@@ -0,0 +1,10 @@
++# SDL2 provided by the Emscripten port (-sUSE_SDL=2)
++if(NOT TARGET SDL2::SDL2)
++    add_library(SDL2::SDL2 INTERFACE IMPORTED)
++    set_target_properties(SDL2::SDL2 PROPERTIES
++        INTERFACE_COMPILE_OPTIONS "-sUSE_SDL=2"
++        INTERFACE_LINK_OPTIONS "-sUSE_SDL=2")
++    add_library(SDL2::SDL2main INTERFACE IMPORTED)
++endif()
++set(SDL2_FOUND TRUE)
++set(SDL2_VERSION_STRING "2.32.10")
+diff --git a/cmake/emscripten/FindSDL_mixer.cmake b/cmake/emscripten/FindSDL_mixer.cmake
+new file mode 100644
+index 0000000..64d032e
+--- /dev/null
++++ b/cmake/emscripten/FindSDL_mixer.cmake
+@@ -0,0 +1,10 @@
++# SDL2_mixer provided by the Emscripten port (-sUSE_SDL_MIXER=2), with OGG support for music
++if(NOT TARGET SDL_mixer::SDL_mixer)
++    add_library(SDL_mixer::SDL_mixer INTERFACE IMPORTED)
++    set_target_properties(SDL_mixer::SDL_mixer PROPERTIES
++        INTERFACE_COMPILE_OPTIONS "-sUSE_SDL=2;-sUSE_SDL_MIXER=2"
++        INTERFACE_LINK_OPTIONS "-sUSE_SDL=2;-sUSE_SDL_MIXER=2;-sSDL2_MIXER_FORMATS=[\"ogg\"]")
++endif()
++set(SDL_MIXER_FOUND TRUE)
++set(SDL_mixer_FOUND TRUE)
++set(SDL_MIXER_VERSION_STRING "2.8.0")
+diff --git a/external/CMakeLists.txt b/external/CMakeLists.txt
+index b3a8a8b..95decb7 100644
+--- a/external/CMakeLists.txt
++++ b/external/CMakeLists.txt
+@@ -51,7 +51,9 @@ add_subdirectory(liblobby)
+ add_subdirectory(libsiedler2)
+ add_subdirectory(libutil)
+ add_subdirectory(mygettext)
+-add_subdirectory(s25edit)
++if(NOT EMSCRIPTEN)
++    add_subdirectory(s25edit)
++endif()
+ if(RTTR_BUILD_UPDATER)
+     add_subdirectory(s25update)
+ endif()
+diff --git a/extras/CMakeLists.txt b/extras/CMakeLists.txt
+index 5f7d7b5..98e85ef 100644
+--- a/extras/CMakeLists.txt
++++ b/extras/CMakeLists.txt
+@@ -11,9 +11,11 @@ set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+ 
+ add_subdirectory(audioDrivers)
+ add_subdirectory(videoDrivers)
+-add_subdirectory(headlessConsole)
+-add_subdirectory(ai-battle)
+-add_subdirectory(replay-player)
++if(NOT EMSCRIPTEN)
++    add_subdirectory(headlessConsole)
++    add_subdirectory(ai-battle)
++    add_subdirectory(replay-player)
++endif()
+ if(RTTR_BUNDLE AND APPLE)
+     add_subdirectory(macosLauncher)
+ endif()
+diff --git a/extras/audioDrivers/SDL/CMakeLists.txt b/extras/audioDrivers/SDL/CMakeLists.txt
+index d0db8ee..b7b76c2 100644
+--- a/extras/audioDrivers/SDL/CMakeLists.txt
++++ b/extras/audioDrivers/SDL/CMakeLists.txt
+@@ -16,13 +16,22 @@ else()
+         gather_dll_by_name(OGG libogg-0.dll)
+     endif()
+ 
+-    add_library(audioSDL SHARED ${RTTR_DRIVER_INTERFACE} AudioSDL.cpp AudioSDL.h)
++    if(RTTR_STATIC_DRIVERS)
++        # Linked directly into the executable: give the common driver entry points unique names
++        add_library(audioSDL STATIC ${RTTR_DRIVER_INTERFACE} AudioSDL.cpp AudioSDL.h)
++        target_compile_definitions(audioSDL PRIVATE
++            GetDriverName=AudioSDL_GetDriverName GetDriverAPIVersion=AudioSDL_GetDriverAPIVersion)
++    else()
++        add_library(audioSDL SHARED ${RTTR_DRIVER_INTERFACE} AudioSDL.cpp AudioSDL.h)
++    endif()
+     target_link_libraries(audioSDL PRIVATE audiodrv SDL_mixer::SDL_mixer)
+     enable_warnings(audioSDL)
+ 
+-    install(TARGETS audioSDL
+-      RUNTIME DESTINATION ${RTTR_DRIVERDIR}/audio
+-      LIBRARY DESTINATION ${RTTR_DRIVERDIR}/audio
+-    )
++    if(NOT RTTR_STATIC_DRIVERS)
++        install(TARGETS audioSDL
++          RUNTIME DESTINATION ${RTTR_DRIVERDIR}/audio
++          LIBRARY DESTINATION ${RTTR_DRIVERDIR}/audio
++        )
++    endif()
+     add_dependencies(drivers audioSDL)
+ endif()
+diff --git a/extras/videoDrivers/SDL2/CMakeLists.txt b/extras/videoDrivers/SDL2/CMakeLists.txt
+index cc599f6..507ee11 100644
+--- a/extras/videoDrivers/SDL2/CMakeLists.txt
++++ b/extras/videoDrivers/SDL2/CMakeLists.txt
+@@ -6,7 +6,14 @@ set(SDL2_BUILDING_LIBRARY ON)
+ find_package(SDL2 2.0.5)
+ 
+ if(SDL2_FOUND)
+-    add_library(videoSDL2 SHARED ${RTTR_DRIVER_INTERFACE} VideoSDL2.cpp VideoSDL2.h icon.h icon.cpp)
++    if(RTTR_STATIC_DRIVERS)
++        # Linked directly into the executable: give the common driver entry points unique names
++        add_library(videoSDL2 STATIC ${RTTR_DRIVER_INTERFACE} VideoSDL2.cpp VideoSDL2.h icon.h icon.cpp)
++        target_compile_definitions(videoSDL2 PRIVATE
++            GetDriverName=VideoSDL2_GetDriverName GetDriverAPIVersion=VideoSDL2_GetDriverAPIVersion)
++    else()
++        add_library(videoSDL2 SHARED ${RTTR_DRIVER_INTERFACE} VideoSDL2.cpp VideoSDL2.h icon.h icon.cpp)
++    endif()
+ 
+     if(RTTR_OPENGL STREQUAL "GL4ES")
+         if(NOT TARGET GL)
+@@ -34,9 +41,11 @@ if(SDL2_FOUND)
+         gather_dll_by_name(SDL2 SDL2.dll)
+     endif()
+ 
+-    install(TARGETS videoSDL2
+-      RUNTIME DESTINATION ${RTTR_DRIVERDIR}/video
+-      LIBRARY DESTINATION ${RTTR_DRIVERDIR}/video
+-    )
++    if(NOT RTTR_STATIC_DRIVERS)
++        install(TARGETS videoSDL2
++          RUNTIME DESTINATION ${RTTR_DRIVERDIR}/video
++          LIBRARY DESTINATION ${RTTR_DRIVERDIR}/video
++        )
++    endif()
+     add_dependencies(drivers videoSDL2)
+ endif()
+diff --git a/extras/videoDrivers/SDL2/VideoSDL2.cpp b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+index 2bc3811..9cabdea 100644
+--- a/extras/videoDrivers/SDL2/VideoSDL2.cpp
++++ b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+@@ -154,6 +154,12 @@ bool VideoSDL2::createScreen(const std::string& title, const VideoMode size, Dis
+     else
+         profile = SDL_GL_CONTEXT_PROFILE_CORE;
+ 
++#ifdef __EMSCRIPTEN__
++    // WebGL 1 (OpenGL ES 2.0). The fixed function pipeline is emulated by Emscripten (LEGACY_GL_EMULATION)
++    CHECK_SDL(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2));
++    CHECK_SDL(SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0));
++    profile = SDL_GL_CONTEXT_PROFILE_ES;
++#endif
+     CHECK_SDL(SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, profile));
+ 
+     CHECK_SDL(SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8));
+@@ -167,6 +173,11 @@ bool VideoSDL2::createScreen(const std::string& title, const VideoMode size, Dis
+     // See https://github.com/Return-To-The-Roots/s25client/issues/1621
+     // commonFlags |= SDL_WINDOW_ALLOW_HIGHDPI;
+ 
++#ifdef __EMSCRIPTEN__
++    // Browsers only allow fullscreen after a user interaction, so always start with a (canvas) window
++    displayMode.type = DisplayMode::Windowed;
++#endif
++
+     unsigned windowTypeFlag = 0;
+     auto requestedSize = size;
+     if(displayMode == DisplayMode::Fullscreen)
+@@ -199,8 +210,10 @@ bool VideoSDL2::createScreen(const std::string& title, const VideoMode size, Dis
+     updateCurrentDisplayMode();
+     updateCurrentSizes();
+ 
++#ifndef __EMSCRIPTEN__ // The canvas is placed by the web page
+     if(displayMode != DisplayMode::Fullscreen)
+         moveWindowToCenter();
++#endif
+ 
+     SDL_Surface* iconSurf =
+       SDL_CreateRGBSurfaceFrom(image.data(), 48, 48, 32, 48 * 4, 0xFF000000, 0x00FF0000, 0x0000FF00, 0x000000FF);
+@@ -212,6 +225,11 @@ bool VideoSDL2::createScreen(const std::string& title, const VideoMode size, Dis
+         printError();
+ 
+     context = SDL_GL_CreateContext(window);
++    if(!context)
++    {
++        printError();
++        return false;
++    }
+ 
+ #ifdef _WIN32
+     SetWindowTextW(GetConsoleWindow(), boost::nowide::widen(title).c_str());
+diff --git a/libs/rttrConfig/src/RttrConfig.cpp b/libs/rttrConfig/src/RttrConfig.cpp
+index 6c648df..91d55dd 100644
+--- a/libs/rttrConfig/src/RttrConfig.cpp
++++ b/libs/rttrConfig/src/RttrConfig.cpp
+@@ -33,6 +33,14 @@ namespace bfs = boost::filesystem;
+ 
+ bfs::path RttrConfig::getPrefixPath()
+ {
++#ifdef __EMSCRIPTEN__
++    // There is no executable file in the browser: Use a fixed location in the virtual file system
++    // where the web page puts the data files. Can still be overwritten with RTTR_PREFIX_DIR.
++    {
++        bfs::path prefixPath = System::getPathFromEnvVar("RTTR_PREFIX_DIR");
++        return prefixPath.empty() ? bfs::path("/rttr") : prefixPath;
++    }
++#endif
+     // Determine install prefix
+     // Get path to current executable (at least for checks)
+     bfs::path fullExeFilepath = System::getExecutablePath();
+diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
+index de7317a..80e1ed5 100644
+--- a/libs/s25client/CMakeLists.txt
++++ b/libs/s25client/CMakeLists.txt
+@@ -33,6 +33,32 @@ endif()
+ 
+ add_dependencies(s25client drivers translations)
+ 
++if(RTTR_STATIC_DRIVERS)
++    target_link_libraries(s25client PRIVATE videoSDL2 audioSDL)
++endif()
++
++if(EMSCRIPTEN)
++    # Data folder (RTTR files + translations) as assembled by copyDepsToBuildDir after the translations target
++    get_filename_component(rttrDataBuildDir "${RTTR_DATADIR}/RTTR" ABSOLUTE BASE_DIR "${CMAKE_BINARY_DIR}")
++    set(RTTR_WEB_SHELL "${PROJECT_SOURCE_DIR}/tools/web/shell.html" CACHE FILEPATH "HTML shell for the web build")
++    set_target_properties(s25client PROPERTIES SUFFIX ".html")
++    target_link_options(s25client PRIVATE
++        -sLEGACY_GL_EMULATION=1
++        -sGL_ENABLE_GET_PROC_ADDRESS=1
++        -sALLOW_MEMORY_GROWTH=1
++        -sINITIAL_MEMORY=256MB
++        -sSTACK_SIZE=8MB
++        -sFORCE_FILESYSTEM=1
++        -sINVOKE_RUN=0
++        -sEXIT_RUNTIME=0
++        "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','IDBFS']"
++        -lidbfs.js
++        --preload-file "${rttrDataBuildDir}@/rttr/${RTTR_DATADIR}/RTTR"
++        --shell-file "${RTTR_WEB_SHELL}"
++    )
++    set_property(TARGET s25client APPEND PROPERTY LINK_DEPENDS "${RTTR_WEB_SHELL}")
++endif()
++
+ if(WIN32)
+     target_include_directories(s25client PRIVATE ${rcDir})
+     target_link_libraries(s25client PRIVATE ole32 ws2_32 shlwapi imagehlp)
+diff --git a/libs/s25client/s25client.cpp b/libs/s25client/s25client.cpp
+index 950eddb..26fb8b7 100644
+--- a/libs/s25client/s25client.cpp
++++ b/libs/s25client/s25client.cpp
+@@ -34,6 +34,9 @@
+ #include <iostream>
+ #include <limits>
+ #include <vector>
++#ifdef __EMSCRIPTEN__
++#    include <emscripten.h>
++#endif
+ #if RTTR_HAS_VLD
+ #    include <vld.h>
+ #endif
+@@ -88,6 +91,9 @@ void waitForEnter()
+     if(waited)
+         return;
+     waited = true;
++#ifdef __EMSCRIPTEN__
++    return; // No console to wait for in the browser
++#endif
+     bnw::cerr << "\n\nPress ENTER to close this window . . .\n";
+     bnw::cin.clear();
+     bnw::cin.ignore(std::numeric_limits<std::streamsize>::max(), '\n');
+@@ -443,8 +449,14 @@ int runProgram(po::variables_map& options)
+         }
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // The browser drives the main loop, so the game manager must outlive this function
++    auto& gameManager = *new SetGlobalInstanceWrapper<GameManager>(setGlobalGameManager, LOG, SETTINGS, VIDEODRIVER,
++                                                                   AUDIODRIVER, WINDOWMANAGER);
++#else
+     SetGlobalInstanceWrapper<GameManager> gameManager(setGlobalGameManager, LOG, SETTINGS, VIDEODRIVER, AUDIODRIVER,
+                                                       WINDOWMANAGER);
++#endif
+     try
+     {
+         if(!initGame(gameManager))
+@@ -462,6 +474,28 @@ int runProgram(po::variables_map& options)
+ 
+         // Hauptschleife
+ 
++#ifdef __EMSCRIPTEN__
++        emscripten_set_main_loop_arg(
++          [](void* arg) {
++              auto& gm = *static_cast<GameManager*>(arg);
++              try
++              {
++                  if(gm.run())
++                      return;
++              } catch(const RTTR_AssertError& error)
++              {
++                  LOG.write("%1%\n", LogTarget::Stderr) % error.what();
++              }
++              gm.stop();
++              libsiedler2::setAllocator(nullptr);
++              emscripten_cancel_main_loop();
++              // Tell the web page that the game was closed
++              emscripten_run_script("if(Module.onGameExit) Module.onGameExit();");
++          },
++          static_cast<GameManager*>(&gameManager), 0, false);
++        return 0;
++#endif
++
+         while(gameManager.run())
+         {
+ #ifndef _WIN32
+diff --git a/libs/s25main/CMakeLists.txt b/libs/s25main/CMakeLists.txt
+index da699b5..55c8130 100644
+--- a/libs/s25main/CMakeLists.txt
++++ b/libs/s25main/CMakeLists.txt
+@@ -92,5 +92,9 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+     target_link_libraries(s25Main PUBLIC ${CMAKE_DL_LIBS}) # For dynamic driver loading (DriverWrapper)
+ endif()
+ 
++if(RTTR_STATIC_DRIVERS)
++    target_compile_definitions(s25Main PUBLIC RTTR_STATIC_DRIVERS)
++endif()
++
+ include(EnableWarnings)
+ enable_warnings(s25Main)
+diff --git a/libs/s25main/FrameCounter.cpp b/libs/s25main/FrameCounter.cpp
+index 2432458..eebbcbd 100644
+--- a/libs/s25main/FrameCounter.cpp
++++ b/libs/s25main/FrameCounter.cpp
+@@ -101,6 +101,11 @@ void FrameLimiter::update(clock::time_point curTime)
+ void FrameLimiter::sleepTillNextFrame(clock::time_point curTime)
+ {
+     using namespace std::chrono;
++#ifdef __EMSCRIPTEN__
++    // The browser paces the main loop (requestAnimationFrame). Sleeping would only busy-wait.
++    (void)curTime;
++    return;
++#endif
+     nanoseconds waitTime = duration_cast<nanoseconds>(frameTimer_.calcTimeToNextFrame(curTime));
+     // No time to waste?
+     if(waitTime <= nanoseconds::zero())
+diff --git a/libs/s25main/Minimap.cpp b/libs/s25main/Minimap.cpp
+index 9435da0..ad423e9 100644
+--- a/libs/s25main/Minimap.cpp
++++ b/libs/s25main/Minimap.cpp
+@@ -5,6 +5,7 @@
+ #include "Minimap.h"
+ #include "RttrForeachPt.h"
+ #include "libsiedler2/PixelBufferBGRA.h"
++#include <cstdlib>
+ 
+ Minimap::Minimap(const MapExtent& mapSize) : mapSize(mapSize) {}
+ 
+diff --git a/libs/s25main/drivers/DriverWrapper.cpp b/libs/s25main/drivers/DriverWrapper.cpp
+index f8e9a11..b534b1a 100644
+--- a/libs/s25main/drivers/DriverWrapper.cpp
++++ b/libs/s25main/drivers/DriverWrapper.cpp
+@@ -15,6 +15,116 @@
+ #include "s25util/error.h"
+ #include <array>
+ 
++#ifdef RTTR_STATIC_DRIVERS
++#    include "driver/AudioInterface.h"
++#    include "driver/VideoInterface.h"
++#    include <cstring>
++
++// Entry points of the drivers linked into the executable (see RTTR_STATIC_DRIVERS in the driver CMakeLists)
++extern "C" {
++const char* VideoSDL2_GetDriverName();
++unsigned VideoSDL2_GetDriverAPIVersion();
++const char* AudioSDL_GetDriverName();
++unsigned AudioSDL_GetDriverAPIVersion();
++}
++
++namespace {
++struct StaticFunction
++{
++    const char* name;
++    void* fct;
++};
++struct StaticDriver
++{
++    drivers::DriverType type;
++    const char* (*getName)();
++    std::array<StaticFunction, 4> functions;
++};
++
++const std::array<StaticDriver, 2>& getStaticDrivers()
++{
++    static const std::array<StaticDriver, 2> staticDrivers = {{
++      {drivers::DriverType::Video,
++       VideoSDL2_GetDriverName,
++       {{{"GetDriverName", reinterpret_cast<void*>(&VideoSDL2_GetDriverName)},
++         {"GetDriverAPIVersion", reinterpret_cast<void*>(&VideoSDL2_GetDriverAPIVersion)},
++         {"CreateVideoInstance", reinterpret_cast<void*>(&CreateVideoInstance)},
++         {"FreeVideoInstance", reinterpret_cast<void*>(&FreeVideoInstance)}}}},
++      {drivers::DriverType::Audio,
++       AudioSDL_GetDriverName,
++       {{{"GetDriverName", reinterpret_cast<void*>(&AudioSDL_GetDriverName)},
++         {"GetDriverAPIVersion", reinterpret_cast<void*>(&AudioSDL_GetDriverAPIVersion)},
++         {"CreateAudioInstance", reinterpret_cast<void*>(&CreateAudioInstance)},
++         {"FreeAudioInstance", reinterpret_cast<void*>(&FreeAudioInstance)}}}},
++    }};
++    return staticDrivers;
++}
++} // namespace
++
++namespace drivers {
++DriverWrapper::DriverWrapper() = default;
++DriverWrapper::~DriverWrapper() = default;
++
++void DriverWrapper::unload()
++{
++    staticDriverIdx = -1;
++}
++
++bool DriverWrapper::load(const DriverType dt, std::string& preference)
++{
++    unload();
++    const auto& staticDrivers = getStaticDrivers();
++    int firstMatch = -1;
++    for(unsigned i = 0; i < staticDrivers.size(); i++)
++    {
++        if(staticDrivers[i].type != dt)
++            continue;
++        if(firstMatch < 0)
++            firstMatch = static_cast<int>(i);
++        if(preference == staticDrivers[i].getName())
++        {
++            staticDriverIdx = static_cast<int>(i);
++            return true;
++        }
++    }
++    if(firstMatch < 0)
++        return false;
++    staticDriverIdx = firstMatch;
++    preference = staticDrivers[firstMatch].getName();
++    return true;
++}
++
++bool DriverWrapper::isLoaded() const
++{
++    return staticDriverIdx >= 0;
++}
++
++void* DriverWrapper::getStaticFunction(const std::string& name) const
++{
++    if(staticDriverIdx < 0)
++        return nullptr;
++    for(const auto& fct : getStaticDrivers()[staticDriverIdx].functions)
++    {
++        if(name == fct.name)
++            return fct.fct;
++    }
++    return nullptr;
++}
++
++std::vector<DriverWrapper::DriverItem> DriverWrapper::loadDriverList(const DriverType dt)
++{
++    std::vector<DriverItem> driverList;
++    for(const auto& drv : getStaticDrivers())
++    {
++        if(drv.type == dt)
++            driverList.push_back(DriverItem("", drv.getName()));
++    }
++    return driverList;
++}
++} // namespace drivers
++
++#else // RTTR_STATIC_DRIVERS
++
+ namespace dll = boost::dll;
+ 
+ namespace {
+@@ -173,3 +283,5 @@ std::vector<DriverWrapper::DriverItem> DriverWrapper::loadDriverList(const Drive
+     return driverList;
+ }
+ } // namespace drivers
++
++#endif // RTTR_STATIC_DRIVERS
+diff --git a/libs/s25main/drivers/DriverWrapper.h b/libs/s25main/drivers/DriverWrapper.h
+index 1d7c6eb..3a29441 100644
+--- a/libs/s25main/drivers/DriverWrapper.h
++++ b/libs/s25main/drivers/DriverWrapper.h
+@@ -4,7 +4,9 @@
+ 
+ #pragma once
+ 
+-#include <boost/dll/shared_library.hpp>
++#ifndef RTTR_STATIC_DRIVERS
++#    include <boost/dll/shared_library.hpp>
++#endif
+ #include <boost/filesystem/path.hpp>
+ #include <string>
+ #include <type_traits>
+@@ -46,14 +48,24 @@ public:
+     template<typename T>
+     T* getFunction(const std::string& name)
+     {
++#ifdef RTTR_STATIC_DRIVERS
++        return reinterpret_cast<T*>(getStaticFunction(name));
++#else
+         return dll.get<T>(name);
++#endif
+     }
+ 
+     /// Läd eine Liste von verfügbaren Treibern
+     static std::vector<DriverItem> loadDriverList(DriverType dt);
+ 
+ private:
++#ifdef RTTR_STATIC_DRIVERS
++    /// Drivers are linked into the executable. Index into the static driver table or -1 if none loaded
++    int staticDriverIdx = -1;
++    void* getStaticFunction(const std::string& name) const;
++#else
+     boost::dll::shared_library dll;
++#endif
+     /// Checks if the library is valid. Puts either the name or the error message into nameOrError
+     static bool checkLibrary(const bfs::path& path, DriverType dt, std::string& nameOrError);
+ };
+diff --git a/libs/s25main/ogl/OpenGLRenderer.cpp b/libs/s25main/ogl/OpenGLRenderer.cpp
+index a66ceac..31bcc4a 100644
+--- a/libs/s25main/ogl/OpenGLRenderer.cpp
++++ b/libs/s25main/ogl/OpenGLRenderer.cpp
+@@ -8,6 +8,11 @@
+ #include "glArchivItem_Bitmap.h"
+ #include "openglCfg.hpp"
+ #include <glad/glad.h>
++#ifdef __EMSCRIPTEN__
++#    include <cstdint>
++#    include <utility>
++#    include <vector>
++#endif
+ 
+ void OpenGLRenderer::synchronize()
+ {
+@@ -121,11 +126,82 @@ void OpenGLRenderer::drawLine(DrawPoint pt1, DrawPoint pt2, unsigned width, unsi
+     glEnable(GL_TEXTURE_2D);
+ }
+ 
++#ifdef __EMSCRIPTEN__
++// WebGL does not support BGRA pixel data, but the game stores all images as BGRA.
++// Wrap the affected GL functions to swap red and blue on the fly.
++namespace {
++PFNGLTEXIMAGE2DPROC origTexImage2D = nullptr;
++PFNGLTEXSUBIMAGE2DPROC origTexSubImage2D = nullptr;
++PFNGLREADPIXELSPROC origReadPixels = nullptr;
++
++void swapRedBlue(uint8_t* data, size_t numPixels)
++{
++    for(size_t i = 0; i < numPixels; i++, data += 4)
++        std::swap(data[0], data[2]);
++}
++
++const void* toRGBA(GLenum& format, GLenum type, GLsizei width, GLsizei height, const void* pixels,
++                   std::vector<uint8_t>& tmpBuffer)
++{
++    if(format != GL_BGRA || type != GL_UNSIGNED_BYTE)
++        return pixels;
++    format = GL_RGBA;
++    if(!pixels)
++        return nullptr;
++    const auto numPixels = static_cast<size_t>(width) * static_cast<size_t>(height);
++    const auto* src = static_cast<const uint8_t*>(pixels);
++    tmpBuffer.assign(src, src + numPixels * 4u);
++    swapRedBlue(tmpBuffer.data(), numPixels);
++    return tmpBuffer.data();
++}
++
++void APIENTRY texImage2DBGRA(GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height,
++                             GLint border, GLenum format, GLenum type, const void* pixels)
++{
++    std::vector<uint8_t> tmp;
++    pixels = toRGBA(format, type, width, height, pixels, tmp);
++    // WebGL 1 requires internal format == format
++    if(internalformat == GL_RGBA8 || internalformat == GL_BGRA)
++        internalformat = GL_RGBA;
++    origTexImage2D(target, level, internalformat, width, height, border, format, type, pixels);
++}
++
++void APIENTRY texSubImage2DBGRA(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width,
++                                GLsizei height, GLenum format, GLenum type, const void* pixels)
++{
++    std::vector<uint8_t> tmp;
++    pixels = toRGBA(format, type, width, height, pixels, tmp);
++    origTexSubImage2D(target, level, xoffset, yoffset, width, height, format, type, pixels);
++}
++
++void APIENTRY readPixelsBGRA(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type,
++                             void* pixels)
++{
++    const bool convert = format == GL_BGRA && type == GL_UNSIGNED_BYTE;
++    origReadPixels(x, y, width, height, convert ? GL_RGBA : format, type, pixels);
++    if(convert && pixels)
++        swapRedBlue(static_cast<uint8_t*>(pixels), static_cast<size_t>(width) * static_cast<size_t>(height));
++}
++} // namespace
++#endif
++
+ bool OpenGLRenderer::initOpenGL(OpenGL_Loader_Proc loader)
+ {
+ #if RTTR_OGL_ES
+-    return gladLoadGLES2Loader(loader) != 0;
++    const bool result = gladLoadGLES2Loader(loader) != 0;
+ #else
+-    return gladLoadGLLoader(loader) != 0;
++    const bool result = gladLoadGLLoader(loader) != 0;
++#endif
++#ifdef __EMSCRIPTEN__
++    if(result && glad_glTexImage2D != texImage2DBGRA)
++    {
++        origTexImage2D = glad_glTexImage2D;
++        origTexSubImage2D = glad_glTexSubImage2D;
++        origReadPixels = glad_glReadPixels;
++        glad_glTexImage2D = texImage2DBGRA;
++        glad_glTexSubImage2D = texSubImage2DBGRA;
++        glad_glReadPixels = readPixelsBGRA;
++    }
+ #endif
++    return result;
+ }
+diff --git a/libs/s25main/ogl/glTexturePacker.cpp b/libs/s25main/ogl/glTexturePacker.cpp
+index c91b2f5..f1ce6b7 100644
+--- a/libs/s25main/ogl/glTexturePacker.cpp
++++ b/libs/s25main/ogl/glTexturePacker.cpp
+@@ -167,12 +167,20 @@ bool glTexture::checkSize(const Extent& size) const
+ {
+     if(!handle)
+         return false;
++#ifdef __EMSCRIPTEN__
++    // WebGL has neither proxy textures nor glGetTexLevelParameter: Compare against the maximum size
++    GLint maxSize = 0;
++    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxSize);
++    return size.x > 0 && size.y > 0 && size.x <= static_cast<unsigned>(maxSize)
++           && size.y <= static_cast<unsigned>(maxSize);
++#else
+     VIDEODRIVER.bindTexture(handle);
+     glTexImage2D(GL_PROXY_TEXTURE_2D, 0, GL_RGBA, size.x, size.y, 0, GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
+     int resultWidth;
+     glGetTexLevelParameteriv(GL_PROXY_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &resultWidth);
+ 
+     return resultWidth > 0;
++#endif
+ }
+ 
+ bool glTexture::uploadData(const libsiedler2::PixelBufferBGRA& buffer)
+@@ -183,7 +191,11 @@ bool glTexture::uploadData(const libsiedler2::PixelBufferBGRA& buffer)
+     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, buffer.getWidth(), buffer.getHeight(), 0, GL_BGRA, GL_UNSIGNED_BYTE,
+                  buffer.getPixelPtr());
+     size = Extent(buffer.getWidth(), buffer.getHeight());
++#ifdef __EMSCRIPTEN__
++    return glGetError() == GL_NO_ERROR;
++#else
+     int resultWidth;
+     glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &resultWidth);
+     return resultWidth > 0;
++#endif
+ }
+diff --git a/tools/web/README.md b/tools/web/README.md
+new file mode 100644
+index 0000000..0f13f69
+--- /dev/null
++++ b/tools/web/README.md
+@@ -0,0 +1,41 @@
++# Web (WebAssembly) build
++
++The client can be compiled to WebAssembly with [Emscripten](https://emscripten.org) and played in a browser.
++
++## Building
++
++1. Install and activate the Emscripten SDK (tested with 7.0.1):
++   `git clone https://github.com/emscripten-core/emsdk && cd emsdk && ./emsdk install latest && ./emsdk activate latest && source emsdk_env.sh`
++2. Make sure `cmake`, `ninja`, `git`, `curl` and `msgfmt` (gettext) are installed.
++3. Run `tools/web/build.sh`. It cross-compiles Boost and Lua (once), then the game.
++4. Serve `build-wasm/bin` over HTTP (`python3 -m http.server -d build-wasm/bin 8080`) and open
++   `http://localhost:8080/s25client.html`. Opening the file directly (`file://`) does not work.
++
++Output: `s25client.html` (page), `s25client.js`, `s25client.wasm` (~6 MB) and `s25client.data`
++(~100 MB: the RTTR data folder with maps, music and translations).
++
++## Playing
++
++On first start the page asks for the folder of an original *The Settlers II Gold Edition* installation
++(the one containing `DATA` and `GFX`). The files are copied into the browser's IndexedDB storage
++(names are upper-cased, so lower-case installs work too) and are reused on the next visit.
++Settings, savegames and replays (`~/.s25rttr`) are stored in IndexedDB as well.
++
++## How it works
++
++- `cmake/emscripten.cmake` is picked up automatically as platform config. It uses the Emscripten ports for
++  SDL2, SDL2_mixer (OGG), bzip2 and zlib (`cmake/emscripten/Find*.cmake`).
++- The video and audio drivers are linked statically (`RTTR_STATIC_DRIVERS`) instead of being loaded with
++  `dlopen`; `DriverWrapper` then uses a built-in table of the driver entry points.
++- Rendering uses the fixed function OpenGL code through Emscripten's `LEGACY_GL_EMULATION` on WebGL 1.
++  WebGL lacks BGRA pixel data and proxy textures, so `OpenGLRenderer` wraps `glTexImage2D`, `glTexSubImage2D`
++  and `glReadPixels` to convert BGRA <-> RGBA, and `glTexture::checkSize` compares against `GL_MAX_TEXTURE_SIZE`.
++- The main loop is driven by the browser (`emscripten_set_main_loop`), the frame limiter does not sleep.
++- The file system root of the game is `/rttr` (see `RttrConfig::getPrefixPath`).
++
++## Limitations
++
++- No network play (LAN/online lobby): browsers cannot open raw TCP/UDP sockets. UPnP is stubbed out.
++- The original MIDI music of S2 is not played (no MIDI synthesizer); the OGG music of RTTR works.
++- Fullscreen can only be entered after a user interaction, so the game always starts windowed.
++- The map editor (s25edit), updater and the headless tools are not built.
+diff --git a/tools/web/build.sh b/tools/web/build.sh
+new file mode 100755
+index 0000000..7ebdfdf
+--- /dev/null
++++ b/tools/web/build.sh
+@@ -0,0 +1,92 @@
++#!/usr/bin/env bash
++# Copyright (C) 2005 - 2026 Settlers Freaks <sf-team at siedler25.org>
++#
++# SPDX-License-Identifier: GPL-2.0-or-later
++#
++# Build the s25client for the web (WebAssembly) with Emscripten.
++# Requirements: an activated Emscripten SDK (emcc in PATH), cmake, ninja, git, curl, msgfmt (gettext)
++#
++# Usage: tools/web/build.sh [deps-dir] [build-dir]
++#   deps-dir:  where Boost and Lua are cross-compiled to (default: ../wasm-deps next to the source)
++#   build-dir: CMake build directory (default: build-wasm)
++# The result is in <build-dir>/bin: s25client.html, .js, .wasm and .data (serve them over HTTP).
++
++set -euo pipefail
++
++SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
++DEPS_DIR="$(realpath -m "${1:-${SRC_DIR}/../wasm-deps}")"
++BUILD_DIR="$(realpath -m "${2:-${SRC_DIR}/build-wasm}")"
++PREFIX="${DEPS_DIR}/prefix"
++BOOST_VERSION=1.86.0
++LUA_VERSION=5.4.7
++JOBS="$(nproc)"
++
++command -v emcc >/dev/null || { echo "emcc not found: activate the Emscripten SDK first (source emsdk_env.sh)"; exit 1; }
++mkdir -p "${DEPS_DIR}/src" "${PREFIX}/lib" "${PREFIX}/include"
++
++# Emscripten ports used by the game
++embuilder build sdl2 bzip2 zlib ogg vorbis
++
++# Lua (built with wasm exceptions / setjmp to match the rest of the code)
++if [ ! -f "${PREFIX}/lib/liblua.a" ]; then
++    luaSrc="${DEPS_DIR}/src/lua-${LUA_VERSION}"
++    [ -d "${luaSrc}" ] || git clone --depth 1 -b "v${LUA_VERSION}" https://github.com/lua/lua.git "${luaSrc}"
++    objDir="${DEPS_DIR}/src/lua-obj"
++    mkdir -p "${objDir}"
++    for f in "${luaSrc}"/*.c; do
++        case "$(basename "$f")" in lua.c|luac.c|onelua.c|ltests.c) continue ;; esac
++        emcc -O2 -fwasm-exceptions -sSUPPORT_LONGJMP=wasm -c "$f" -o "${objDir}/$(basename "${f%.c}").o"
++    done
++    emar rcs "${PREFIX}/lib/liblua.a" "${objDir}"/*.o
++    cp "${luaSrc}"/{lua.h,luaconf.h,lualib.h,lauxlib.h} "${PREFIX}/include/"
++    printf 'extern "C" {\n#include "lua.h"\n#include "lualib.h"\n#include "lauxlib.h"\n}\n' > "${PREFIX}/include/lua.hpp"
++fi
++
++# Boost
++if [ ! -f "${PREFIX}/lib/libboost_locale.a" ]; then
++    boostSrc="${DEPS_DIR}/src/boost-${BOOST_VERSION}"
++    if [ ! -d "${boostSrc}" ]; then
++        curl -fL -o "${DEPS_DIR}/src/boost.tar.xz" \
++            "https://github.com/boostorg/boost/releases/download/boost-${BOOST_VERSION}/boost-${BOOST_VERSION}-b2-nodocs.tar.xz"
++        tar -xJf "${DEPS_DIR}/src/boost.tar.xz" -C "${DEPS_DIR}/src"
++    fi
++    (
++        cd "${boostSrc}"
++        [ -x b2 ] || ./bootstrap.sh
++        echo "using emscripten : : emcc ;" > user-config.jam
++        ./b2 --user-config=user-config.jam toolset=emscripten link=static runtime-link=static variant=release \
++            threading=multi --with-filesystem --with-iostreams --with-locale --with-program_options \
++            --with-nowide --with-system -sNO_ZLIB=0 -sNO_BZIP2=0 -sNO_LZMA=1 -sNO_ZSTD=1 \
++            boost.locale.icu=off boost.locale.iconv=on boost.locale.posix=on boost.locale.std=on \
++            cxxflags="-O2 -fwasm-exceptions -sUSE_BZIP2=1 -sUSE_ZLIB=1" cflags="-O2 -sUSE_BZIP2=1 -sUSE_ZLIB=1" \
++            --prefix="${PREFIX}" -j"${JOBS}" install
++    )
++    # b2 records the libraries as 64 bit, but they are wasm32: drop that check from the CMake configs
++    python3 - "${PREFIX}/lib/cmake" <<'EOF'
++import glob, os, re, sys
++for p in glob.glob(os.path.join(sys.argv[1], '*', 'lib*-variant-static.cmake')):
++    s = open(p).read()
++    s = re.sub(r'if\(CMAKE_SIZEOF_VOID_P EQUAL 4\)\n.*?\nendif\(\)\n', '', s, flags=re.S)
++    open(p, 'w').write(s)
++EOF
++fi
++
++# The game
++emcmake cmake -S "${SRC_DIR}" -B "${BUILD_DIR}" -G Ninja \
++    -DCMAKE_BUILD_TYPE=Release \
++    -DBUILD_TESTING=OFF \
++    -DRTTR_ENABLE_OPTIMIZATIONS=OFF \
++    -DCMAKE_PREFIX_PATH="${PREFIX}" \
++    -DCMAKE_FIND_ROOT_PATH="${PREFIX}" \
++    -DBoost_DIR="${PREFIX}/lib/cmake/Boost-${BOOST_VERSION}" \
++    -DBoost_USE_STATIC_LIBS=ON \
++    -DBoost_USE_STATIC_RUNTIME=ON \
++    -DRTTR_USE_STATIC_BOOST=ON \
++    -DLUA_INCLUDE_DIR="${PREFIX}/include" \
++    -DLUA_LIBRARY="${PREFIX}/lib/liblua.a" \
++    -DLUA_MATH_LIBRARY="${PREFIX}/lib/liblua.a"
++cmake --build "${BUILD_DIR}" --target s25client -j"${JOBS}"
++
++echo
++echo "Done. Serve ${BUILD_DIR}/bin over HTTP, e.g.:"
++echo "  python3 -m http.server -d \"${BUILD_DIR}/bin\" 8080   # then open http://localhost:8080/s25client.html"
+diff --git a/tools/web/shell.html b/tools/web/shell.html
+new file mode 100644
+index 0000000..eca03c4
+--- /dev/null
++++ b/tools/web/shell.html
+@@ -0,0 +1,236 @@
++<!doctype html>
++<html lang="en">
++<head>
++<meta charset="utf-8">
++<meta name="viewport" content="width=device-width, initial-scale=1">
++<title>Return to the Roots</title>
++<style>
++  :root {
++    --bg: #14110d;
++    --panel: #221c14;
++    --border: #5a4a32;
++    --text: #efe6d4;
++    --muted: #b3a688;
++    --accent: #d9a441;
++    --accent-text: #1b150c;
++    --error: #ff8a7a;
++  }
++  * { box-sizing: border-box; }
++  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
++    font: 15px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
++  body { display: flex; align-items: center; justify-content: center; overflow: hidden; }
++  #canvas { display: block; outline: none; background: #000; max-width: 100vw; max-height: 100vh; }
++  #overlay { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
++    padding: 16px; background: var(--bg); }
++  .panel { width: 100%; max-width: 560px; background: var(--panel); border: 1px solid var(--border);
++    border-radius: 10px; padding: 24px; }
++  h1 { margin: 0 0 4px; font-size: 22px; }
++  .sub { margin: 0 0 18px; color: var(--muted); }
++  p { margin: 0 0 12px; }
++  code { background: #00000055; padding: 1px 5px; border-radius: 4px; }
++  .row { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 16px; }
++  button, label.btn { appearance: none; border: 1px solid var(--border); background: transparent; color: var(--text);
++    border-radius: 6px; padding: 9px 16px; font: inherit; cursor: pointer; }
++  button.primary, label.btn.primary { background: var(--accent); color: var(--accent-text); border-color: var(--accent);
++    font-weight: 600; }
++  button:disabled { opacity: .5; cursor: default; }
++  input[type=file] { display: none; }
++  #status { min-height: 1.5em; color: var(--muted); margin-top: 14px; font-size: 14px; white-space: pre-line; }
++  #status.error { color: var(--error); }
++  progress { width: 100%; height: 8px; margin-top: 10px; accent-color: var(--accent); }
++  .hidden { display: none !important; }
++</style>
++</head>
++<body>
++<canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
++
++<div id="overlay">
++  <div class="panel">
++    <h1>Return to the Roots</h1>
++    <p class="sub">Settlers II remake, running in your browser (WebAssembly)</p>
++
++    <div id="step-loading">
++      <p>Loading game engine and data…</p>
++      <progress id="progress" max="100" value="0"></progress>
++    </div>
++
++    <div id="step-files" class="hidden">
++      <p>The game needs the files of an original <strong>The Settlers II (Gold Edition)</strong> installation.
++        Select the installation folder (the one that contains <code>DATA</code> and <code>GFX</code>).</p>
++      <p class="sub">The files are copied into your browser's local storage only; nothing is uploaded.</p>
++      <div class="row">
++        <label class="btn primary" for="s2dir">Choose S2 folder…</label>
++        <input id="s2dir" type="file" webkitdirectory directory multiple>
++        <button id="play" class="hidden primary">Play</button>
++        <button id="forget" class="hidden">Remove stored S2 files</button>
++      </div>
++    </div>
++
++    <div id="status" role="status"></div>
++  </div>
++</div>
++
++<script>
++(function () {
++  'use strict';
++  var GAME_DIR = '/rttr/share/s25rttr/S2';
++  var USER_DIR = '/home/web_user/.s25rttr';
++  var REQUIRED = ['DATA/IO/IO.DAT', 'DATA/RESOURCE.DAT', 'GFX/PALETTE/PAL5.BBM'];
++
++  var $ = function (id) { return document.getElementById(id); };
++  var statusEl = $('status');
++  function setStatus(msg, isError) {
++    statusEl.textContent = msg || '';
++    statusEl.classList.toggle('error', !!isError);
++  }
++  function show(id, visible) { $(id).classList.toggle('hidden', !visible); }
++
++  var syncing = false;
++  function persist() {
++    if (syncing || !window.FS) return;
++    syncing = true;
++    FS.syncfs(false, function (err) {
++      syncing = false;
++      if (err) console.warn('Saving to browser storage failed', err);
++    });
++  }
++
++  function fileExists(path) {
++    try { FS.stat(path); return true; } catch (e) { return false; }
++  }
++  function hasGameFiles() {
++    return REQUIRED.every(function (p) { return fileExists(GAME_DIR + '/' + p); });
++  }
++
++  function rmTree(path) {
++    var entries = FS.readdir(path);
++    for (var i = 0; i < entries.length; i++) {
++      var name = entries[i];
++      if (name === '.' || name === '..') continue;
++      var full = path + '/' + name;
++      if (FS.isDir(FS.stat(full).mode)) { rmTree(full); FS.rmdir(full); } else { FS.unlink(full); }
++    }
++  }
++
++  function updateFilesStep() {
++    var ok = hasGameFiles();
++    show('play', ok);
++    show('forget', ok);
++    if (ok) setStatus('Settlers II files found. Ready to play.');
++  }
++
++  // Copy the selected S2 installation: keep everything below the folder holding DATA and GFX,
++  // with upper case names as the game expects (e.g. GOG installs may use lower case).
++  async function importFiles(fileList) {
++    var files = Array.prototype.slice.call(fileList);
++    var root = null;
++    for (var i = 0; i < files.length && root === null; i++) {
++      var parts = files[i].webkitRelativePath.split('/');
++      for (var j = 0; j < parts.length - 1; j++) {
++        if (parts[j].toUpperCase() === 'DATA' && parts.slice(j + 1).join('/').toUpperCase() === 'IO/IO.DAT') {
++          root = parts.slice(0, j).join('/');
++          break;
++        }
++      }
++    }
++    if (root === null) {
++      setStatus('Could not find DATA/IO/IO.DAT in the selected folder. Please select the Settlers II installation folder.', true);
++      return;
++    }
++    var prefix = root ? root + '/' : '';
++    var wanted = files.filter(function (f) {
++      if (f.webkitRelativePath.indexOf(prefix) !== 0) return false;
++      var top = f.webkitRelativePath.slice(prefix.length).split('/')[0].toUpperCase();
++      return top === 'DATA' || top === 'GFX';
++    });
++    rmTree(GAME_DIR);
++    var progress = $('progress');
++    show('step-loading', true);
++    for (var k = 0; k < wanted.length; k++) {
++      var rel = wanted[k].webkitRelativePath.slice(prefix.length).toUpperCase();
++      var target = GAME_DIR + '/' + rel;
++      FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
++      FS.writeFile(target, new Uint8Array(await wanted[k].arrayBuffer()));
++      progress.value = Math.round(100 * (k + 1) / wanted.length);
++      if (k % 50 === 0) setStatus('Copying files… ' + (k + 1) + ' / ' + wanted.length);
++    }
++    show('step-loading', false);
++    if (!hasGameFiles()) {
++      setStatus('Some required files are missing (' + REQUIRED.join(', ') + ').', true);
++      return;
++    }
++    setStatus('Saving files to browser storage…');
++    FS.syncfs(false, function (err) {
++      if (err) setStatus('Files copied, but they could not be stored for the next visit.', true);
++      updateFilesStep();
++    });
++  }
++
++  function start() {
++    $('overlay').classList.add('hidden');
++    var canvas = $('canvas');
++    canvas.focus();
++    Module.callMain([]);
++    // Persist settings and savegames regularly and when the page is hidden
++    setInterval(persist, 15000);
++    document.addEventListener('visibilitychange', function () { if (document.hidden) persist(); });
++    window.addEventListener('pagehide', persist);
++  }
++
++  $('s2dir').addEventListener('change', function (e) {
++    if (e.target.files && e.target.files.length) {
++      importFiles(e.target.files).catch(function (err) { setStatus('Import failed: ' + err, true); });
++    }
++  });
++  $('play').addEventListener('click', start);
++  $('forget').addEventListener('click', function () {
++    rmTree(GAME_DIR);
++    FS.syncfs(false, function () { updateFilesStep(); setStatus('Stored Settlers II files removed.'); });
++  });
++
++  window.Module = {
++    canvas: $('canvas'),
++    preRun: [function () {
++      // Persistent storage for the S2 game files and the user data (settings, savegames, replays)
++      FS.mkdirTree(GAME_DIR);
++      FS.mkdirTree(USER_DIR);
++      FS.mount(IDBFS, {}, GAME_DIR);
++      FS.mount(IDBFS, {}, USER_DIR);
++      Module.addRunDependency('idbfs');
++      FS.syncfs(true, function (err) {
++        if (err) console.warn('Could not load browser storage', err);
++        Module.removeRunDependency('idbfs');
++      });
++    }],
++    onRuntimeInitialized: function () {
++      show('step-loading', false);
++      show('step-files', true);
++      setStatus('');
++      updateFilesStep();
++    },
++    onGameExit: function () {
++      persist();
++      $('overlay').classList.remove('hidden');
++      show('step-files', false);
++      setStatus('The game was closed. Reload the page to play again.');
++    },
++    setStatus: function (text) {
++      var m = text && text.match(/\((\d+(\.\d+)?)\/(\d+)\)/);
++      if (m) $('progress').value = Math.round(100 * parseFloat(m[1]) / parseInt(m[3], 10));
++      else if (text) setStatus(text);
++    },
++    print: function (text) { console.log(text); },
++    printErr: function (text) { console.warn(text); },
++    onAbort: function (what) {
++      $('overlay').classList.remove('hidden');
++      setStatus('The game crashed: ' + what + '\nSee the browser console for details.', true);
++    }
++  };
++  window.addEventListener('error', function (e) {
++    if (!$('overlay').classList.contains('hidden')) setStatus('Error: ' + e.message, true);
++  });
++})();
++</script>
++{{{ SCRIPT }}}
++</body>
++</html>

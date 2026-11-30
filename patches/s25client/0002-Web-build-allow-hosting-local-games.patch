@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 16:01:22 +0000
+Subject: [PATCH 2/5] Web build: allow hosting local games
+
+Update libutil with in-memory loopback sockets so single player games can
+be started in the browser (fixes "Hosting of game not possible").
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ tools/web/README.md | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/tools/web/README.md b/tools/web/README.md
+index 0f13f69..00c1a29 100644
+--- a/tools/web/README.md
++++ b/tools/web/README.md
+@@ -35,7 +35,9 @@ Settings, savegames and replays (`~/.s25rttr`) are stored in IndexedDB as well.
+ 
+ ## Limitations
+ 
+-- No network play (LAN/online lobby): browsers cannot open raw TCP/UDP sockets. UPnP is stubbed out.
++- No network play (LAN/online lobby): browsers cannot open raw TCP/UDP sockets. Local games still work:
++  libutil's `Socket` uses an in-memory loopback implementation (`LoopbackSockets.cpp`), so the built-in game
++  server and client talk to each other inside the page. UPnP is stubbed out.
+ - The original MIDI music of S2 is not played (no MIDI synthesizer); the OGG music of RTTR works.
+ - Fullscreen can only be entered after a user interaction, so the game always starts windowed.
+ - The map editor (s25edit), updater and the headless tools are not built.

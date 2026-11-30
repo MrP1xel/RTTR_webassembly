@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 16:04:19 +0000
+Subject: [PATCH 3/5] Web build: draw terrain without VBOs
+
+Emscripten's fixed function emulation renders nothing from VBO-backed
+vertex pointers, leaving the game screen black. Always use client side
+arrays there.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ libs/s25main/TerrainRenderer.cpp | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/libs/s25main/TerrainRenderer.cpp b/libs/s25main/TerrainRenderer.cpp
+index c399d58..651d10d 100644
+--- a/libs/s25main/TerrainRenderer.cpp
++++ b/libs/s25main/TerrainRenderer.cpp
+@@ -352,7 +352,12 @@ void TerrainRenderer::generateOpenGL(const GameWorldViewer& gwv)
+         updateBorderTriangleTerrain(pt, false);
+     }
+ 
++#ifdef __EMSCRIPTEN__
++    // Emscripten's fixed function emulation draws nothing from VBOs: always use client side arrays
++    if(false)
++#else
+     if(SETTINGS.video.vbo)
++#endif
+     {
+         // Create and fill the 3 VBOs for vertices, texCoords and colors
+         vbo_vertices = ogl::VBO<Triangle>(ogl::Target::Array);

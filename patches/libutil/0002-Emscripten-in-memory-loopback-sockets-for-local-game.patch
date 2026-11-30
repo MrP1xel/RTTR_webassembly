@@ -1,0 +1,643 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 16:01:22 +0000
+Subject: [PATCH 2/2] Emscripten: in-memory loopback sockets for local games
+
+Browsers cannot open TCP sockets, but single player games run through a
+local game server. Route the socket calls of Socket/SocketSet through an
+in-memory implementation on Emscripten so server and client can connect
+within the same process.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ libs/network/CMakeLists.txt          |   2 +-
+ libs/network/src/LoopbackSockets.cpp | 355 +++++++++++++++++++++++++++
+ libs/network/src/LoopbackSockets.h   |  33 +++
+ libs/network/src/Socket.cpp          |  45 ++--
+ libs/network/src/SocketSet.cpp       |  10 +-
+ 5 files changed, 425 insertions(+), 20 deletions(-)
+ create mode 100644 libs/network/src/LoopbackSockets.cpp
+ create mode 100644 libs/network/src/LoopbackSockets.h
+
+diff --git a/libs/network/CMakeLists.txt b/libs/network/CMakeLists.txt
+index dd5c71c..6f3739b 100644
+--- a/libs/network/CMakeLists.txt
++++ b/libs/network/CMakeLists.txt
+@@ -14,7 +14,7 @@ file(GLOB HEADER_FILES include/s25util/*.*)
+ if(EMSCRIPTEN)
+     list(FILTER SRC_FILES EXCLUDE REGEX "UPnP_(MSVC|Other)\\.cpp$")
+ else()
+-    list(FILTER SRC_FILES EXCLUDE REGEX "UPnP_Emscripten\\.cpp$")
++    list(FILTER SRC_FILES EXCLUDE REGEX "(UPnP_Emscripten|LoopbackSockets)\\.cpp$")
+     conditional_src(SRC_FILES MSVC src/UPnP_MSVC.cpp src/UPnP_Other.cpp)
+ endif()
+ 
+diff --git a/libs/network/src/LoopbackSockets.cpp b/libs/network/src/LoopbackSockets.cpp
+new file mode 100644
+index 0000000..449b720
+--- /dev/null
++++ b/libs/network/src/LoopbackSockets.cpp
+@@ -0,0 +1,355 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "LoopbackSockets.h"
++#include <algorithm>
++#include <arpa/inet.h>
++#include <cerrno>
++#include <cstdint>
++#include <cstring>
++#include <deque>
++#include <map>
++#include <netinet/in.h>
++#include <sys/ioctl.h>
++
++namespace rttr::loopback {
++namespace {
++// Use descriptors at the top of the select() range so they never clash with real files
++constexpr int firstFd = 768;
++constexpr int lastFd = FD_SETSIZE - 1;
++
++struct LoopSocket
++{
++    bool isStream = true;
++    int family = AF_INET;
++    uint16_t localPort = 0;
++    uint16_t peerPort = 0;
++    bool listening = false;
++    bool connected = false; // Part of a connection (does not reserve its port, like SO_REUSEADDR)
++    std::deque<int> pendingConnections;
++    int peer = -1;           // Connected socket on the other side
++    bool peerClosed = false; // Other side closed the connection: recv returns 0 once data is consumed
++    std::deque<char> received;
++};
++
++std::map<int, LoopSocket>& sockets()
++{
++    static std::map<int, LoopSocket> instance;
++    return instance;
++}
++
++LoopSocket* find(int fd)
++{
++    auto it = sockets().find(fd);
++    return it == sockets().end() ? nullptr : &it->second;
++}
++
++int fail(int err)
++{
++    errno = err;
++    return -1;
++}
++
++uint16_t portOf(const sockaddr* addr)
++{
++    if(addr->sa_family == AF_INET6)
++        return ntohs(reinterpret_cast<const sockaddr_in6*>(addr)->sin6_port);
++    return ntohs(reinterpret_cast<const sockaddr_in*>(addr)->sin_port);
++}
++
++LoopSocket* findListener(uint16_t port)
++{
++    for(auto& entry : sockets())
++    {
++        if(entry.second.listening && entry.second.localPort == port)
++            return &entry.second;
++    }
++    return nullptr;
++}
++
++bool portInUse(uint16_t port)
++{
++    return std::any_of(sockets().begin(), sockets().end(), [port](const auto& entry) {
++        return entry.second.localPort == port && !entry.second.connected;
++    });
++}
++
++uint16_t nextEphemeralPort()
++{
++    static uint16_t next = 49152;
++    while(portInUse(next))
++        next = (next == 65535) ? 49152 : next + 1;
++    return next++;
++}
++
++int newSocket(LoopSocket sock)
++{
++    for(int fd = firstFd; fd <= lastFd; fd++)
++    {
++        if(!find(fd))
++        {
++            sockets()[fd] = std::move(sock);
++            return fd;
++        }
++    }
++    return fail(EMFILE);
++}
++
++void fillAddr(const LoopSocket& sock, uint16_t port, sockaddr* addr, socklen_t* len)
++{
++    if(!addr || !len)
++        return;
++    sockaddr_storage storage;
++    std::memset(&storage, 0, sizeof(storage));
++    socklen_t size;
++    if(sock.family == AF_INET6)
++    {
++        auto& addr6 = reinterpret_cast<sockaddr_in6&>(storage);
++        addr6.sin6_family = AF_INET6;
++        addr6.sin6_port = htons(port);
++        addr6.sin6_addr = in6addr_loopback;
++        size = sizeof(addr6);
++    } else
++    {
++        auto& addr4 = reinterpret_cast<sockaddr_in&>(storage);
++        addr4.sin_family = AF_INET;
++        addr4.sin_port = htons(port);
++        addr4.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
++        size = sizeof(addr4);
++    }
++    std::memcpy(addr, &storage, std::min(size, *len));
++    *len = size;
++}
++
++bool isReadable(const LoopSocket& sock)
++{
++    if(sock.listening)
++        return !sock.pendingConnections.empty();
++    return !sock.received.empty() || sock.peerClosed;
++}
++} // namespace
++
++int socket(int domain, int type, int /*protocol*/)
++{
++    LoopSocket sock;
++    sock.family = domain;
++    sock.isStream = (type & 0xF) == SOCK_STREAM;
++    return newSocket(std::move(sock));
++}
++
++int bind(int fd, const sockaddr* addr, socklen_t /*len*/)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    uint16_t port = portOf(addr);
++    if(port == 0)
++        port = nextEphemeralPort();
++    else if(portInUse(port))
++        return fail(EADDRINUSE);
++    sock->localPort = port;
++    return 0;
++}
++
++int listen(int fd, int /*backlog*/)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(!sock->isStream)
++        return fail(EOPNOTSUPP);
++    if(sock->localPort == 0)
++        sock->localPort = nextEphemeralPort();
++    sock->listening = true;
++    return 0;
++}
++
++int accept(int fd, sockaddr* addr, socklen_t* len)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(!sock->listening)
++        return fail(EINVAL);
++    if(sock->pendingConnections.empty())
++        return fail(EWOULDBLOCK);
++    const int newFd = sock->pendingConnections.front();
++    sock->pendingConnections.pop_front();
++    LoopSocket* newSock = find(newFd);
++    if(newSock)
++        fillAddr(*newSock, newSock->peerPort, addr, len);
++    return newFd;
++}
++
++int connect(int fd, const sockaddr* addr, socklen_t /*len*/)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(!sock->isStream)
++        return fail(EOPNOTSUPP);
++    LoopSocket* listener = findListener(portOf(addr));
++    if(!listener)
++        return fail(ECONNREFUSED);
++    const uint16_t serverPort = listener->localPort;
++    if(sock->localPort == 0)
++        sock->localPort = nextEphemeralPort();
++    sock->connected = true; // Releases the ephemeral port for others
++
++    LoopSocket serverSide;
++    serverSide.family = sock->family;
++    serverSide.localPort = serverPort;
++    serverSide.peerPort = sock->localPort;
++    serverSide.peer = fd;
++    serverSide.connected = true;
++    const int serverFd = newSocket(std::move(serverSide));
++    if(serverFd < 0)
++        return -1;
++    // The map may have changed: look the sockets up again
++    sock = find(fd);
++    sock->peer = serverFd;
++    sock->connected = true;
++    sock->peerPort = serverPort;
++    findListener(serverPort)->pendingConnections.push_back(serverFd);
++    return 0;
++}
++
++int send(int fd, const void* buf, size_t len, int /*flags*/)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(sock->peer < 0)
++        return fail(sock->peerClosed ? EPIPE : ENOTCONN);
++    LoopSocket* peer = find(sock->peer);
++    if(!peer)
++        return fail(EPIPE);
++    const char* data = static_cast<const char*>(buf);
++    peer->received.insert(peer->received.end(), data, data + len);
++    return static_cast<int>(len);
++}
++
++int recv(int fd, void* buf, size_t len, int flags)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(sock->received.empty())
++    {
++        if(sock->peerClosed || sock->peer < 0)
++            return 0;
++        // There is no other thread which could send data while we wait: never block
++        return fail(EWOULDBLOCK);
++    }
++    const size_t num = std::min(len, sock->received.size());
++    std::copy_n(sock->received.begin(), num, static_cast<char*>(buf));
++    if(!(flags & MSG_PEEK))
++        sock->received.erase(sock->received.begin(), sock->received.begin() + static_cast<std::ptrdiff_t>(num));
++    return static_cast<int>(num);
++}
++
++int sendto(int fd, const void* /*buf*/, size_t len, int /*flags*/, const sockaddr* /*addr*/, socklen_t /*addrLen*/)
++{
++    // Datagrams (LAN discovery) have nowhere to go
++    return find(fd) ? static_cast<int>(len) : fail(EBADF);
++}
++
++int recvfrom(int fd, void* /*buf*/, size_t /*len*/, int /*flags*/, sockaddr* /*addr*/, socklen_t* /*addrLen*/)
++{
++    return find(fd) ? fail(EWOULDBLOCK) : fail(EBADF);
++}
++
++int select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* exceptfds, timeval* /*timeout*/)
++{
++    // Never waits: in the browser nothing can change while we would block
++    int numReady = 0;
++    for(int fd = 0; fd < nfds && fd < FD_SETSIZE; fd++)
++    {
++        const LoopSocket* sock = find(fd);
++        if(readfds && FD_ISSET(fd, readfds))
++        {
++            if(sock && isReadable(*sock))
++                numReady++;
++            else
++                FD_CLR(fd, readfds);
++        }
++        if(writefds && FD_ISSET(fd, writefds))
++        {
++            if(sock && !sock->listening)
++                numReady++;
++            else
++                FD_CLR(fd, writefds);
++        }
++        if(exceptfds && FD_ISSET(fd, exceptfds))
++            FD_CLR(fd, exceptfds);
++    }
++    return numReady;
++}
++
++int ioctl(int fd, unsigned long request, void* arg)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(request == static_cast<unsigned long>(FIONREAD))
++        *static_cast<unsigned*>(arg) = static_cast<unsigned>(sock->received.size());
++    // FIONBIO: sockets never block anyway
++    return 0;
++}
++
++int setsockopt(int fd, int /*level*/, int /*name*/, const void* /*value*/, socklen_t /*len*/)
++{
++    return find(fd) ? 0 : fail(EBADF);
++}
++
++int getsockopt(int fd, int level, int name, void* value, socklen_t* len)
++{
++    if(!find(fd))
++        return fail(EBADF);
++    if(level == SOL_SOCKET && name == SO_ERROR && value && len && *len >= sizeof(int))
++    {
++        *static_cast<int*>(value) = 0;
++        *len = sizeof(int);
++    }
++    return 0;
++}
++
++int getpeername(int fd, sockaddr* addr, socklen_t* len)
++{
++    const LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(sock->peer < 0 && !sock->peerClosed)
++        return fail(ENOTCONN);
++    fillAddr(*sock, sock->peerPort, addr, len);
++    return 0;
++}
++
++int getsockname(int fd, sockaddr* addr, socklen_t* len)
++{
++    const LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    fillAddr(*sock, sock->localPort, addr, len);
++    return 0;
++}
++
++int close(int fd)
++{
++    LoopSocket* sock = find(fd);
++    if(!sock)
++        return fail(EBADF);
++    if(LoopSocket* peer = sock->peer >= 0 ? find(sock->peer) : nullptr)
++    {
++        peer->peer = -1;
++        peer->peerClosed = true;
++    }
++    // Connections that were never accepted are dropped as well
++    const std::deque<int> pending = sock->pendingConnections;
++    sockets().erase(fd);
++    for(const int pendingFd : pending)
++        close(pendingFd);
++    return 0;
++}
++} // namespace rttr::loopback
+diff --git a/libs/network/src/LoopbackSockets.h b/libs/network/src/LoopbackSockets.h
+new file mode 100644
+index 0000000..247877b
+--- /dev/null
++++ b/libs/network/src/LoopbackSockets.h
+@@ -0,0 +1,33 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++// In-memory replacement of the BSD socket API for builds without real networking (WebAssembly in a browser).
++// Only connections inside the same process are possible: a socket listening on a port accepts connections
++// made to that port on any address. This is enough for the local game server used by single player games.
++// UDP sockets can be created but drop everything they send.
++
++#include <sys/select.h>
++#include <sys/socket.h>
++#include <sys/time.h>
++
++namespace rttr::loopback {
++int socket(int domain, int type, int protocol);
++int bind(int fd, const sockaddr* addr, socklen_t len);
++int listen(int fd, int backlog);
++int accept(int fd, sockaddr* addr, socklen_t* len);
++int connect(int fd, const sockaddr* addr, socklen_t len);
++int send(int fd, const void* buf, size_t len, int flags);
++int recv(int fd, void* buf, size_t len, int flags);
++int sendto(int fd, const void* buf, size_t len, int flags, const sockaddr* addr, socklen_t addrLen);
++int recvfrom(int fd, void* buf, size_t len, int flags, sockaddr* addr, socklen_t* addrLen);
++int select(int nfds, fd_set* readfds, fd_set* writefds, fd_set* exceptfds, timeval* timeout);
++int ioctl(int fd, unsigned long request, void* arg);
++int setsockopt(int fd, int level, int name, const void* value, socklen_t len);
++int getsockopt(int fd, int level, int name, void* value, socklen_t* len);
++int getpeername(int fd, sockaddr* addr, socklen_t* len);
++int getsockname(int fd, sockaddr* addr, socklen_t* len);
++int close(int fd);
++} // namespace rttr::loopback
+diff --git a/libs/network/src/Socket.cpp b/libs/network/src/Socket.cpp
+index 2f5a4cf..8be2416 100644
+--- a/libs/network/src/Socket.cpp
++++ b/libs/network/src/Socket.cpp
+@@ -15,6 +15,14 @@
+ #include <iostream>
+ #include <stdexcept>
+ 
++#ifdef __EMSCRIPTEN__
++// No sockets in the browser: connections are only possible within the game itself
++#    include "LoopbackSockets.h"
++#    define RTTR_NET(fn) rttr::loopback::fn
++#else
++#    define RTTR_NET(fn) ::fn
++#endif
++
+ #ifdef _WIN32
+ #    if defined(__CYGWIN__) || defined(__MINGW32__)
+ #        ifndef AI_ALL
+@@ -224,7 +232,8 @@ bool Socket::create(int family, bool asUDPBroadcast)
+     // socket ggf. schließen
+     close();
+ 
+-    socket_ = asUDPBroadcast ? socket(family, SOCK_DGRAM, IPPROTO_UDP) : socket(family, SOCK_STREAM, 0);
++    socket_ = asUDPBroadcast ? RTTR_NET(socket)(family, SOCK_DGRAM, IPPROTO_UDP) :
++                               RTTR_NET(socket)(family, SOCK_STREAM, 0);
+ 
+     // Ist es gültig?
+     status_ = (INVALID_SOCKET == socket_ ? Status::Invalid : Status::Valid);
+@@ -266,7 +275,7 @@ void Socket::close()
+     {
+         // Physically close socket, if no references left
+         if(socket_ != INVALID_SOCKET)
+-            ::closesocket(socket_);
++            RTTR_NET(closesocket)(socket_);
+         delete refCount_;
+ 
+         if(upnpPort_)
+@@ -311,7 +320,7 @@ bool Socket::bind(unsigned short port, bool useIPv6) const
+         size = sizeof(addrV4);
+     }
+ 
+-    return ::bind(socket_, (sockaddr*)&addrs, size) != SOCKET_ERROR;
++    return RTTR_NET(bind)(socket_, (sockaddr*)&addrs, size) != SOCKET_ERROR;
+ }
+ 
+ /**
+@@ -354,7 +363,7 @@ bool Socket::listen(unsigned short port, bool use_ipv6, bool use_upnp)
+         }
+ 
+         // und Horchen
+-        if(::listen(socket_, 10))
++        if(RTTR_NET(listen)(socket_, 10))
+         {
+             ipv6 = !ipv6;
+             error = true;
+@@ -400,13 +409,13 @@ Socket Socket::accept()
+         return Socket();
+ 
+     // Verbindung annehmen
+-    SOCKET tmp = ::accept(socket_, nullptr, nullptr);
++    SOCKET tmp = RTTR_NET(accept)(socket_, nullptr, nullptr);
+     if(tmp == INVALID_SOCKET)
+         return Socket();
+ 
+     // Nagle deaktivieren
+     int disable = 1;
+-    setsockopt(tmp, IPPROTO_TCP, TCP_NODELAY, (char*)&disable, sizeof(int));
++    RTTR_NET(setsockopt)(tmp, IPPROTO_TCP, TCP_NODELAY, (char*)&disable, sizeof(int));
+ 
+     // Status setzen
+     Socket client = Socket(tmp, Status::Connected);
+@@ -511,7 +520,7 @@ bool Socket::connect(const std::string& hostname, const unsigned short port, boo
+ #ifdef _WIN32
+         ioctlsocket(socket_, FIONBIO, &argp);
+ #else
+-        ioctl(socket_, FIONBIO, &argp);
++        RTTR_NET(ioctl)(socket_, FIONBIO, &argp);
+ #endif
+ 
+         ResolvedAddr addr(it);
+@@ -525,7 +534,7 @@ bool Socket::connect(const std::string& hostname, const unsigned short port, boo
+           % (proxy.type != ProxyType::None ? proxy.port : port);
+ 
+         // Und schließlich Verbinden
+-        if(::connect(socket_, addr.getAddr().ai_addr, static_cast<int>(addr.getAddr().ai_addrlen)) != SOCKET_ERROR)
++        if(RTTR_NET(connect)(socket_, addr.getAddr().ai_addr, static_cast<int>(addr.getAddr().ai_addrlen)) != SOCKET_ERROR)
+         {
+             done = true;
+             break;
+@@ -547,7 +556,7 @@ bool Socket::connect(const std::string& hostname, const unsigned short port, boo
+                 {
+                     unsigned err;
+                     socklen_t len = sizeof(unsigned);
+-                    getsockopt(socket_, SOL_SOCKET, SO_ERROR, (char*)&err, &len); //-V206
++                    RTTR_NET(getsockopt)(socket_, SOL_SOCKET, SO_ERROR, (char*)&err, &len); //-V206
+ 
+                     if(err != 0)
+                     {
+@@ -648,7 +657,7 @@ bool Socket::connect(const std::string& hostname, const unsigned short port, boo
+ #ifdef _WIN32
+     ioctlsocket(socket_, FIONBIO, &argp);
+ #else
+-    ioctl(socket_, FIONBIO, &argp);
++    RTTR_NET(ioctl)(socket_, FIONBIO, &argp);
+ #endif
+ 
+     status_ = Status::Connected;
+@@ -672,7 +681,7 @@ int Socket::recv(void* buffer, const int length, bool block) const
+         return -1;
+ 
+     // und empfangen
+-    return ::recv(socket_, reinterpret_cast<char*>(buffer), length, (block ? 0 : MSG_PEEK));
++    return RTTR_NET(recv)(socket_, reinterpret_cast<char*>(buffer), length, (block ? 0 : MSG_PEEK));
+ }
+ 
+ int Socket::recv(void* const buffer, const int length, PeerAddr& addr) const
+@@ -681,7 +690,7 @@ int Socket::recv(void* const buffer, const int length, PeerAddr& addr) const
+         return -1;
+ 
+     socklen_t addrLen = PeerAddr::getCapacity();
+-    const int result = recvfrom(socket_, reinterpret_cast<char*>(buffer), length, 0, addr.getAddr(), &addrLen);
++    const int result = RTTR_NET(recvfrom)(socket_, reinterpret_cast<char*>(buffer), length, 0, addr.getAddr(), &addrLen);
+     addr.setSize(result >= 0 ? addrLen : 0);
+     return result;
+ }
+@@ -700,7 +709,7 @@ int Socket::send(const void* const buffer, const int length) const
+         return -1;
+ 
+     // und verschicken
+-    return ::send(socket_, reinterpret_cast<const char*>(buffer), length, 0);
++    return RTTR_NET(send)(socket_, reinterpret_cast<const char*>(buffer), length, 0);
+ }
+ 
+ int Socket::send(const void* const buffer, const int length, const PeerAddr& addr) const
+@@ -708,7 +717,7 @@ int Socket::send(const void* const buffer, const int length, const PeerAddr& add
+     if(!isValid())
+         return -1;
+ 
+-    return sendto(socket_, reinterpret_cast<const char*>(buffer), length, 0, addr.getAddr(), addr.getSize());
++    return RTTR_NET(sendto)(socket_, reinterpret_cast<const char*>(buffer), length, 0, addr.getAddr(), addr.getSize());
+ }
+ 
+ /**
+@@ -721,7 +730,7 @@ int Socket::send(const void* const buffer, const int length, const PeerAddr& add
+  */
+ bool Socket::setSockOpt(int nOptionName, const void* lpOptionValue, int nOptionLen, int nLevel) const
+ {
+-    return (SOCKET_ERROR != setsockopt(socket_, nLevel, nOptionName, (const char*)lpOptionValue, nOptionLen));
++    return (SOCKET_ERROR != RTTR_NET(setsockopt)(socket_, nLevel, nOptionName, (const char*)lpOptionValue, nOptionLen));
+ }
+ 
+ /**
+@@ -765,7 +774,7 @@ int Socket::bytesWaiting(unsigned* received) const
+     *received = dwReceived;
+     return retval;
+ #else
+-    return ioctl(socket_, FIONREAD, received);
++    return RTTR_NET(ioctl)(socket_, FIONREAD, received);
+ #endif
+ }
+ 
+@@ -780,7 +789,7 @@ std::string Socket::getPeerIP() const
+     socklen_t length = sizeof(peer);
+ 
+     // Remotehost-Adresse holen
+-    if(getpeername(socket_, &peer.sa, &length) == SOCKET_ERROR)
++    if(RTTR_NET(getpeername)(socket_, &peer.sa, &length) == SOCKET_ERROR)
+         return "";
+ 
+     // in Text verwandeln
+@@ -798,7 +807,7 @@ std::string Socket::getSockIP() const
+     socklen_t length = sizeof(peer);
+ 
+     // Localhost-Adresse holen
+-    if(getsockname(socket_, &peer.sa, &length) == SOCKET_ERROR)
++    if(RTTR_NET(getsockname)(socket_, &peer.sa, &length) == SOCKET_ERROR)
+         return "";
+ 
+     // in Text verwandeln
+diff --git a/libs/network/src/SocketSet.cpp b/libs/network/src/SocketSet.cpp
+index 22143b4..28a7e1b 100644
+--- a/libs/network/src/SocketSet.cpp
++++ b/libs/network/src/SocketSet.cpp
+@@ -3,6 +3,14 @@
+ // SPDX-License-Identifier: GPL-2.0-or-later
+ 
+ #include "SocketSet.h"
++
++#ifdef __EMSCRIPTEN__
++// No sockets in the browser: connections are only possible within the game itself
++#    include "LoopbackSockets.h"
++#    define RTTR_NET(fn) rttr::loopback::fn
++#else
++#    define RTTR_NET(fn) ::fn
++#endif
+ #include "Socket.h"
+ 
+ SocketSet::SocketSet() //-V730
+@@ -70,7 +78,7 @@ int SocketSet::select(unsigned timeoutInMs, int which)
+     }
+ 
+     // select ausführen
+-    return ::select((int)highest + 1, read, write, except, &tv);
++    return RTTR_NET(select)((int)highest + 1, read, write, except, &tv);
+ }
+ 
+ /**

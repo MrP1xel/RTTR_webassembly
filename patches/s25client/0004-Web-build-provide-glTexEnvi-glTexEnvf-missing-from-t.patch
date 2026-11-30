@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Mon, 30 Nov 2026 16:08:06 +0000
+Subject: [PATCH 4/5] Web build: provide glTexEnvi/glTexEnvf missing from the
+ GL loader
+
+Emscripten's fixed function emulation does not return glTexEnvi and
+glTexEnvf through SDL_GL_GetProcAddress, so glad left them null and the
+game crashed with 'null function' when drawing the terrain. Fill them
+with the directly linked functions. Also keep function names in the
+binary for readable stack traces.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ libs/s25client/CMakeLists.txt       |  1 +
+ libs/s25main/ogl/EmscriptenGL.cpp   | 23 +++++++++++++++++++++++
+ libs/s25main/ogl/EmscriptenGL.h     | 12 ++++++++++++
+ libs/s25main/ogl/OpenGLRenderer.cpp |  6 ++++++
+ 4 files changed, 42 insertions(+)
+ create mode 100644 libs/s25main/ogl/EmscriptenGL.cpp
+ create mode 100644 libs/s25main/ogl/EmscriptenGL.h
+
+diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
+index 80e1ed5..2fa0721 100644
+--- a/libs/s25client/CMakeLists.txt
++++ b/libs/s25client/CMakeLists.txt
+@@ -44,6 +44,7 @@ if(EMSCRIPTEN)
+     set_target_properties(s25client PROPERTIES SUFFIX ".html")
+     target_link_options(s25client PRIVATE
+         -sLEGACY_GL_EMULATION=1
++        --profiling-funcs # Keep function names for readable stack traces from players
+         -sGL_ENABLE_GET_PROC_ADDRESS=1
+         -sALLOW_MEMORY_GROWTH=1
+         -sINITIAL_MEMORY=256MB
+diff --git a/libs/s25main/ogl/EmscriptenGL.cpp b/libs/s25main/ogl/EmscriptenGL.cpp
+new file mode 100644
+index 0000000..cfdcdd2
+--- /dev/null
++++ b/libs/s25main/ogl/EmscriptenGL.cpp
+@@ -0,0 +1,23 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Direct access to Emscripten's emulated GL functions which are not returned by SDL_GL_GetProcAddress.
++// Must not include glad.h, which redefines the GL function names.
++
++#ifdef __EMSCRIPTEN__
++#    include "EmscriptenGL.h"
++#    include <GL/gl.h>
++
++namespace rttr::emscriptenGL {
++void* getMissingFunction(const char* name)
++{
++    const std::string_view fct(name);
++    if(fct == "glTexEnvi")
++        return reinterpret_cast<void*>(&::glTexEnvi);
++    if(fct == "glTexEnvf")
++        return reinterpret_cast<void*>(&::glTexEnvf);
++    return nullptr;
++}
++} // namespace rttr::emscriptenGL
++#endif
+diff --git a/libs/s25main/ogl/EmscriptenGL.h b/libs/s25main/ogl/EmscriptenGL.h
+new file mode 100644
+index 0000000..11858eb
+--- /dev/null
++++ b/libs/s25main/ogl/EmscriptenGL.h
+@@ -0,0 +1,12 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include <string_view>
++
++namespace rttr::emscriptenGL {
++/// Returns GL functions of Emscripten's fixed function emulation that the GL loader does not find, or nullptr
++void* getMissingFunction(const char* name);
++} // namespace rttr::emscriptenGL
+diff --git a/libs/s25main/ogl/OpenGLRenderer.cpp b/libs/s25main/ogl/OpenGLRenderer.cpp
+index 31bcc4a..d465a2b 100644
+--- a/libs/s25main/ogl/OpenGLRenderer.cpp
++++ b/libs/s25main/ogl/OpenGLRenderer.cpp
+@@ -9,6 +9,7 @@
+ #include "openglCfg.hpp"
+ #include <glad/glad.h>
+ #ifdef __EMSCRIPTEN__
++#    include "EmscriptenGL.h"
+ #    include <cstdint>
+ #    include <utility>
+ #    include <vector>
+@@ -193,6 +194,11 @@ bool OpenGLRenderer::initOpenGL(OpenGL_Loader_Proc loader)
+     const bool result = gladLoadGLLoader(loader) != 0;
+ #endif
+ #ifdef __EMSCRIPTEN__
++    // The fixed function emulation does not hand out all its functions through the loader
++    if(!glad_glTexEnvi)
++        glad_glTexEnvi = reinterpret_cast<PFNGLTEXENVIPROC>(rttr::emscriptenGL::getMissingFunction("glTexEnvi"));
++    if(!glad_glTexEnvf)
++        glad_glTexEnvf = reinterpret_cast<PFNGLTEXENVFPROC>(rttr::emscriptenGL::getMissingFunction("glTexEnvf"));
+     if(result && glad_glTexImage2D != texImage2DBGRA)
+     {
+         origTexImage2D = glad_glTexImage2D;
