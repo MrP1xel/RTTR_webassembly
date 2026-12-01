@@ -41,6 +41,8 @@ tr.detail td{background:var(--panel2);white-space:normal;padding:14px 14px 18px}
 .detail th{background:transparent}
 .detail td{white-space:normal}
 .detail td.num{white-space:nowrap}
+/* The details stay as wide as the screen when the players table scrolls sideways (phones) */
+.detail-inner{position:sticky;left:14px;max-width:calc(100vw - 62px)}
 .empty{padding:28px 16px;text-align:center;color:var(--muted)}
 .panel{max-width:420px;margin:12vh auto 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px}
 .field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
@@ -50,6 +52,22 @@ input:focus{outline:2px solid var(--gold);outline-offset:1px}
 button.primary{margin-top:16px;appearance:none;border:1px solid var(--gold);background:var(--gold);color:var(--on-gold);font:inherit;font-weight:600;border-radius:6px;padding:10px 18px;min-height:44px;cursor:pointer}
 button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #error{color:var(--err);margin-top:12px;min-height:1.5em}
+/* Running game (state sent by the game page) */
+.game{margin-bottom:18px}
+.game h2 .muted{font-weight:400}
+.swatch{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:7px;vertical-align:0;box-shadow:0 0 0 1px #0008}
+.tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px;margin-left:6px;vertical-align:1px}
+.tag.lost{color:var(--err);border-color:var(--err)}
+details.eco{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:8px}
+details.eco>summary{cursor:pointer;padding:10px 14px;font-weight:600}
+details.eco>summary .muted{font-weight:400}
+details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:4px 20px;padding:4px 14px 14px}
+.cols h3{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:6px 0 4px}
+.cols ul{list-style:none;margin:0;padding:0}
+.cols li{display:flex;justify-content:space-between;gap:12px;padding:2px 0;border-bottom:1px solid #5a4a3233;font-variant-numeric:tabular-nums}
+.cols li span:last-child{white-space:nowrap}
+.cols .site{color:var(--muted)}
 </style>
 </head>
 <body>
@@ -78,7 +96,7 @@ button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid v
       </tr></thead>
       <tbody id="rows"></tbody>
     </table></div></div>
-    <p class="muted small">Le temps en jeu est mesuré par la page du jeu (signal toutes les minutes pendant une partie). La carte, le temps de partie et les adversaires sont lus dans les fichiers de sauvegarde : ils correspondent à la dernière sauvegarde, pas à l'instant présent. Les joueurs sans compte n'apparaissent pas. Actualisation toutes les 30 s.</p>
+    <p class="muted small">Le temps en jeu et la partie en cours (stocks, habitants, bâtiments de chaque joueur et IA) sont envoyés par la page du jeu toutes les 30 s pendant une partie. Les sauvegardes et replays sont lus dans les fichiers enregistrés sur le serveur. Les joueurs sans compte n'apparaissent pas. Actualisation toutes les 30 s.</p>
   </section>
 </main>
 
@@ -128,6 +146,57 @@ button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid v
       '</tbody></table></div>';
   }
 
+  // ---- Running game -----------------------------------------------------------------------------------------------
+  const NATIONS = {africans: 'Africains', japanese: 'Japonais', romans: 'Romains', vikings: 'Vikings', babylonians: 'Babyloniens'};
+  const openEco = new Set();  // Players of a running game whose economy is shown (kept across refreshes)
+  const sum = list => list.reduce((s, x) => s + x[1], 0);
+  // Same name twice (e.g. full and empty water buckets): one line
+  const merge = list => {
+    const m = new Map();
+    for (const [name, n] of list) m.set(name, (m.get(name) || 0) + n);
+    return [...m].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'fr'));
+  };
+  const countList = (title, list, empty) => '<div><h3>' + title + ' (' + fmtInt(sum(list)) + ')</h3>' +
+    (list.length ? '<ul>' + merge(list).map(([n, c]) => '<li><span>' + esc(n) + '</span><span>' + fmtInt(c) + '</span></li>').join('') + '</ul>'
+                 : '<p class="muted small">' + empty + '</p>') + '</div>';
+  function buildingList(gp) {
+    const sites = new Map(merge(gp.sites));
+    const built = merge(gp.buildings);
+    const names = built.map(b => b[0]).concat([...sites.keys()].filter(n => !built.some(b => b[0] === n)));
+    const total = sum(gp.buildings), totalSites = sum(gp.sites);
+    return '<div><h3>Bâtiments (' + fmtInt(total) + (totalSites ? ' + ' + fmtInt(totalSites) + ' en chantier' : '') + ')</h3>' +
+      (names.length ? '<ul>' + names.map(n => {
+        const b = (built.find(x => x[0] === n) || [n, 0])[1], st = sites.get(n);
+        return '<li><span>' + esc(n) + '</span><span>' + fmtInt(b) + (st ? ' <span class="site">+' + st + '</span>' : '') + '</span></li>';
+      }).join('') + '</ul>' : '<p class="muted small">Aucun bâtiment.</p>') + '</div>';
+  }
+  function gameSection(owner, g) {
+    const who = gp => '<span class="swatch" style="background:' + esc(gp.color) + '"></span>' + esc(gp.name || 'Joueur ' + (gp.id + 1)) +
+      (gp.ai ? '<span class="tag">IA</span>' : '') + (gp.id === g.localPlayer && !g.replay && gp.name !== owner ? '<span class="tag">compte ' + esc(owner) + '</span>' : '') +
+      (gp.defeated ? '<span class="tag lost">vaincu</span>' : '');
+    const st = gp => gp.stats;
+    let html = '<div class="game"><h2>' + (g.replay ? 'Replay en cours' : 'Partie en cours') + ' : ' + esc(g.map || 'carte inconnue') +
+      ' <span class="muted">· ' + duration(g.gf * 0.05) + ' de partie · état ' + ago(g.received) + '</span></h2>' +
+      '<div class="scroll"><table><thead><tr><th>Joueur</th><th>Peuple</th><th class="num">Pays</th><th class="num">Habitants</th>' +
+      '<th class="num">Bâtiments</th><th class="num">Marchandises</th><th class="num">Militaire</th><th class="num">Or</th>' +
+      '<th class="num">Productivité</th><th class="num">Vaincus</th></tr></thead><tbody>' +
+      g.players.map(gp => '<tr><td>' + who(gp) + '</td><td>' + esc(NATIONS[gp.nation] || gp.nation) + '</td>' +
+        '<td class="num">' + fmtInt(st(gp).country) + '</td><td class="num">' + fmtInt(st(gp).inhabitants) + '</td>' +
+        '<td class="num">' + fmtInt(st(gp).buildings) + '</td><td class="num">' + fmtInt(st(gp).merchandise) + '</td>' +
+        '<td class="num">' + fmtInt(st(gp).military) + '</td><td class="num">' + fmtInt(st(gp).gold) + '</td>' +
+        '<td class="num">' + st(gp).productivity + ' %</td><td class="num">' + fmtInt(st(gp).vanquished) + '</td></tr>').join('') +
+      '</tbody></table></div>';
+    html += g.players.map(gp => {
+      const id = owner + '/' + gp.id;
+      return '<details class="eco" data-eco="' + esc(id) + '"' + (openEco.has(id) ? ' open' : '') + '><summary>' + who(gp) +
+        ' <span class="muted">— stocks, habitants et bâtiments</span></summary><div class="cols">' +
+        countList('Stocks', gp.goods, 'Entrepôts vides.') + countList('Habitants', gp.people, 'Personne dans les entrepôts.') +
+        buildingList(gp) + '</div></details>';
+    }).join('');
+    return html + '<p class="small muted" style="margin:6px 0 0">Stocks et habitants : contenu des entrepôts (comme la fenêtre Inventaire du jeu). ' +
+      'Les valeurs du tableau sont celles de la fenêtre Statistiques.</p></div>';
+  }
+
   function render(data) {
     serverNow = data.now;
     const players = data.players.slice().sort((a, b) =>
@@ -152,7 +221,8 @@ button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid v
     $('rows').innerHTML = players.map((p, i) => {
       const last = p.saves[0];
       const status = p.playing
-        ? '<span class="dot on"></span>En jeu depuis ' + duration(data.now - p.playingSince)
+        ? '<span class="dot on"></span>En jeu depuis ' + duration(data.now - p.playingSince) +
+          (p.game ? ' <span class="muted">· ' + esc(p.game.map) + '</span>' : '')
         : '<span class="dot"></span>Vu ' + ago(p.lastSeen);
       const lastSave = !last ? '<span class="muted">—</span>'
         : last.map ? esc(last.map) + ' <span class="muted">· ' + duration(last.gameSeconds) + ' de partie · ' + ago(last.savedAt) + '</span>'
@@ -163,10 +233,11 @@ button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid v
         '<td>' + status + '</td><td class="num">' + duration(p.playSeconds) + '</td><td>' + lastSave + '</td>' +
         '<td class="num">' + p.saves.length + '</td><td class="num">' + p.replays.length + '</td>' +
         '<td class="num">' + size(p.usage) + '</td></tr>' +
-        (isOpen ? '<tr class="detail"><td colspan="7">' +
+        (isOpen ? '<tr class="detail"><td colspan="7"><div class="detail-inner">' +
           '<p class="small muted" style="margin:0 0 12px">Inscrit le ' + date(p.created) + ' · Dernière connexion : ' + dateTime(p.lastLogin) +
           ' · Dernière activité : ' + dateTime(p.lastSeen) + '</p>' +
-          gamesTable('Sauvegardes', p.saves, true) + gamesTable('Replays', p.replays, false) + '</td></tr>' : '');
+          (p.game ? gameSection(p.name, p.game) : '') +
+          gamesTable('Sauvegardes', p.saves, true) + gamesTable('Replays', p.replays, false) + '</div></td></tr>' : '');
     }).join('');
   }
 
@@ -176,6 +247,12 @@ button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid v
     if (lastData) render(lastData);
   };
   $('rows').addEventListener('click', e => { const row = e.target.closest('tr.player'); if (row) toggle(row); });
+  // details elements: remember which ones are open (the table is redrawn at each refresh)
+  $('rows').addEventListener('toggle', e => {
+    const d = e.target;
+    if (!d.dataset || !d.dataset.eco) return;
+    if (d.open) openEco.add(d.dataset.eco); else openEco.delete(d.dataset.eco);
+  }, true);
   $('rows').addEventListener('keydown', e => {
     const row = e.target.closest('tr.player');
     if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(row); }

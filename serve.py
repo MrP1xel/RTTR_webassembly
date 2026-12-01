@@ -130,7 +130,7 @@ def safe_relpath(path):
 
 # Game time of one game frame at normal speed (the in-game clock uses it: SPEED_GF_LENGTHS in RTTR)
 GF_SECONDS = 0.05
-PLAYING_TIMEOUT = 150  # A player is "playing" while the page reports in at least this often (it does every 60 s)
+PLAYING_TIMEOUT = 150  # A player is "playing" while the page reports in at least this often (it does every 30 s)
 
 
 def read_game_header(path):
@@ -182,6 +182,47 @@ def read_game_header(path):
         return None
 
 
+GAME_STATS = ('country', 'buildings', 'inhabitants', 'merchandise', 'military', 'gold', 'productivity', 'vanquished')
+
+
+def clean_game_state(game):
+    """State of a running game sent by the page (read from the engine). It comes from the player's browser:
+    keep only the expected fields, with the expected types and bounded sizes."""
+    if not isinstance(game, dict):
+        return None
+
+    def text(v, limit=80):
+        return v[:limit] if isinstance(v, str) else ''
+
+    def number(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 1 << 32 else 0
+
+    def counts(v):
+        out = []
+        for item in v if isinstance(v, list) else []:
+            if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) and number(item[1]):
+                out.append([text(item[0], 60), item[1]])
+        return out[:120]
+
+    players = []
+    for p in game.get('players') if isinstance(game.get('players'), list) else []:
+        if not isinstance(p, dict):
+            continue
+        stats = p.get('stats') if isinstance(p.get('stats'), dict) else {}
+        color = text(p.get('color'), 7)
+        players.append({
+            'id': number(p.get('id')), 'name': text(p.get('name')), 'ai': p.get('ai') is True,
+            'defeated': p.get('defeated') is True, 'nation': text(p.get('nation'), 20), 'team': number(p.get('team')),
+            'color': color if re.fullmatch(r'#[0-9a-f]{6}', color) else '#888888',
+            'stats': {k: number(stats.get(k)) for k in GAME_STATS},
+            'goods': counts(p.get('goods')), 'people': counts(p.get('people')),
+            'buildings': counts(p.get('buildings')), 'sites': counts(p.get('sites'))})
+        if len(players) >= 16:
+            break
+    return {'map': text(game.get('map'), 120), 'gf': number(game.get('gf')), 'replay': game.get('replay') is True,
+            'localPlayer': number(game.get('localPlayer')), 'players': players}
+
+
 class Accounts:
     def __init__(self, root, signup=True, quota_mb=200, admins=()):
         self.root = os.path.abspath(root)
@@ -203,6 +244,8 @@ class Accounts:
         self.sessions = {k: v for k, v in self.sessions.items() if v['expires'] > now and v['user'] in self.users}
         # Per player: lastLogin, lastSeen, playingSince, lastPing, playSeconds
         self.activity = self._load('activity.json')
+        # Per player: last state of the running game sent by the page, and when (kept in memory only)
+        self.live_games = {}
 
     # -- storage ------------------------------------------------------------------------------------------------------
     def _load(self, name):
@@ -314,9 +357,14 @@ class Accounts:
             a['lastLogin'] = a['lastSeen']
         self.save_activity(force=login)
 
-    def ping(self, key, playing):
-        """The game page reports in every 60 s while a game runs, and when it stops"""
+    def ping(self, key, playing, game=None):
+        """The game page reports in every 30 s while a game runs (with the state of the game), and when it stops"""
         now = time.time()
+        game = clean_game_state(game) if playing else None
+        if game:
+            self.live_games[key] = {'received': int(now), 'state': game}
+        else:
+            self.live_games.pop(key, None)
         a = self.activity.setdefault(key, {})
         last = a.get('lastPing', 0)
         if last and now - last < PLAYING_TIMEOUT:
@@ -342,6 +390,9 @@ class Accounts:
         for key, user in sorted(self.users.items()):
             a = self.activity.get(key, {})
             playing = bool(a.get('lastPing')) and now - a['lastPing'] < PLAYING_TIMEOUT
+            live = self.live_games.get(key)
+            if live and now - live['received'] >= PLAYING_TIMEOUT:
+                live = None
             saves, replays, usage = [], [], 0
             base = self.user_dir(key)
             for root, dirs, files in os.walk(base):
@@ -363,7 +414,8 @@ class Accounts:
                 'name': user['name'], 'admin': key in self.admins, 'created': user.get('created'),
                 'lastLogin': a.get('lastLogin'), 'lastSeen': a.get('lastSeen'), 'playing': playing,
                 'playingSince': a.get('playingSince') if playing else None,
-                'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays})
+                'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays,
+                'game': dict(live['state'], received=live['received']) if live and playing else None})
         return {'now': int(now), 'signup': self.signup, 'quota': self.quota, 'players': players}
 
     # -- files --------------------------------------------------------------------------------------------------------
@@ -516,9 +568,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise ApiError(413, 'Fichier trop gros.')
         return self.rfile.read(length) if length else b''
 
-    def _json(self):
+    def _json(self, limit=64 << 10):
         try:
-            data = json.loads(self._body(64 << 10) or b'{}')
+            data = json.loads(self._body(limit) or b'{}')
         except ValueError:
             raise ApiError(400, 'Requête invalide') from None
         if not isinstance(data, dict):
@@ -565,7 +617,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(401, 'Session expirée : reconnectez-vous.')
             accounts.touch(key)
             if route == 'ping' and method == 'POST':
-                accounts.ping(key, bool(self._json().get('playing', True)))
+                data = self._json(512 << 10)  # With the state of the running game
+                accounts.ping(key, bool(data.get('playing', True)), data.get('game'))
                 return self._send(200, {'ok': True})
             if route == 'admin/stats' and method == 'GET':
                 if key not in accounts.admins:
