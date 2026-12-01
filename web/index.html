@@ -155,7 +155,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     if (mode === 'user') {
       const name = document.createElement('strong');
       name.textContent = userName;
-      who.append('Connecté : ', name, ' — réglages et sauvegardes enregistrés sur le serveur.');
+      const text = document.createElement('span');
+      text.append('Connecté : ', name, ' — réglages et sauvegardes enregistrés sur le serveur.');
+      who.append(text);
       who.append(linkButton('Se déconnecter', logout));
     } else if (mode === 'guest' && accounts.available) {
       who.append('Mode invité : réglages et sauvegardes restent dans ce navigateur.');
