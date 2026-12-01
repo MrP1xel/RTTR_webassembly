@@ -117,7 +117,8 @@ chez vous.
 **Notification** : chaque release réussie est annoncée par un commentaire dans l'issue « Nouvelles versions
 publiées », qui vous mentionne. Vous recevez donc une notification GitHub (cloche, e-mail, et notification push
 avec l'application mobile GitHub, selon vos réglages dans **Settings → Notifications**). Gardez cette issue
-ouverte : elle est recréée automatiquement si elle est fermée.
+ouverte : elle est recréée automatiquement si elle est fermée. Pour vérifier que les notifications arrivent : onglet **Actions** → *Test notification*
+→ **Run workflow**.
 
 Les 10 dernières releases sont conservées, les plus anciennes sont supprimées automatiquement. Une compilation
 lancée à la main pour une autre version que `master` est publiée en *pre-release* : elle ne remplace pas la
