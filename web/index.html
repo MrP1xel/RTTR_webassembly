@@ -13,11 +13,12 @@
    LAYOUT canvas centred full screen; launcher panel centred over it */
 :root{color-scheme:dark;--bg:#14110d;--panel:#221c14;--line:#5a4a32;--ink:#efe6d4;--muted:#b9ac8e;--gold:#d9a441;--on-gold:#1b150c;--err:#ff9a8a}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #canvas{display:block;outline:none;background:#000;max-width:100vw;max-height:100vh}
-#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
-.panel{width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
+#overlay{position:fixed;inset:0;display:flex;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
+.panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
 h1{margin:0 0 2px;font-size:clamp(28px,5vw,36px);line-height:1.05;letter-spacing:-.02em}
 .sub{margin:0 0 18px;color:var(--muted)}
 p{margin:0 0 12px}
@@ -49,10 +50,13 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 
     <div id="step-files" hidden>
       <p>Le jeu a besoin des fichiers d'une installation originale de <strong>Settlers II Gold Edition</strong>.
-        Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>).</p>
+        Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>),
+        ou une archive <code>.zip</code> de ce dossier.</p>
+      <p class="small">Sur téléphone ou tablette, seule l'archive <code>.zip</code> est possible : les navigateurs mobiles ne permettent pas de choisir un dossier.</p>
       <p class="small">Les fichiers sont copiés uniquement dans le stockage local de votre navigateur ; rien n'est envoyé.</p>
       <div class="row">
         <label class="btn primary" for="s2dir">Choisir le dossier S2…<input id="s2dir" type="file" webkitdirectory directory multiple></label>
+        <label class="btn primary" for="s2zip">Choisir une archive .zip…<input id="s2zip" type="file" accept=".zip,application/zip,application/x-zip-compressed"></label>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
       </div>
@@ -95,31 +99,78 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     if (ok) setStatus('Fichiers de Settlers II trouvés. Prêt à jouer.');
   };
 
-  async function importFiles(fileList) {
-    const files = Array.from(fileList);
+  // Minimal .zip reader working on slices of the file (no full copy in memory, important on phones).
+  // Supports stored and deflated entries (what every zip tool produces for these files).
+  async function openZip(file) {
+    const bytes = async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer());
+    const tailSize = Math.min(file.size, 65557);
+    const tail = await bytes(file.size - tailSize, file.size);
+    const tv = new DataView(tail.buffer);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('ce fichier n\'est pas une archive .zip valide');
+    const count = tv.getUint16(eocd + 10, true);
+    const cdSize = tv.getUint32(eocd + 12, true);
+    const cdOffset = tv.getUint32(eocd + 16, true);
+    if (count === 0xffff || cdOffset === 0xffffffff) throw new Error('archive .zip trop grande (format zip64 non pris en charge)');
+    const cd = await bytes(cdOffset, cdOffset + cdSize);
+    const dv = new DataView(cd.buffer);
+    const utf8 = new TextDecoder();
+    const entries = [];
+    for (let i = 0, p = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('archive .zip endommagée');
+      const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+      const csize = dv.getUint32(p + 20, true), nameLen = dv.getUint16(p + 28, true);
+      const extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
+      const localOffset = dv.getUint32(p + 42, true);
+      const path = utf8.decode(cd.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/');
+      p += 46 + nameLen + extraLen + commentLen;
+      if (path.endsWith('/')) continue;
+      entries.push({
+        path,
+        read: async () => {
+          if (flags & 1) throw new Error('archive protégée par mot de passe : ' + path);
+          const head = new DataView((await bytes(localOffset, localOffset + 30)).buffer);
+          const start = localOffset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+          const blob = file.slice(start, start + csize);
+          if (method === 0) return new Uint8Array(await blob.arrayBuffer());
+          if (method !== 8) throw new Error('méthode de compression non prise en charge (' + method + ') : ' + path);
+          const out = blob.stream().pipeThrough(new DecompressionStream('deflate-raw'));
+          return new Uint8Array(await new Response(out).arrayBuffer());
+        }
+      });
+    }
+    return entries;
+  }
+
+  // entries: [{path, read() -> Uint8Array}] from a folder or a zip. Keeps DATA and GFX below the folder
+  // that contains DATA/IO/IO.DAT, with upper case names as the game expects.
+  async function importEntries(entries) {
     let root = null;
-    for (const f of files) {
-      const parts = f.webkitRelativePath.split('/');
+    for (const e of entries) {
+      const parts = e.path.split('/');
       for (let j = 0; j < parts.length - 1; j++) {
         if (parts[j].toUpperCase() === 'DATA' && parts.slice(j + 1).join('/').toUpperCase() === 'IO/IO.DAT') { root = parts.slice(0, j).join('/'); break; }
       }
       if (root !== null) break;
     }
-    if (root === null) { setStatus('DATA/IO/IO.DAT introuvable dans ce dossier. Choisissez le dossier d\'installation de Settlers II.', true); return; }
+    if (root === null) { setStatus('DATA/IO/IO.DAT introuvable. Choisissez le dossier d\'installation de Settlers II, ou une archive .zip qui le contient.', true); return; }
     const prefix = root ? root + '/' : '';
-    const wanted = files.filter(f => {
-      if (!f.webkitRelativePath.startsWith(prefix)) return false;
-      const top = f.webkitRelativePath.slice(prefix.length).split('/')[0].toUpperCase();
+    const wanted = entries.filter(e => {
+      if (!e.path.startsWith(prefix)) return false;
+      const top = e.path.slice(prefix.length).split('/')[0].toUpperCase();
       return top === 'DATA' || top === 'GFX';
     });
     rmTree(GAME_DIR);
     show('step-loading', true);
     $('loading-text').textContent = 'Copie des fichiers…';
     for (let k = 0; k < wanted.length; k++) {
-      const rel = wanted[k].webkitRelativePath.slice(prefix.length).toUpperCase();
+      const rel = wanted[k].path.slice(prefix.length).toUpperCase();
       const target = GAME_DIR + '/' + rel;
       FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
-      FS.writeFile(target, new Uint8Array(await wanted[k].arrayBuffer()));
+      FS.writeFile(target, await wanted[k].read());
       $('progress').value = Math.round(100 * (k + 1) / wanted.length);
       if (k % 50 === 0) setStatus('Copie… ' + (k + 1) + ' / ' + wanted.length);
     }
@@ -141,8 +192,21 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     window.addEventListener('pagehide', persist);
   }
 
+  const importFailed = err => { show('step-loading', false); setStatus('Échec de l\'import : ' + (err.message || err), true); };
   $('s2dir').addEventListener('change', e => {
-    if (e.target.files && e.target.files.length) importFiles(e.target.files).catch(err => setStatus('Échec de l\'import : ' + err, true));
+    const files = Array.from(e.target.files || []);
+    if (files.length)
+      importEntries(files.map(f => ({path: f.webkitRelativePath || f.name, read: async () => new Uint8Array(await f.arrayBuffer())})))
+        .catch(importFailed);
+    e.target.value = '';
+  });
+  $('s2zip').addEventListener('change', e => {
+    const file = e.target.files && e.target.files[0];
+    if (file) {
+      setStatus('Lecture de l\'archive…');
+      openZip(file).then(importEntries).catch(importFailed);
+    }
+    e.target.value = '';
   });
   $('play').addEventListener('click', start);
   $('forget').addEventListener('click', () => {

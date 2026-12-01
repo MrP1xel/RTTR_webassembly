@@ -24,7 +24,7 @@ cd RTTR_webassembly
 python3 -m http.server -d dist 8080
 ```
 
-Puis ouvrez <http://localhost:8080/>, choisissez le dossier d'installation de Settlers II, et cliquez sur
+Puis ouvrez <http://localhost:8080/>, choisissez le dossier d'installation de Settlers II (ou une archive `.zip` de ce dossier), et cliquez sur
 **Jouer**.
 
 ---
@@ -157,8 +157,12 @@ fonctionne pas.
 Côté joueur :
 
 - Au premier lancement, la page demande le dossier d'installation de Settlers II (celui qui contient `DATA` et
-  `GFX`). Les fichiers sont copiés dans le stockage du navigateur (IndexedDB), rien n'est envoyé au serveur. Les
-  noms en minuscules (version GOG) sont acceptés.
+  `GFX`), **ou une archive `.zip`** de ce dossier. Les fichiers sont copiés dans le stockage du navigateur
+  (IndexedDB), rien n'est envoyé au serveur. Les noms en minuscules (version GOG) sont acceptés, et seuls `DATA`
+  et `GFX` sont gardés.
+- **Sur téléphone et tablette**, les navigateurs ne permettent pas de choisir un dossier : utilisez l'archive
+  `.zip` (créée sur un ordinateur, puis copiée sur l'appareil ou dans votre stockage en ligne). Le jeu se joue
+  au doigt (le toucher remplace la souris).
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
 
