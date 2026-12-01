@@ -1,11 +1,12 @@
-# Builds Return to the Roots for the web with build.sh and publishes it on GitHub Pages.
+# Builds Return to the Roots for the web with build.sh.
 #
 # - on every push to main that changes the build (patches, scripts, page)
 # - manually (Actions tab -> "Build RTTR WebAssembly" -> Run workflow), optionally for another RTTR version
 # - every day: rebuilds only when RTTR has new commits; opens an issue if the patches no longer apply
-# The result is attached to each run (artifact "rttr-web-<commit>") and, for RTTR master, to the release "latest"
-# (rttr-web.zip, used by serve.py). It is also published on GitHub Pages
-# when Pages is enabled for the repository with the source "GitHub Actions".
+#
+# Each successful build becomes a DRAFT release (only visible to the repository owner) with rttr-web.zip.
+# Nothing reaches players until the owner tests it and clicks "Publish release": publish.yml then puts it on
+# GitHub Pages (if enabled), and serve.py downloads the latest published release.
 name: Build RTTR WebAssembly
 
 on:
@@ -23,17 +24,11 @@ on:
         description: 'RTTR version to build (branch, tag or commit)'
         default: 'master'
         required: true
-      deploy:
-        description: 'Publish the result on GitHub Pages'
-        type: boolean
-        default: true
   schedule:
     - cron: '17 3 * * *'
 
 permissions:
-  contents: write  # publish the "latest" release
-  pages: write
-  id-token: write
+  contents: write  # create the draft release
   issues: write
 
 concurrency:
@@ -50,7 +45,6 @@ jobs:
     timeout-minutes: 180
     outputs:
       skipped: ${{ steps.check.outputs.skip }}
-      pages: ${{ steps.pages.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
 
@@ -129,45 +123,53 @@ jobs:
           path: dist
           retention-days: 30
 
-      # Public download without GitHub login, used by serve.py (artifacts require a login)
-      - name: Publish the "latest" release
-        if: >-
-          steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
-          && steps.rttr.outputs.ref == 'master' && github.ref == 'refs/heads/main'
+      # A draft release: only the repository owner sees it. Publishing it (after testing) makes it available.
+      - name: Create the draft release to validate
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RTTR_REF: ${{ steps.rttr.outputs.ref }}
+          RTTR_SHA: ${{ steps.rttr.outputs.sha }}
         run: |
-          (cd dist && zip -qr ../rttr-web.zip .)
-          sha="${{ steps.rttr.outputs.sha }}"
-          notes="Compilation automatique de Return to the Roots (master, ${sha:0:8}) pour navigateur.
-
-          Pour l'utiliser : décompressez rttr-web.zip et servez le dossier en HTTP, ou lancez simplement
-          \`python3 serve.py\` depuis ce dépôt (téléchargement automatique). Voir le README.
-
-          $(cat dist/VERSION.txt)"
-          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest rttr-web.zip --repo "${{ github.repository }}" --target "$GITHUB_SHA" \
-            --title "Dernière version (RTTR ${sha:0:8})" --notes "$notes" --latest
-
-      # Publishing is opt-in: only when GitHub Pages is enabled for the repository (Settings -> Pages -> GitHub Actions)
-      - name: Is GitHub Pages enabled?
-        id: pages
-        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if gh api "repos/${{ github.repository }}/pages" --jq '.build_type' 2>/dev/null | grep -q workflow; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "GitHub Pages is not enabled with source 'GitHub Actions': not publishing." | tee -a "$GITHUB_STEP_SUMMARY"
+          short="${RTTR_SHA:0:8}"
+          day="$(date -u +%Y-%m-%d)"
+          tag="rttr-${day//-/}-${short}"
+          if gh api "repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists (already published): nothing to do." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
           fi
+          (cd dist && zip -qr ../rttr-web.zip .)
+          # Keep a single draft to validate: the newest build replaces older unvalidated ones
+          for id in $(gh api "repos/$REPO/releases?per_page=100" \
+                        --jq '.[] | select(.draft and (.tag_name | startswith("rttr-"))) | .id'); do
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done
+          cat > notes.md <<EOF
+          **Version compilée automatiquement, en attente de votre validation.** Les joueurs ne la reçoivent qu'une fois publiée.
 
-      - name: Upload the site for GitHub Pages
-        if: steps.pages.outputs.enabled == 'true'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
+          ### Tester avant de publier
+          1. Téléchargez \`rttr-web.zip\` ci-dessous et décompressez-le, par exemple dans \`test/\`.
+          2. Dans votre copie du dépôt : \`python3 serve.py --dir test\`, puis ouvrez http://localhost:8080/
+          3. Lancez une partie et vérifiez que tout fonctionne.
+
+          ### Publier
+          Bouton **Edit** (crayon) en haut de cette page, puis **Publish release**. La version devient alors la dernière
+          version téléchargée par \`serve.py\`, et elle est mise en ligne sur GitHub Pages si Pages est activé.
+          Si elle ne convient pas, supprimez simplement ce brouillon.
+
+          ### Version
+          \`\`\`
+          $(cat dist/VERSION.txt)
+          \`\`\`
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "$tag" rttr-web.zip --repo "$REPO" --draft --target "$GITHUB_SHA" \
+            --title "RTTR $RTTR_REF ${short} ($day)" --notes-file notes.md
+          {
+            echo "### Brouillon de release à valider"
+            echo "$tag : ${{ github.server_url }}/$REPO/releases"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Remember this build
         if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
@@ -198,15 +200,3 @@ jobs:
           else
             echo "An issue is already open."
           fi
-
-  deploy:
-    needs: build
-    if: needs.build.outputs.pages == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.deploy == 'true')
-    runs-on: ubuntu-24.04
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - name: Publish on GitHub Pages
-        id: deployment
-        uses: actions/deploy-pages@v4

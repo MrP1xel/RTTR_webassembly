@@ -101,16 +101,38 @@ chez vous.
 | Quand | Ce qui se passe |
 |---|---|
 | À chaque modification du dépôt (patchs, scripts, page) sur `main` | Compilation de RTTR `master` |
-| Chaque jour (3 h 17 UTC) | Recompilation **uniquement si RTTR a de nouveaux commits**. Si les patchs ne s'appliquent plus, une issue est ouverte automatiquement |
+| Chaque jour (3 h 17 UTC) | Recompilation **uniquement si RTTR a de nouveaux commits**. Si les patchs ne s'appliquent plus, une issue est ouverte automatiquement (vous recevez un e-mail) |
 | À la demande : onglet **Actions** → *Build RTTR WebAssembly* → **Run workflow** | Compilation de la version de RTTR de votre choix (branche, tag ou commit) |
 
-**Résultat :**
+### Valider une version avant publication
 
-- Le dossier `dist/` est joint à chaque exécution : ouvrez l'exécution dans l'onglet **Actions**, puis
-  téléchargez l'artefact `rttr-web-<commit>` en bas de page (conservé 30 jours).
-- **Publication en ligne (optionnelle)** : activez GitHub Pages dans **Settings → Pages → Source : GitHub
-  Actions**. Chaque compilation réussie est alors publiée sur `https://<utilisateur>.github.io/RTTR_webassembly/`.
-  Sans ce réglage, rien n'est publié.
+Aucune compilation n'arrive directement aux joueurs : chacune devient un **brouillon de release**, visible
+uniquement par vous.
+
+1. Ouvrez **https://github.com/MrP1xel/RTTR_webassembly/releases** (lien **Releases** à droite de la page
+   d'accueil du dépôt). Le brouillon porte l'étiquette **Draft** et un nom du type `RTTR master ae98f3f4 (2026-12-01)`.
+2. **Testez-le** : téléchargez `rttr-web.zip`, décompressez-le (par exemple dans `test/`), lancez
+   `python3 serve.py --dir test` et ouvrez <http://localhost:8080/>.
+3. **Validez** : bouton **Edit** (crayon) du brouillon, puis **Publish release**. Si la version ne convient
+   pas, supprimez simplement le brouillon (**Delete**).
+
+Une fois publiée, la version devient la dernière version téléchargée par `serve.py`, et elle est mise en ligne
+sur GitHub Pages si Pages est activé (workflow `publish.yml`). Les versions déjà publiées restent dans la liste
+des releases.
+
+Il n'y a jamais qu'un seul brouillon en attente : une nouvelle compilation remplace le brouillon précédent non
+publié. GitHub ne prévient pas quand un brouillon est créé : passez de temps en temps sur la page **Releases**
+(ou l'onglet **Actions**). En revanche, il vous envoie un e-mail si une compilation échoue.
+
+Chaque exécution garde aussi le dossier `dist/` en artefact (`rttr-web-<commit>`, en bas de la page de
+l'exécution, conservé 30 jours).
+
+### Publication en ligne (optionnelle)
+
+Activez GitHub Pages dans **Settings → Pages → Source : GitHub Actions**. Chaque release que vous **publiez**
+est alors mise en ligne sur `https://<utilisateur>.github.io/RTTR_webassembly/`. Sans ce réglage, rien n'est
+mis en ligne. Pour remettre en ligne la dernière release publiée (après avoir activé Pages, par exemple) :
+onglet **Actions** → *Publish validated release* → **Run workflow**.
 
 Une compilation prend environ 6 minutes sur GitHub. Les caches gardent emsdk, Boost et Lua entre deux
 exécutions.
@@ -147,8 +169,8 @@ cd RTTR_webassembly
 python3 serve.py
 ```
 
-Le script télécharge la dernière version compilée (la release `latest` publiée par GitHub Actions), puis la
-sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
+Le script télécharge la dernière version **publiée** (validée, voir « Valider une version avant
+publication »), puis la sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
 autre machine.
 
 | Commande | Effet |
@@ -313,7 +335,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | `The patches … do not apply` | La version de RTTR a trop changé : voir « Quand RTTR évolue ». |
 | `Could NOT find Gettext` | Installez `gettext` (fournit `msgfmt`). |
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
-| `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
+| `serve.py` : « Download failed » | Aucune release n'est encore publiée (un brouillon ne suffit pas), ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
 
 ---
@@ -323,7 +345,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
 serve.py               Serveur Python : télécharge la dernière version et la sert
-.github/workflows/     Compilation automatique (GitHub Actions) et publication GitHub Pages optionnelle
+.github/workflows/     build.yml : compilation automatique → brouillon de release ; publish.yml : mise en ligne
+                       GitHub Pages (optionnelle) quand vous publiez une release
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
