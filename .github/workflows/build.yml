@@ -158,6 +158,7 @@ jobs:
           gh release create "$tag" rttr-web.zip --repo "$REPO" --target "$GITHUB_SHA" "${kind[@]}" \
             --title "RTTR $RTTR_REF $short ($day)" --notes-file notes.md
           echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Release published: ${{ github.server_url }}/$REPO/releases/tag/$tag" | tee -a "$GITHUB_STEP_SUMMARY"
 
           # Housekeeping: drop unpublished drafts and the old fixed "latest" release, keep the 10 newest builds
@@ -171,6 +172,32 @@ jobs:
           while read -r old; do
             gh release delete "$old" --repo "$REPO" --yes --cleanup-tag
           done
+
+      # One issue collects the announcements; mentioning the owner sends a GitHub notification
+      # (web, e-mail and GitHub mobile push, depending on the owner's notification settings)
+      - name: Notify the owner
+        if: steps.release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RTTR_REF: ${{ steps.rttr.outputs.ref }}
+          RTTR_SHA: ${{ steps.rttr.outputs.sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          title="Nouvelles versions publiées"
+          issue=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number,title \
+                    --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -z "$issue" ]; then
+            url=$(gh issue create --repo "$REPO" --title "$title" --body "Chaque nouvelle version de Return to the Roots compilée et publiée automatiquement est annoncée ici, avec une mention qui déclenche une notification. Gardez cette issue ouverte.")
+            issue="${url##*/}"
+          fi
+          kind="Nouvelle version"; [ "$RTTR_REF" = "master" ] || kind="Nouvelle pre-release"
+          gh issue comment "$issue" --repo "$REPO" --body "@$OWNER $kind publiée : **RTTR \`$RTTR_REF\` ${RTTR_SHA:0:8}**
+
+          - Release : ${{ github.server_url }}/$REPO/releases/tag/$TAG
+          - Compilation : ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}
+          - Changements de RTTR : https://github.com/Return-To-The-Roots/s25client/commits/$RTTR_SHA"
 
       # The website follows the published RTTR master builds, when GitHub Pages is enabled
       - name: Is GitHub Pages enabled?

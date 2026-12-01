@@ -114,6 +114,11 @@ chez vous.
    (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py --update` télécharge la plus récente ;
 4. il **met le site à jour sur GitHub Pages**, si Pages est activé (voir ci-dessous).
 
+**Notification** : chaque release réussie est annoncée par un commentaire dans l'issue « Nouvelles versions
+publiées », qui vous mentionne. Vous recevez donc une notification GitHub (cloche, e-mail, et notification push
+avec l'application mobile GitHub, selon vos réglages dans **Settings → Notifications**). Gardez cette issue
+ouverte : elle est recréée automatiquement si elle est fermée.
+
 Les 10 dernières releases sont conservées, les plus anciennes sont supprimées automatiquement. Une compilation
 lancée à la main pour une autre version que `master` est publiée en *pre-release* : elle ne remplace pas la
 version principale.
