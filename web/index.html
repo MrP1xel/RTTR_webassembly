@@ -32,6 +32,8 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
+.small a{color:var(--gold)}
+.mods{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 </style>
 </head>
 <body>
@@ -55,6 +57,14 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
         <label class="btn primary" for="s2dir">Choisir le dossier S2…<input id="s2dir" type="file" webkitdirectory directory multiple></label>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
+      </div>
+      <div class="mods">
+        <p class="small">Pack d'images (créé avec l'<a href="https://github.com/MrP1xel/RTTR_webassembly_tools">Atelier d'assets</a>) :
+          <span id="mods-state">aucun</span></p>
+        <div class="row" style="margin-top:6px">
+          <label class="btn" for="mods-zip">Installer un pack d'images…<input id="mods-zip" type="file" accept=".zip,application/zip"></label>
+          <button id="mods-remove" hidden>Retirer le pack</button>
+        </div>
       </div>
       <p class="small" style="margin-top:16px">Pas de multijoueur réseau dans cette version navigateur. Clic droit et clavier fonctionnent dans le jeu.</p>
     </div>
@@ -93,7 +103,72 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     const ok = hasGameFiles();
     show('play', ok); show('forget', ok);
     if (ok) setStatus('Fichiers de Settlers II trouvés. Prêt à jouer.');
+    updateMods();
   };
+
+  // Image packs: RTTR loads replacement images from <user data>/LSTS/<FILE>/ (see RTTR_webassembly_tools)
+  const MODS_DIR = USER_DIR + '/LSTS';
+  const countFiles = path => {
+    let n = 0;
+    try {
+      for (const name of FS.readdir(path)) {
+        if (name === '.' || name === '..') continue;
+        const full = path + '/' + name;
+        n += FS.isDir(FS.stat(full).mode) ? countFiles(full) : 1;
+      }
+    } catch (e) { /* missing */ }
+    return n;
+  };
+  const updateMods = () => {
+    const n = countFiles(MODS_DIR);
+    $('mods-state').textContent = n ? n + ' images remplacées' : 'aucun';
+    show('mods-remove', n > 0);
+  };
+
+  // Entries of a .zip (stored or deflated): [{name, read()}]
+  async function readZip(blob) {
+    const tail = new DataView(await blob.slice(Math.max(0, blob.size - 65558)).arrayBuffer());
+    let eocd = -1;
+    for (let i = tail.byteLength - 22; i >= 0; i--) if (tail.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    if (eocd < 0) throw new Error('ce fichier n\'est pas un .zip');
+    const count = tail.getUint16(eocd + 10, true), cdSize = tail.getUint32(eocd + 12, true), cdOffset = tail.getUint32(eocd + 16, true);
+    const cd = new DataView(await blob.slice(cdOffset, cdOffset + cdSize).arrayBuffer());
+    const entries = [];
+    for (let i = 0, p = 0; i < count && cd.getUint32(p, true) === 0x02014b50; i++) {
+      const method = cd.getUint16(p + 10, true), csize = cd.getUint32(p + 20, true);
+      const nlen = cd.getUint16(p + 28, true), xlen = cd.getUint16(p + 30, true), clen = cd.getUint16(p + 32, true);
+      const offset = cd.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(new Uint8Array(cd.buffer, p + 46, nlen));
+      p += 46 + nlen + xlen + clen;
+      if (name.endsWith('/')) continue;
+      entries.push({ name, async read() {
+        const lh = new DataView(await blob.slice(offset, offset + 30).arrayBuffer());
+        const start = offset + 30 + lh.getUint16(26, true) + lh.getUint16(28, true);
+        const raw = blob.slice(start, start + csize);
+        if (method === 0) return new Uint8Array(await raw.arrayBuffer());
+        if (method !== 8) throw new Error('compression non prise en charge');
+        return new Uint8Array(await new Response(raw.stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      } });
+    }
+    return entries;
+  }
+
+  async function installMods(file) {
+    const entries = (await readZip(file)).map(e => {
+      const m = /(?:^|\/)LSTS\/(.+)$/i.exec(e.name);
+      return m && !m[1].split('/').some(part => part === '..' || part === '.' || !part) ? { e, rel: m[1] } : null;
+    }).filter(Boolean);
+    if (!entries.length) throw new Error('aucun dossier LSTS dans ce fichier (utilisez « Exporter pour le jeu » de l\'Atelier d\'assets)');
+    if (fileExists(MODS_DIR)) rmTree(MODS_DIR);
+    for (const { e, rel } of entries) {
+      const target = MODS_DIR + '/' + rel;
+      FS.mkdirTree(target.slice(0, target.lastIndexOf('/')));
+      FS.writeFile(target, await e.read());
+    }
+    await new Promise(resolve => FS.syncfs(false, () => resolve()));
+    updateMods();
+    setStatus('Pack d\'images installé : ' + entries.length + ' images remplacées. Il sera utilisé au prochain lancement.');
+  }
 
   async function importFiles(fileList) {
     const files = Array.from(fileList);
@@ -145,6 +220,15 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     if (e.target.files && e.target.files.length) importFiles(e.target.files).catch(err => setStatus('Échec de l\'import : ' + err, true));
   });
   $('play').addEventListener('click', start);
+  $('mods-zip').addEventListener('change', e => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (f) installMods(f).catch(err => setStatus('Échec de l\'installation du pack : ' + err.message, true));
+  });
+  $('mods-remove').addEventListener('click', () => {
+    if (fileExists(MODS_DIR)) rmTree(MODS_DIR);
+    FS.syncfs(false, () => { updateMods(); setStatus('Pack d\'images retiré : les images d\'origine seront utilisées.'); });
+  });
   $('forget').addEventListener('click', () => {
     rmTree(GAME_DIR);
     FS.syncfs(false, () => { updateFilesStep(); setStatus('Fichiers de Settlers II effacés.'); });
