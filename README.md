@@ -101,14 +101,14 @@ chez vous.
 | Quand | Ce qui se passe |
 |---|---|
 | À chaque modification du dépôt (patchs, scripts, page) sur `main` | Compilation de RTTR `master` |
-| Chaque jour à 4 h 23 UTC (5 h 23 à Paris en hiver, 6 h 23 en été) | Vérifie le dépôt officiel de RTTR. **S'il a de nouveaux commits** : compilation et publication automatiques. Si les patchs ne s'appliquent plus, une issue est ouverte (vous recevez un e-mail) |
+| Chaque jour à 4 h 24 UTC (5 h 24 à Paris en hiver, 6 h 24 en été) | Vérifie le dépôt officiel de RTTR. **S'il a de nouveaux commits** : compilation et publication automatiques. Si les patchs ne s'appliquent plus, une issue est ouverte (vous recevez un e-mail) |
 | À la demande : onglet **Actions** → *Build RTTR WebAssembly* → **Run workflow** | Compilation de la version de RTTR de votre choix (branche, tag ou commit) |
 
 ### Publication automatique
 
 À chaque nouvelle version de RTTR, sans aucune intervention :
 
-1. le workflow détecte les nouveaux commits de RTTR (vérification **une fois par jour**, à 4 h 23 UTC) ;
+1. le workflow détecte les nouveaux commits de RTTR (vérification **une fois par jour**, à 4 h 24 UTC) ;
 2. il compile le jeu avec `build.sh` (environ 6 minutes) ;
 3. il **publie une release** avec `rttr-web.zip` : https://github.com/MrP1xel/RTTR_webassembly/releases
    (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py --update` télécharge la plus récente ;
