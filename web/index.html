@@ -24,11 +24,11 @@ h1{margin:0 0 2px;font-size:clamp(28px,5vw,36px);line-height:1.05;letter-spacing
 p{margin:0 0 12px}
 code{background:#0006;padding:1px 5px;border-radius:4px}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
-button,label.btn{appearance:none;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
-button:hover,label.btn:hover{border-color:var(--gold)}
-button:focus-visible,label.btn:focus-within{outline:2px solid var(--gold);outline-offset:2px}
+button{appearance:none;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
+button:hover{border-color:var(--gold)}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .primary{background:var(--gold)!important;color:var(--on-gold)!important;border-color:var(--gold)!important;font-weight:600}
-input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+input.file-input{position:fixed;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
 #status{min-height:1.5em;color:var(--muted);margin-top:14px;font-size:14px;white-space:pre-line}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
@@ -55,11 +55,13 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
       <p class="small">Sur téléphone ou tablette, seule l'archive <code>.zip</code> est possible : les navigateurs mobiles ne permettent pas de choisir un dossier.</p>
       <p class="small">Les fichiers sont copiés uniquement dans le stockage local de votre navigateur ; rien n'est envoyé.</p>
       <div class="row">
-        <label class="btn primary" for="s2dir">Choisir le dossier S2…<input id="s2dir" type="file" webkitdirectory directory multiple></label>
-        <label class="btn primary" for="s2zip">Choisir une archive .zip…<input id="s2zip" type="file" accept=".zip,application/zip,application/x-zip-compressed"></label>
+        <button type="button" class="primary" id="pick-zip">Choisir une archive .zip…</button>
+        <button type="button" class="primary" id="pick-dir">Choisir le dossier S2…</button>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
       </div>
+      <input id="s2zip" class="file-input" type="file" accept=".zip,application/zip,application/x-zip-compressed,application/octet-stream">
+      <input id="s2dir" class="file-input" type="file" webkitdirectory directory multiple>
       <p class="small" style="margin-top:16px">Pas de multijoueur réseau dans cette version navigateur. Clic droit et clavier fonctionnent dans le jeu.</p>
     </div>
 
@@ -192,6 +194,10 @@ progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
     window.addEventListener('pagehide', persist);
   }
 
+  $('pick-zip').addEventListener('click', () => $('s2zip').click());
+  $('pick-dir').addEventListener('click', () => $('s2dir').click());
+  // Phones cannot pick folders: hide that button where the browser lacks folder selection or on touch devices
+  if (!('webkitdirectory' in $('s2dir')) || matchMedia('(pointer: coarse)').matches) $('pick-dir').hidden = true;
   const importFailed = err => { show('step-loading', false); setStatus('Échec de l\'import : ' + (err.message || err), true); };
   $('s2dir').addEventListener('change', e => {
     const files = Array.from(e.target.files || []);
