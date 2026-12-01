@@ -101,38 +101,36 @@ chez vous.
 | Quand | Ce qui se passe |
 |---|---|
 | À chaque modification du dépôt (patchs, scripts, page) sur `main` | Compilation de RTTR `master` |
-| Chaque jour (3 h 17 UTC) | Recompilation **uniquement si RTTR a de nouveaux commits**. Si les patchs ne s'appliquent plus, une issue est ouverte automatiquement (vous recevez un e-mail) |
+| Toutes les heures | Vérifie le dépôt officiel de RTTR. **S'il a de nouveaux commits** : compilation et publication automatiques. Si les patchs ne s'appliquent plus, une issue est ouverte (vous recevez un e-mail) |
 | À la demande : onglet **Actions** → *Build RTTR WebAssembly* → **Run workflow** | Compilation de la version de RTTR de votre choix (branche, tag ou commit) |
 
-### Valider une version avant publication
+### Publication automatique
 
-Aucune compilation n'arrive directement aux joueurs : chacune devient un **brouillon de release**, visible
-uniquement par vous.
+À chaque nouvelle version de RTTR, sans aucune intervention :
 
-1. Ouvrez **https://github.com/MrP1xel/RTTR_webassembly/releases** (lien **Releases** à droite de la page
-   d'accueil du dépôt). Le brouillon porte l'étiquette **Draft** et un nom du type `RTTR master ae98f3f4 (2026-12-01)`.
-2. **Testez-le** : téléchargez `rttr-web.zip`, décompressez-le (par exemple dans `test/`), lancez
-   `python3 serve.py --dir test` et ouvrez <http://localhost:8080/>.
-3. **Validez** : bouton **Edit** (crayon) du brouillon, puis **Publish release**. Si la version ne convient
-   pas, supprimez simplement le brouillon (**Delete**).
+1. le workflow détecte les nouveaux commits de RTTR (vérification **toutes les heures**) ;
+2. il compile le jeu avec `build.sh` (environ 6 minutes) ;
+3. il **publie une release** avec `rttr-web.zip` : https://github.com/MrP1xel/RTTR_webassembly/releases
+   (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py --update` télécharge la plus récente ;
+4. il **met le site à jour sur GitHub Pages**, si Pages est activé (voir ci-dessous).
 
-Une fois publiée, la version devient la dernière version téléchargée par `serve.py`, et elle est mise en ligne
-sur GitHub Pages si Pages est activé (workflow `publish.yml`). Les versions déjà publiées restent dans la liste
-des releases.
+Les 10 dernières releases sont conservées, les plus anciennes sont supprimées automatiquement. Une compilation
+lancée à la main pour une autre version que `master` est publiée en *pre-release* : elle ne remplace pas la
+version principale.
 
-Il n'y a jamais qu'un seul brouillon en attente : une nouvelle compilation remplace le brouillon précédent non
-publié. GitHub ne prévient pas quand un brouillon est créé : passez de temps en temps sur la page **Releases**
-(ou l'onglet **Actions**). En revanche, il vous envoie un e-mail si une compilation échoue.
+Si une mise à jour de RTTR casse la compilation (en général parce que les patchs ne s'appliquent plus), rien
+n'est publié : la version précédente reste en ligne, une issue est ouverte dans le dépôt et GitHub vous envoie un
+e-mail. Voir « Quand RTTR évolue » pour mettre les patchs à jour.
 
 Chaque exécution garde aussi le dossier `dist/` en artefact (`rttr-web-<commit>`, en bas de la page de
 l'exécution, conservé 30 jours).
 
 ### Publication en ligne (optionnelle)
 
-Activez GitHub Pages dans **Settings → Pages → Source : GitHub Actions**. Chaque release que vous **publiez**
-est alors mise en ligne sur `https://<utilisateur>.github.io/RTTR_webassembly/`. Sans ce réglage, rien n'est
-mis en ligne. Pour remettre en ligne la dernière release publiée (après avoir activé Pages, par exemple) :
-onglet **Actions** → *Publish validated release* → **Run workflow**.
+Activez GitHub Pages dans **Settings → Pages → Source : GitHub Actions**. Chaque nouvelle version est alors
+mise en ligne automatiquement sur `https://<utilisateur>.github.io/RTTR_webassembly/`. Sans ce réglage, seules
+les releases sont publiées. Pour mettre en ligne tout de suite la dernière release (juste après avoir activé
+Pages, par exemple) : onglet **Actions** → *Publish a release on GitHub Pages* → **Run workflow**.
 
 Une compilation prend environ 6 minutes sur GitHub. Les caches gardent emsdk, Boost et Lua entre deux
 exécutions.
@@ -169,8 +167,8 @@ cd RTTR_webassembly
 python3 serve.py
 ```
 
-Le script télécharge la dernière version **publiée** (validée, voir « Valider une version avant
-publication »), puis la sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
+Le script télécharge la dernière version publiée automatiquement (voir « Publication automatique »), puis la
+sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
 autre machine.
 
 | Commande | Effet |
@@ -335,7 +333,7 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | `The patches … do not apply` | La version de RTTR a trop changé : voir « Quand RTTR évolue ». |
 | `Could NOT find Gettext` | Installez `gettext` (fournit `msgfmt`). |
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
-| `serve.py` : « Download failed » | Aucune release n'est encore publiée (un brouillon ne suffit pas), ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
+| `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
 
 ---
@@ -345,8 +343,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
 serve.py               Serveur Python : télécharge la dernière version et la sert
-.github/workflows/     build.yml : compilation automatique → brouillon de release ; publish.yml : mise en ligne
-                       GitHub Pages (optionnelle) quand vous publiez une release
+.github/workflows/     build.yml : suivi de RTTR, compilation et publication automatiques ;
+                       publish.yml : remise en ligne manuelle d'une release sur GitHub Pages
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
