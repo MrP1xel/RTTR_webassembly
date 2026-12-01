@@ -32,6 +32,9 @@ input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
+.saves{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
+.saves h2{margin:0 0 4px;font-size:16px}
+button:disabled,label.btn.disabled{opacity:.5;cursor:default;pointer-events:none}
 form{margin:0}
 .field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
 .field label{font-size:14px;color:var(--muted)}
@@ -84,6 +87,14 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
         <label class="btn primary" for="s2dir">Choisir le dossier S2…<input id="s2dir" type="file" webkitdirectory directory multiple></label>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
+      </div>
+      <div class="saves">
+        <h2>Sauvegardes</h2>
+        <p class="small" id="saves-help"></p>
+        <div class="row" style="margin-top:10px">
+          <button id="export" type="button">Exporter (.zip)</button>
+          <label class="btn" id="import-label" for="import-file">Importer…<input id="import-file" type="file" accept=".zip,.sav,.rpl,application/zip" multiple></label>
+        </div>
       </div>
       <p class="small" style="margin-top:16px">Pas de multijoueur réseau dans cette version navigateur. Clic droit et clavier fonctionnent dans le jeu.</p>
     </div>
@@ -151,6 +162,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       who.append(linkButton('Se connecter', () => { mode = null; setStatus(''); refreshSteps(); $('login-name').focus(); }));
     }
     who.hidden = !who.childNodes.length;
+    $('saves-help').textContent = mode === 'user'
+      ? 'Elles vous suivent déjà sur tout ordinateur où vous vous connectez. L\'export sert de copie de secours, ou pour jouer ailleurs sans compte.'
+      : 'Exportez réglages, parties sauvegardées et replays dans un fichier .zip, puis importez-le sur un autre ordinateur. L\'import accepte aussi des fichiers .sav et .rpl.';
     if (runtimeReady && mode) updateFilesStep();
   }
   function linkButton(text, onClick) {
@@ -338,6 +352,19 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     try { await syncfs(true); } catch (e) { console.warn('Stockage du navigateur indisponible', e); }
   }
 
+  // Fill the game's user directory for the current player: from the account, or from this browser for guests.
+  // Done once per player (before "Play", or earlier for an export/import).
+  let preparedFor = null;
+  async function prepareUserDir() {
+    const want = mode === 'user' ? 'user:' + userName : 'guest';
+    if (preparedFor === want) return;
+    if (preparedFor === 'guest') FS.unmount(USER_DIR);
+    else if (preparedFor) { rmTree(USER_DIR); synced = new Map(); }  // Another player signed in: drop the files in memory
+    preparedFor = null;
+    if (mode === 'user') await loadAccountFiles(); else await mountGuestStorage();
+    preparedFor = want;
+  }
+
   let syncing = false;
   const persist = keepalive => {
     if (!window.FS) return;
@@ -384,10 +411,175 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     });
   }
 
+  // ---- Export / import of the saves (a .zip with the game's user directory) -----------------------------------------
+  const CRC_TABLE = new Uint32Array(256).map((_, n) => {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    return c >>> 0;
+  });
+  const crc32 = data => {
+    let c = 0xFFFFFFFF;
+    for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  };
+
+  // A .zip archive of [path, data, date] entries, stored without compression (saves are already compressed)
+  function makeZip(entries) {
+    const te = new TextEncoder();
+    const parts = [], central = [];
+    let offset = 0;
+    for (const [path, data, date] of entries) {
+      const name = te.encode(path), crc = crc32(data);
+      const time = (date.getHours() << 11) | (date.getMinutes() << 5) | (date.getSeconds() >> 1);
+      const day = ((Math.max(date.getFullYear(), 1980) - 1980) << 9) | ((date.getMonth() + 1) << 5) | date.getDate();
+      const header = (sig, extra) => {
+        const h = new DataView(new ArrayBuffer(extra ? 46 : 30));
+        let o = 0;
+        const u16 = v => { h.setUint16(o, v, true); o += 2; }, u32 = v => { h.setUint32(o, v, true); o += 4; };
+        u32(sig);
+        if (extra) u16(20);                      // made by
+        u16(20); u16(0x0800); u16(0);            // version needed, flags (UTF-8 names), method: stored
+        u16(time); u16(day); u32(crc); u32(data.length); u32(data.length); u16(name.length); u16(0);
+        if (extra) { u16(0); u16(0); u16(0); u32(0); u32(offset); }
+        return new Uint8Array(h.buffer);
+      };
+      const local = header(0x04034b50, false);
+      parts.push(local, name, data);
+      central.push(header(0x02014b50, true), name);
+      offset += local.length + name.length + data.length;
+    }
+    const size = central.reduce((s, p) => s + p.length, 0);
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, entries.length, true); end.setUint16(10, entries.length, true);
+    end.setUint32(12, size, true); end.setUint32(16, offset, true);
+    return new Blob([...parts, ...central, new Uint8Array(end.buffer)], {type: 'application/zip'});
+  }
+
+  // The files of a .zip archive as [path, data] (stored or deflated entries)
+  async function readZip(buf) {
+    const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+    let end = -1;
+    for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    if (end < 0) throw new Error('ce n\'est pas une archive .zip');
+    const count = dv.getUint16(end + 10, true);
+    let p = dv.getUint32(end + 16, true);
+    const files = [];
+    for (let n = 0; n < count; n++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('archive .zip abîmée');
+      const method = dv.getUint16(p + 10, true), size = dv.getUint32(p + 20, true);
+      const nameLen = dv.getUint16(p + 28, true), extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
+      const local = dv.getUint32(p + 42, true);
+      const name = new TextDecoder().decode(buf.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/');
+      p += 46 + nameLen + extraLen + commentLen;
+      if (name.endsWith('/')) continue;
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+      const raw = buf.subarray(start, start + size);
+      let data;
+      if (method === 0) data = raw.slice();
+      else if (method === 8) data = new Uint8Array(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+      else throw new Error('format de compression non pris en charge (' + name + ')');
+      files.push([name, data]);
+    }
+    return files;
+  }
+
+  // Names found at the top of the game's user directory: they locate it inside an imported archive
+  const USER_DIR_ENTRY = /^(CONFIG\.INI|IngameOptions\.ini|SAVE|REPLAYS|WORLDS|PRESETS|MAPS|LSTS|playlists|campaigns)$/i;
+  const validPath = path => path.split('/').every(s => s && s !== '.' && s !== '..' && s.length <= 200 && !/[\x00-\x1f<>:"|?*]/.test(s));
+
+  // Where each file of an archive goes in the user directory (null: ignored)
+  function placeFiles(files) {
+    let prefix = null;
+    for (const [name] of files) {
+      const segs = name.split('/');
+      const i = segs.findIndex((s, k) => USER_DIR_ENTRY.test(s) && (k < segs.length - 1 || /\.ini$/i.test(s)));
+      if (i >= 0) { prefix = segs.slice(0, i).join('/'); break; }
+    }
+    return files.map(([name, data]) => {
+      let path = null;
+      if (prefix !== null && (prefix === '' || name.startsWith(prefix + '/'))) path = prefix ? name.slice(prefix.length + 1) : name;
+      // Loose saves and replays (outside a game folder)
+      else if (/\.sav$/i.test(name)) path = 'SAVE/' + name.split('/').pop();
+      else if (/\.rpl$/i.test(name)) path = 'REPLAYS/' + name.split('/').pop();
+      if (path && (!validPath(path) || NOT_SYNCED.test(path.split('/')[0]))) path = null;
+      return [path, data];
+    });
+  }
+
+  let busy = false;
+  const setBusy = on => {
+    busy = on;
+    for (const id of ['export', 'play', 'forget']) $(id).disabled = on;
+    $('import-label').classList.toggle('disabled', on);
+  };
+
+  $('export').addEventListener('click', async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await prepareUserDir();
+      const entries = [];
+      for (const path of scanUserDir().keys()) {
+        const full = USER_DIR + '/' + path;
+        entries.push([path, FS.readFile(full), new Date(+FS.stat(full).mtime)]);
+      }
+      if (!entries.length) { setStatus('Rien à exporter : aucun réglage ni aucune sauvegarde pour l\'instant.'); return; }
+      const saves = entries.filter(([p]) => /^SAVE\//i.test(p)).length;
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(makeZip(entries));
+      a.download = 'rttr-sauvegardes-' + (mode === 'user' ? userName : 'invite') + '-' + new Date().toISOString().slice(0, 10) + '.zip';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      setStatus('Export prêt : ' + saves + ' partie(s) sauvegardée(s), réglages et replays (' + entries.length + ' fichiers).');
+    } catch (err) {
+      setStatus('Échec de l\'export : ' + err.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
+  $('import-file').addEventListener('change', async e => {
+    const chosen = Array.from(e.target.files || []);
+    e.target.value = '';
+    if (!chosen.length || busy) return;
+    setBusy(true);
+    try {
+      let files = [];
+      for (const f of chosen) {
+        const data = new Uint8Array(await f.arrayBuffer());
+        if (/\.zip$/i.test(f.name) || (data[0] === 0x50 && data[1] === 0x4b)) files = files.concat(placeFiles(await readZip(data)));
+        else files = files.concat(placeFiles([[f.name, data]]));
+      }
+      const accepted = files.filter(([path]) => path);
+      if (!accepted.length) { setStatus('Aucune sauvegarde ni aucun réglage RTTR trouvé dans ce fichier.', true); return; }
+      await prepareUserDir();
+      const replaced = accepted.filter(([path]) => fileExists(USER_DIR + '/' + path)).length;
+      if (replaced && !confirm(replaced + ' fichier(s) existant(s) vont être remplacés (mêmes noms). Continuer ?')) { setStatus('Import annulé.'); return; }
+      for (const [path, data] of accepted) writeTree(USER_DIR + '/' + path, data);
+      if (mode === 'user') {
+        setStatus('Envoi vers votre compte…');
+        await pushChanges();
+        if (!syncEl.hidden) throw new Error(syncEl.textContent);
+      } else {
+        await syncfs(false);
+      }
+      const saves = accepted.filter(([p]) => /^SAVE\//i.test(p)).length;
+      setStatus(accepted.length + ' fichier(s) importé(s), dont ' + saves + ' partie(s) sauvegardée(s)' +
+        (mode === 'user' ? ', enregistrés dans votre compte.' : '.') +
+        (files.length > accepted.length ? ' ' + (files.length - accepted.length) + ' fichier(s) ignoré(s).' : ''));
+    } catch (err) {
+      setStatus('Échec de l\'import : ' + err.message, true);
+    } finally {
+      setBusy(false);
+    }
+  });
+
   async function start() {
+    if (busy) return;
     $('play').disabled = true;
     try {
-      if (mode === 'user') await loadAccountFiles(); else await mountGuestStorage();
+      await prepareUserDir();
     } catch (err) {
       setStatus('Impossible de récupérer vos données : ' + err.message, true);
       $('play').disabled = false;

@@ -135,6 +135,11 @@ Côté joueur :
   noms en minuscules (version GOG) sont acceptés.
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
+- **Exporter / Importer** (écran de lancement, rubrique « Sauvegardes ») : **Exporter** télécharge un `.zip`
+  avec les réglages, les parties sauvegardées et les replays. **Importer** sur un autre ordinateur accepte ce
+  `.zip`, un `.zip` du dossier `.s25rttr` d'une installation de RTTR, ou des fichiers `.sav` / `.rpl` isolés.
+  Les fichiers de même nom sont remplacés après confirmation. Connecté à un compte, ce qui est importé est
+  aussitôt enregistré sur le serveur.
 - Avec `serve.py`, le joueur peut **se connecter à un compte** avant de lancer une partie : ses réglages, ses
   sauvegardes et ses replays sont alors gardés sur le serveur et retrouvés depuis n'importe quel navigateur
   (voir « Comptes joueurs »). Sur un hébergement statique (GitHub Pages…), il n'y a pas de comptes : la page
@@ -328,6 +333,8 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
 - Comptes joueurs (avec `serve.py`) : écran de connexion, dossier utilisateur du jeu chargé depuis le compte
   (`GET api/files`, archive `.tar.gz`) et renvoyé fichier par fichier (`PUT` / `DELETE api/files/<chemin>`).
   Sans serveur de comptes (`api/status` absent), mode navigateur seul.
+- Export / import des sauvegardes en `.zip` (écrit sans compression, relu avec ou sans compression), sans
+  bibliothèque externe.
 
 ### Limitations
 
