@@ -122,6 +122,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   let accounts = {available: false, signup: false};  // Does the server keep player accounts (serve.py)?
   let mode = null;        // 'user' (signed in: data on the server), 'guest' (data in this browser) or null (not chosen)
   let userName = null;
+  let isAdmin = false;
   let runtimeReady = false;
   let started = false;
 
@@ -158,6 +159,12 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       const text = document.createElement('span');
       text.append('Connecté : ', name, ' — réglages et sauvegardes enregistrés sur le serveur.');
       who.append(text);
+      if (isAdmin) {
+        const stats = document.createElement('a');
+        stats.href = 'admin'; stats.target = '_blank'; stats.textContent = 'Statistiques du serveur';
+        stats.style.color = 'var(--gold)';
+        who.append(stats);
+      }
       who.append(linkButton('Se déconnecter', logout));
     } else if (mode === 'guest' && accounts.available) {
       who.append('Mode invité : réglages et sauvegardes restent dans ce navigateur.');
@@ -190,7 +197,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       const info = res.ok && (res.headers.get('Content-Type') || '').includes('json') ? await res.json() : null;
       if (info && info.accounts) {
         accounts = {available: true, signup: !!info.signup};
-        if (info.user) { mode = 'user'; userName = info.user; }
+        if (info.user) { mode = 'user'; userName = info.user; isAdmin = !!info.admin; }
       }
     } catch (e) { /* No server-side accounts */ }
     if (!accounts.available) mode = 'guest';
@@ -209,7 +216,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
         body: JSON.stringify({name: $('login-name').value.trim(), password: $('login-password').value})
       });
       if (!res.ok) { setStatus(await apiError(res), true); return; }
-      userName = (await res.json()).user;
+      const who = await res.json();
+      userName = who.user; isAdmin = !!who.admin;
       mode = 'user';
       $('login-password').value = '';
       setStatus(action === 'register' ? 'Compte créé. Bienvenue, ' + userName + ' !' : 'Bienvenue, ' + userName + ' !');
@@ -224,7 +232,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 
   async function logout() {
     try { await api('logout', {method: 'POST'}); } catch (e) { /* The cookie expires anyway */ }
-    mode = null; userName = null;
+    mode = null; userName = null; isAdmin = false;
     setStatus('Vous êtes déconnecté.');
     refreshSteps();
   }
@@ -413,6 +421,12 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     });
   }
 
+  const ping = playing => {
+    if (mode !== 'user' || !started) return;
+    api('ping', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
+                 body: JSON.stringify({playing})}).catch(() => {});
+  };
+
   // ---- Export / import of the saves (a .zip with the game's user directory) -----------------------------------------
   const CRC_TABLE = new Uint32Array(256).map((_, n) => {
     let c = n;
@@ -592,8 +606,13 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     $('canvas').focus();
     Module.callMain([]);
     setInterval(persist, mode === 'user' ? 10000 : 15000);
+    if (mode === 'user') {
+      // Tell the server a game is running (server statistics: who is playing, play time)
+      ping(true);
+      setInterval(() => ping(true), 60000);
+    }
     document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
-    window.addEventListener('pagehide', () => persist(true));
+    window.addEventListener('pagehide', () => { persist(true); ping(false); });
     window.addEventListener('beforeunload', e => {
       if (!hasUnsyncedChanges()) return;
       persist(true);
@@ -636,6 +655,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       });
     },
     onGameExit: () => {
+      ping(false);
       persist();
       $('overlay').hidden = false;
       show('step-files', false);

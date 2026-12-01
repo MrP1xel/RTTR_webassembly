@@ -169,6 +169,7 @@ autre machine.
 | `python3 serve.py --dir chemin` | Sert un autre dossier |
 | `python3 serve.py --s2 /chemin/Settlers2` | Joint **vos** fichiers Settlers II (dossier ou `.zip`) : serveur privé uniquement, voir ci-dessous |
 | `python3 serve.py --no-signup` | Les joueurs ne peuvent pas créer de compte eux-mêmes (voir « Comptes joueurs ») |
+| `python3 serve.py --admin NOM` | Le joueur NOM peut ouvrir la page de statistiques `/admin` (option répétable) |
 | `python3 serve.py --add-user NOM` | Crée un compte joueur (demande le mot de passe), puis s'arrête |
 | `python3 serve.py --reset-password NOM` | Change le mot de passe d'un joueur et le déconnecte partout, puis s'arrête |
 | `python3 serve.py --accounts chemin` | Dossier des comptes et des sauvegardes (défaut : `accounts/`) |
@@ -253,6 +254,31 @@ python3 serve.py --add-user Alice          # demande le mot de passe
 python3 serve.py --no-signup               # puis lancez le serveur sans inscription libre
 ```
 
+### Statistiques du serveur (`/admin`)
+
+Lancez le serveur avec `--admin VOTRE_NOM` (un compte joueur existant), puis ouvrez
+`http://<serveur>:8080/admin`. Une fois connecté, le lien **Statistiques du serveur** apparaît aussi sur l'écran
+de lancement du jeu. Les autres joueurs n'y ont pas accès.
+
+La page s'actualise toutes les 30 s et affiche :
+
+- en résumé : joueurs inscrits, en jeu maintenant, actifs sur 24 h, temps de jeu cumulé, nombre de sauvegardes,
+  espace utilisé ;
+- pour chaque joueur : en jeu (et depuis quand) ou dernière activité, temps total passé en jeu, dernière
+  sauvegarde (carte, temps de partie, date), nombre de sauvegardes et de replays, espace utilisé ;
+- en cliquant sur un joueur : ses dates d'inscription et de connexion, et le détail de chaque sauvegarde et de
+  chaque replay (carte, temps de partie, joueurs et IA, date, taille).
+
+D'où viennent les informations :
+
+- **En jeu / temps passé en jeu** : la page du jeu prévient le serveur toutes les minutes pendant une partie
+  (fichier `accounts/activity.json`).
+- **Carte, temps de partie, adversaires** : lus dans l'en-tête des fichiers `.sav` et `.rpl` (format de RTTR ;
+  temps de partie = images de jeu × 50 ms, comme l'horloge du jeu). Ils correspondent à la **dernière
+  sauvegarde**, pas à l'instant présent : l'état de la partie en cours (population, bâtiments…) n'est pas connu
+  du serveur. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
+- Les joueurs sans compte n'apparaissent pas.
+
 ### Option : joindre vos fichiers Settlers II au site
 
 Pour un déploiement **privé** uniquement, vous pouvez joindre les fichiers de **votre** installation. La page
@@ -333,6 +359,8 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
 - Comptes joueurs (avec `serve.py`) : écran de connexion, dossier utilisateur du jeu chargé depuis le compte
   (`GET api/files`, archive `.tar.gz`) et renvoyé fichier par fichier (`PUT` / `DELETE api/files/<chemin>`).
   Sans serveur de comptes (`api/status` absent), mode navigateur seul.
+- Page de statistiques `/admin` (servie par `serve.py` depuis `web/admin.html`, réservée aux comptes `--admin`) :
+  activité des joueurs (signal `POST api/ping` pendant les parties) et lecture des en-têtes de sauvegardes.
 - Export / import des sauvegardes en `.zip` (écrit sans compression, relu avec ou sans compression), sans
   bibliothèque externe.
 
@@ -391,6 +419,7 @@ patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
+web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
 ```

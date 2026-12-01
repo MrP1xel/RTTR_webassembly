@@ -1,0 +1,235 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Statistiques du serveur</title>
+<style>
+/* Same look as the game launcher (index.html): night brown ground, parchment ink, gold accent */
+:root{color-scheme:dark;--bg:#14110d;--panel:#221c14;--panel2:#1b1610;--line:#5a4a32;--ink:#efe6d4;--muted:#b9ac8e;--gold:#d9a441;--on-gold:#1b150c;--err:#ff9a8a;--ok:#8fd18b}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1180px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-left,0px)) 48px max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:20px}
+h1{margin:0;font-size:clamp(24px,4vw,32px);line-height:1.1;letter-spacing:-.02em}
+h2{margin:0 0 8px;font-size:15px}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+a,.link{color:var(--gold)}
+.link{appearance:none;background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px;margin-bottom:20px}
+.tile{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px 16px}
+.tile .label{font-size:13px;color:var(--muted)}
+.tile .value{font-size:26px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.2;margin-top:2px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;overflow:hidden}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
+th,td{text-align:left;padding:10px 14px;border-bottom:1px solid #5a4a3266;vertical-align:top;white-space:nowrap}
+th{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;background:var(--panel2)}
+td.num,th.num{text-align:right}
+tr.player{cursor:pointer}
+tr.player:hover td{background:#ffffff08}
+tr.player td:first-child{font-weight:600}
+.chev{display:inline-block;width:1em;color:var(--muted);transition:transform .15s}
+tr.open .chev{transform:rotate(90deg)}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--line);margin-right:7px;vertical-align:1px}
+.dot.on{background:var(--ok);box-shadow:0 0 0 3px #8fd18b33}
+.badge{font-size:11px;font-weight:600;border:1px solid var(--gold);color:var(--gold);border-radius:4px;padding:0 5px;margin-left:6px;vertical-align:1px}
+tr.detail td{background:var(--panel2);white-space:normal;padding:14px 14px 18px}
+.detail table{background:var(--panel);border:1px solid var(--line);border-radius:8px;margin-bottom:14px}
+.detail th{background:transparent}
+.detail td{white-space:normal}
+.detail td.num{white-space:nowrap}
+.empty{padding:28px 16px;text-align:center;color:var(--muted)}
+.panel{max-width:420px;margin:12vh auto 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px}
+.field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
+.field label{font-size:14px;color:var(--muted)}
+input{font:inherit;color:var(--ink);background:#0005;border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;width:100%}
+input:focus{outline:2px solid var(--gold);outline-offset:1px}
+button.primary{margin-top:16px;appearance:none;border:1px solid var(--gold);background:var(--gold);color:var(--on-gold);font:inherit;font-weight:600;border-radius:6px;padding:10px 18px;min-height:44px;cursor:pointer}
+button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+#error{color:var(--err);margin-top:12px;min-height:1.5em}
+</style>
+</head>
+<body>
+<main>
+  <section id="login" class="panel" hidden>
+    <h1>Statistiques du serveur</h1>
+    <p class="muted">Réservé aux administrateurs du serveur.</p>
+    <form id="login-form">
+      <div class="field"><label for="name">Nom de joueur</label><input id="name" autocomplete="username" autocapitalize="none" spellcheck="false" required></div>
+      <div class="field"><label for="password">Mot de passe</label><input id="password" type="password" autocomplete="current-password" required></div>
+      <button class="primary" type="submit">Se connecter</button>
+    </form>
+    <div id="error" role="alert"></div>
+  </section>
+
+  <section id="stats" hidden>
+    <header>
+      <h1>Statistiques du serveur</h1>
+      <div class="muted small"><span id="updated"></span> · <span id="me"></span> · <a href="./">Retour au jeu</a> · <button class="link" id="logout" type="button">Se déconnecter</button></div>
+    </header>
+    <div class="tiles" id="tiles"></div>
+    <div class="card"><div class="scroll"><table>
+      <thead><tr>
+        <th>Joueur</th><th>Statut</th><th class="num">Temps en jeu</th><th>Dernière sauvegarde</th>
+        <th class="num">Sauvegardes</th><th class="num">Replays</th><th class="num">Espace</th>
+      </tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div></div>
+    <p class="muted small">Le temps en jeu est mesuré par la page du jeu (signal toutes les minutes pendant une partie). La carte, le temps de partie et les adversaires sont lus dans les fichiers de sauvegarde : ils correspondent à la dernière sauvegarde, pas à l'instant présent. Les joueurs sans compte n'apparaissent pas. Actualisation toutes les 30 s.</p>
+  </section>
+</main>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const api = (path, opts = {}) => fetch('api/' + path, {cache: 'no-store', credentials: 'same-origin', ...opts,
+    headers: {'X-RTTR': '1', ...(opts.headers || {})}});
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+  // ---- Formatting -------------------------------------------------------------------------------------------------
+  const duration = sec => {
+    if (sec == null) return '—';
+    sec = Math.max(0, Math.round(sec));
+    const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600), m = Math.floor(sec % 3600 / 60);
+    if (d) return d + ' j ' + h + ' h';
+    if (h) return h + ' h ' + String(m).padStart(2, '0');
+    if (m) return m + ' min';
+    return sec ? '< 1 min' : '0 min';
+  };
+  let serverNow = Date.now() / 1000;
+  const ago = t => {
+    if (!t) return 'jamais';
+    const s = serverNow - t;
+    if (s < 60) return 'à l\'instant';
+    if (s < 3600) return 'il y a ' + Math.floor(s / 60) + ' min';
+    if (s < 86400) return 'il y a ' + Math.floor(s / 3600) + ' h';
+    if (s < 30 * 86400) return 'il y a ' + Math.floor(s / 86400) + ' j';
+    return 'le ' + date(t);
+  };
+  const date = t => t ? new Date(t * 1000).toLocaleDateString('fr-FR', {day: 'numeric', month: 'short', year: 'numeric'}) : '—';
+  const dateTime = t => t ? new Date(t * 1000).toLocaleString('fr-FR', {day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'}) : '—';
+  const size = b => b < 1024 ? b + ' o' : b < 1 << 20 ? (b / 1024).toFixed(0) + ' Ko' : (b / (1 << 20)).toFixed(1).replace('.', ',') + ' Mo';
+  const fmtInt = n => n.toLocaleString('fr-FR');
+
+  // ---- Rendering --------------------------------------------------------------------------------------------------
+  const open = new Set();  // Players whose details are shown (kept across refreshes)
+
+  function gamesTable(title, list, isSave) {
+    if (!list.length) return '<p class="muted small">' + (isSave ? 'Aucune sauvegarde.' : 'Aucun replay.') + '</p>';
+    return '<h2>' + title + ' (' + list.length + ')</h2><div class="scroll"><table><thead><tr>' +
+      '<th>Fichier</th><th>Carte</th><th class="num">' + (isSave ? 'Temps de partie' : 'Durée') + '</th><th>Joueurs</th><th>' +
+      (isSave ? 'Sauvegardée le' : 'Enregistré le') + '</th><th class="num">Taille</th></tr></thead><tbody>' +
+      list.map(g => '<tr><td>' + esc(g.file) + '</td><td>' + (g.map ? esc(g.map) : '<span class="muted">illisible</span>') +
+        '</td><td class="num">' + duration(g.gameSeconds) + '</td><td>' + (g.players.length ? esc(g.players.join(', ')) : '—') +
+        '</td><td class="num">' + dateTime(g.savedAt) + '</td><td class="num">' + size(g.size) + '</td></tr>').join('') +
+      '</tbody></table></div>';
+  }
+
+  function render(data) {
+    serverNow = data.now;
+    const players = data.players.slice().sort((a, b) =>
+      (b.playing - a.playing) || ((b.lastSeen || 0) - (a.lastSeen || 0)) || a.name.localeCompare(b.name));
+    const playing = players.filter(p => p.playing).length;
+    const active = players.filter(p => p.lastSeen && data.now - p.lastSeen < 86400).length;
+    const tiles = [
+      ['Joueurs inscrits', fmtInt(players.length)],
+      ['En jeu maintenant', fmtInt(playing)],
+      ['Actifs sur 24 h', fmtInt(active)],
+      ['Temps de jeu cumulé', duration(players.reduce((s, p) => s + p.playSeconds, 0))],
+      ['Sauvegardes', fmtInt(players.reduce((s, p) => s + p.saves.length, 0))],
+      ['Espace utilisé', size(players.reduce((s, p) => s + p.usage, 0))]
+    ];
+    $('tiles').innerHTML = tiles.map(([l, v]) => '<div class="tile"><div class="label">' + l + '</div><div class="value">' + v + '</div></div>').join('');
+    $('updated').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+
+    if (!players.length) {
+      $('rows').innerHTML = '<tr><td colspan="7" class="empty">Aucun joueur inscrit pour l\'instant.</td></tr>';
+      return;
+    }
+    $('rows').innerHTML = players.map((p, i) => {
+      const last = p.saves[0];
+      const status = p.playing
+        ? '<span class="dot on"></span>En jeu depuis ' + duration(data.now - p.playingSince)
+        : '<span class="dot"></span>Vu ' + ago(p.lastSeen);
+      const lastSave = !last ? '<span class="muted">—</span>'
+        : last.map ? esc(last.map) + ' <span class="muted">· ' + duration(last.gameSeconds) + ' de partie · ' + ago(last.savedAt) + '</span>'
+        : esc(last.file) + ' <span class="muted">· illisible · ' + ago(last.savedAt) + '</span>';
+      const isOpen = open.has(p.name);
+      return '<tr class="player' + (isOpen ? ' open' : '') + '" tabindex="0" aria-expanded="' + isOpen + '" data-name="' + esc(p.name) + '">' +
+        '<td><span class="chev">›</span> ' + esc(p.name) + (p.admin ? '<span class="badge">admin</span>' : '') + '</td>' +
+        '<td>' + status + '</td><td class="num">' + duration(p.playSeconds) + '</td><td>' + lastSave + '</td>' +
+        '<td class="num">' + p.saves.length + '</td><td class="num">' + p.replays.length + '</td>' +
+        '<td class="num">' + size(p.usage) + '</td></tr>' +
+        (isOpen ? '<tr class="detail"><td colspan="7">' +
+          '<p class="small muted" style="margin:0 0 12px">Inscrit le ' + date(p.created) + ' · Dernière connexion : ' + dateTime(p.lastLogin) +
+          ' · Dernière activité : ' + dateTime(p.lastSeen) + '</p>' +
+          gamesTable('Sauvegardes', p.saves, true) + gamesTable('Replays', p.replays, false) + '</td></tr>' : '');
+    }).join('');
+  }
+
+  const toggle = row => {
+    const name = row.dataset.name;
+    if (open.has(name)) open.delete(name); else open.add(name);
+    if (lastData) render(lastData);
+  };
+  $('rows').addEventListener('click', e => { const row = e.target.closest('tr.player'); if (row) toggle(row); });
+  $('rows').addEventListener('keydown', e => {
+    const row = e.target.closest('tr.player');
+    if (row && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); toggle(row); }
+  });
+
+  // ---- Data -------------------------------------------------------------------------------------------------------
+  let lastData = null, timer = null;
+  function showLogin(message) {
+    $('stats').hidden = true; $('login').hidden = false;
+    $('error').textContent = message || '';
+    clearInterval(timer); timer = null;
+  }
+  async function load() {
+    try {
+      const res = await api('admin/stats');
+      if (res.status === 401) return showLogin('');
+      if (res.status === 403) return showLogin('Ce compte n\'est pas administrateur du serveur. Connectez-vous avec un compte administrateur (option --admin de serve.py).');
+      if (res.status === 404) return showLogin('Les comptes joueurs sont désactivés sur ce serveur.');
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      lastData = await res.json();
+      $('login').hidden = true; $('stats').hidden = false;
+      render(lastData);
+      if (!timer) timer = setInterval(load, 30000);
+    } catch (err) {
+      $('updated').textContent = 'Serveur injoignable (' + err.message + ')';
+    }
+  }
+
+  api('status').then(r => r.ok ? r.json() : {}).then(s => { $('me').textContent = s.user ? 'Connecté : ' + s.user : ''; }).catch(() => {});
+
+  $('login-form').addEventListener('submit', async e => {
+    e.preventDefault();
+    $('error').textContent = 'Connexion…';
+    try {
+      const res = await api('login', {method: 'POST', headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({name: $('name').value.trim(), password: $('password').value})});
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) { $('error').textContent = data.error || 'Erreur ' + res.status; return; }
+      $('password').value = '';
+      $('me').textContent = 'Connecté : ' + data.user;
+      $('error').textContent = '';
+      load();
+    } catch (err) {
+      $('error').textContent = 'Serveur injoignable : ' + err.message;
+    }
+  });
+  $('logout').addEventListener('click', async () => {
+    try { await api('logout', {method: 'POST'}); } catch (e) { /* ignore */ }
+    $('me').textContent = '';
+    showLogin('Vous êtes déconnecté.');
+  });
+
+  load();
+}
+</script>
+</body>
+</html>

@@ -6,6 +6,7 @@
   python3 serve.py --dir dist      # serve your own build (./build.sh output)
   python3 serve.py --port 80 --host 0.0.0.0
   python3 serve.py --add-user NAME # create a player account (asks for the password)
+  python3 serve.py --admin NAME    # NAME can open the statistics page: http://localhost:8080/admin
 
 Player accounts: players sign in on the page before starting a game. Their settings, saved games and
 replays are stored on this server (in ./accounts by default) and found again from any browser.
@@ -127,12 +128,69 @@ def safe_relpath(path):
     return parts
 
 
+# Game time of one game frame at normal speed (the in-game clock uses it: SPEED_GF_LENGTHS in RTTR)
+GF_SECONDS = 0.05
+PLAYING_TIMEOUT = 150  # A player is "playing" while the page reports in at least this often (it does every 60 s)
+
+
+def read_game_header(path):
+    """Header of a RTTR saved game (.sav) or replay (.rpl): map, save time, players, game frames.
+    Format: libs/s25main/SavedFile.cpp, Savegame.cpp and Replay.cpp in RTTR (little-endian)."""
+    try:
+        with open(path, 'rb') as f:
+            b = f.read(8192)
+        if b.startswith(b'RTTRSV'):
+            kind, p = 'save', 6
+        elif b.startswith(b'RTTRRP2'):
+            kind, p = 'replay', 7
+        else:
+            return None
+        p += 2 + 8  # Format version, program revision
+        saved = int.from_bytes(b[p:p + 8], 'little', signed=True)
+        p += 8
+
+        def short_string():
+            nonlocal p
+            n = b[p]
+            s = b[p + 1:p + 1 + n].split(b'\0')[0].decode('utf-8', 'replace')
+            p += 1 + n
+            if p > len(b):
+                raise IndexError
+            return s
+
+        def u32():
+            nonlocal p
+            p += 4
+            if p > len(b):
+                raise IndexError
+            return int.from_bytes(b[p - 4:p], 'little')
+
+        map_name = short_string()
+        players = [short_string() for _ in range(min(u32(), 16))]
+        if kind == 'save':
+            gf = u32()
+        else:
+            p += 3  # Map type, replay data and game command versions
+            if b[p:p + 6] == b'RTTRSV':  # Replay of a loaded saved game: its file header comes first
+                p += 8
+            gf = u32()
+        if not 946684800 <= saved <= 4102444800:  # Not a plausible date: use the file's
+            saved = int(os.path.getmtime(path))
+        return {'kind': kind, 'map': map_name, 'players': players, 'gameSeconds': int(gf * GF_SECONDS),
+                'savedAt': saved}
+    except (OSError, IndexError):
+        return None
+
+
 class Accounts:
-    def __init__(self, root, signup=True, quota_mb=200):
+    def __init__(self, root, signup=True, quota_mb=200, admins=()):
         self.root = os.path.abspath(root)
         self.signup = signup
         self.quota = quota_mb << 20
+        self.admins = {a.lower() for a in admins}
         self.lock = threading.Lock()
+        self.header_cache = {}  # (path, size, mtime) -> header of a saved game or replay
+        self.activity_saved = 0
         self.failures = {}  # client address -> times of the recent failed logins
         os.makedirs(os.path.join(self.root, 'files'), exist_ok=True)
         try:
@@ -143,6 +201,8 @@ class Accounts:
         self.sessions = self._load('sessions.json')
         now = time.time()
         self.sessions = {k: v for k, v in self.sessions.items() if v['expires'] > now and v['user'] in self.users}
+        # Per player: lastLogin, lastSeen, playingSince, lastPing, playSeconds
+        self.activity = self._load('activity.json')
 
     # -- storage ------------------------------------------------------------------------------------------------------
     def _load(self, name):
@@ -239,6 +299,73 @@ class Accounts:
             if self.sessions.pop(tid, None):
                 self._save('sessions.json', self.sessions)
 
+    # -- activity -----------------------------------------------------------------------------------------------------
+    def save_activity(self, force=False):
+        """Written at most every 30 s (it changes with every request), and when the server stops"""
+        if force or time.time() - self.activity_saved > 30:
+            with self.lock:
+                self._save('activity.json', self.activity)
+                self.activity_saved = time.time()
+
+    def touch(self, key, login=False):
+        a = self.activity.setdefault(key, {})
+        a['lastSeen'] = int(time.time())
+        if login:
+            a['lastLogin'] = a['lastSeen']
+        self.save_activity(force=login)
+
+    def ping(self, key, playing):
+        """The game page reports in every 60 s while a game runs, and when it stops"""
+        now = time.time()
+        a = self.activity.setdefault(key, {})
+        last = a.get('lastPing', 0)
+        if last and now - last < PLAYING_TIMEOUT:
+            a['playSeconds'] = int(a.get('playSeconds', 0) + now - last)
+        elif playing:
+            a['playingSince'] = int(now)
+        a['lastPing'] = int(now) if playing else 0
+        self.touch(key)
+        self.save_activity(force=not playing)
+
+    def game_header(self, path):
+        st = os.stat(path)
+        cache_key = (path, st.st_size, st.st_mtime_ns)
+        if cache_key not in self.header_cache:
+            if len(self.header_cache) > 5000:
+                self.header_cache.clear()
+            self.header_cache[cache_key] = read_game_header(path)
+        return self.header_cache[cache_key]
+
+    def stats(self):
+        now = time.time()
+        players = []
+        for key, user in sorted(self.users.items()):
+            a = self.activity.get(key, {})
+            playing = bool(a.get('lastPing')) and now - a['lastPing'] < PLAYING_TIMEOUT
+            saves, replays, usage = [], [], 0
+            base = self.user_dir(key)
+            for root, dirs, files in os.walk(base):
+                dirs.sort()
+                for f in files:
+                    full = os.path.join(root, f)
+                    usage += os.path.getsize(full)
+                    rel = os.path.relpath(full, base).replace(os.sep, '/')
+                    top = rel.split('/')[0].upper()
+                    if top in ('SAVE', 'REPLAYS') and f.lower().endswith(('.sav', '.rpl')):
+                        info = self.game_header(full) or {'map': None, 'players': [], 'gameSeconds': None,
+                                                          'savedAt': int(os.path.getmtime(full))}
+                        entry = dict(info, file=rel.split('/', 1)[1], size=os.path.getsize(full))
+                        entry.pop('kind', None)
+                        (saves if top == 'SAVE' else replays).append(entry)
+            saves.sort(key=lambda s: s['savedAt'], reverse=True)
+            replays.sort(key=lambda s: s['savedAt'], reverse=True)
+            players.append({
+                'name': user['name'], 'admin': key in self.admins, 'created': user.get('created'),
+                'lastLogin': a.get('lastLogin'), 'lastSeen': a.get('lastSeen'), 'playing': playing,
+                'playingSince': a.get('playingSince') if playing else None,
+                'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays})
+        return {'now': int(now), 'signup': self.signup, 'quota': self.quota, 'players': players}
+
     # -- files --------------------------------------------------------------------------------------------------------
     def usage(self, key):
         total = 0
@@ -323,7 +450,22 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self._api_path() is not None:
             return self._api('GET')
+        if urllib.parse.urlsplit(self.path).path.rstrip('/').endswith('/admin'):
+            return self._admin_page()
         return super().do_GET()
+
+    def _admin_page(self):
+        """Server statistics page (web/admin.html of this repository; the data needs a signed-in administrator)"""
+        if self.server.accounts is None:
+            return self.send_error(404)
+        try:
+            with open(os.path.join(ROOT, 'web', 'admin.html'), 'rb') as f:
+                body = f.read()
+        except OSError:
+            return self.send_error(404)
+        self._send(200, body, ctype='text/html; charset=utf-8',
+                   headers={'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; "
+                                                       "script-src 'unsafe-inline'; frame-ancestors 'none'"})
 
     def do_HEAD(self):
         if self._api_path() is not None:
@@ -398,7 +540,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if route == 'status' and method == 'GET':
                 user = accounts.users[key]['name'] if key else None
                 return self._send(200, {'accounts': True, 'signup': accounts.signup, 'user': user,
-                                        'quotaMb': accounts.quota >> 20})
+                                        'admin': key in accounts.admins, 'quotaMb': accounts.quota >> 20})
             if route in ('login', 'register') and method == 'POST':
                 data = self._json()
                 name, password = str(data.get('name', '')).strip(), str(data.get('password', ''))
@@ -411,7 +553,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 if tid:
                     accounts.close_session(tid)
                 token = accounts.open_session(new_key)
-                return self._send(200, {'user': accounts.users[new_key]['name']},
+                accounts.touch(new_key, login=True)
+                return self._send(200, {'user': accounts.users[new_key]['name'], 'admin': new_key in accounts.admins},
                                   cookie=self._cookie(token, SESSION_DAYS * 86400))
             if route == 'logout' and method == 'POST':
                 if tid:
@@ -420,6 +563,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
 
             if not key:
                 raise ApiError(401, 'Session expirée : reconnectez-vous.')
+            accounts.touch(key)
+            if route == 'ping' and method == 'POST':
+                accounts.ping(key, bool(self._json().get('playing', True)))
+                return self._send(200, {'ok': True})
+            if route == 'admin/stats' and method == 'GET':
+                if key not in accounts.admins:
+                    raise ApiError(403, 'Réservé aux administrateurs du serveur.')
+                return self._send(200, accounts.stats())
             if route == 'password' and method == 'POST':
                 data = self._json()
                 accounts.verify(accounts.users[key]['name'], str(data.get('old', '')), self.client_address[0])
@@ -471,6 +622,8 @@ def main():
     acc.add_argument('--no-signup', action='store_true',
                      help='Players cannot create accounts themselves (create them with --add-user)')
     acc.add_argument('--quota', type=int, default=200, metavar='MB', help='Storage per player (default: 200 MB)')
+    acc.add_argument('--admin', metavar='NAME', action='append', default=[],
+                     help='Player who can open the statistics page /admin (repeat for several)')
     acc.add_argument('--add-user', metavar='NAME', help='Create a player account, then exit')
     acc.add_argument('--reset-password', metavar='NAME', help='Change the password of a player, then exit')
     args = ap.parse_args()
@@ -519,11 +672,13 @@ def main():
 
     server = http.server.ThreadingHTTPServer((args.host, args.port), partial(Handler, directory=site))
     server.quiet = args.quiet
-    server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota)
+    server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota, args.admin)
     print('\nServing %s' % site)
     if server.accounts:
         print('Player accounts: %s (%d player(s)%s)' % (server.accounts.root, len(server.accounts.users),
                                                         '' if server.accounts.signup else ', sign-up disabled'))
+        if args.admin:
+            print('Statistics: http://localhost:%d/admin  (administrators: %s)' % (args.port, ', '.join(args.admin)))
     print('Open  http://localhost:%d/' % args.port)
     if args.host in ('0.0.0.0', '::'):
         for addr in local_addresses():
@@ -533,6 +688,9 @@ def main():
         server.serve_forever()
     except KeyboardInterrupt:
         print('\nStopped.')
+    finally:
+        if server.accounts:
+            server.accounts.save_activity(force=True)
 
 
 if __name__ == '__main__':
