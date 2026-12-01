@@ -288,6 +288,25 @@ D'où viennent les informations :
   sauvegarde**. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
 - Les joueurs sans compte n'apparaissent pas.
 
+### Graphiques des parties (`/graphs`)
+
+Réservée aux mêmes administrateurs que `/admin` (lien **Graphiques des parties** en haut de `/admin`, et
+**Graphiques** à côté de chaque partie en cours). On choisit un compte et une de ses parties enregistrées :
+
+- **Comparaison des joueurs** : une courbe par participant (joueur et IA) pour chaque valeur de la fenêtre
+  Statistiques (pays, bâtiments, habitants, marchandises, puissance militaire, or, productivité, ennemis vaincus),
+  selon le temps de partie, avec le tableau des dernières valeurs ;
+- **Économie d'un joueur** (au choix parmi les participants) : un petit graphique par marchandise en stock, par
+  métier et par type de bâtiment (avec les chantiers), triés par valeur actuelle, avec un filtre par nom.
+
+Survol (ou toucher, ou flèches du clavier) : valeurs exactes à un instant. La page s'actualise toutes les 30 s.
+
+L'historique est enregistré par `serve.py` à chaque signal de la page du jeu (toutes les 30 s, rien pendant une
+pause) dans `accounts/history/<joueur>/<début>.jsonl` (une ligne par point, environ 3 Ko pour 4 joueurs). Une
+nouvelle partie commence quand la carte change ou que le temps de partie recule (autre sauvegarde). Les 10
+dernières parties de chaque joueur sont gardées ; la page reçoit au plus 360 points par partie (répartis sur toute
+la durée).
+
 ### Option : joindre vos fichiers Settlers II au site
 
 Pour un déploiement **privé** uniquement, vous pouvez joindre les fichiers de **votre** installation. La page
@@ -433,6 +452,7 @@ patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
+web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
 ```

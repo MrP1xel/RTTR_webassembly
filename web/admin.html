@@ -86,7 +86,7 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
   <section id="stats" hidden>
     <header>
       <h1>Statistiques du serveur</h1>
-      <div class="muted small"><span id="updated"></span> · <span id="me"></span> · <a href="./">Retour au jeu</a> · <button class="link" id="logout" type="button">Se déconnecter</button></div>
+      <div class="muted small"><span id="updated"></span> · <span id="me"></span> · <a href="graphs">Graphiques des parties</a> · <a href="./">Retour au jeu</a> · <button class="link" id="logout" type="button">Se déconnecter</button></div>
     </header>
     <div class="tiles" id="tiles"></div>
     <div class="card"><div class="scroll"><table>
@@ -176,7 +176,8 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
       (gp.defeated ? '<span class="tag lost">vaincu</span>' : '');
     const st = gp => gp.stats;
     let html = '<div class="game"><h2>' + (g.replay ? 'Replay en cours' : 'Partie en cours') + ' : ' + esc(g.map || 'carte inconnue') +
-      ' <span class="muted">· ' + duration(g.gf * 0.05) + ' de partie · état ' + ago(g.received) + '</span></h2>' +
+      ' <span class="muted">· ' + duration(g.gf * 0.05) + ' de partie · état ' + ago(g.received) + ' · </span>' +
+      '<a href="graphs#compte=' + encodeURIComponent(owner.toLowerCase()) + '" style="font-weight:400">Graphiques</a></h2>' +
       '<div class="scroll"><table><thead><tr><th>Joueur</th><th>Peuple</th><th class="num">Pays</th><th class="num">Habitants</th>' +
       '<th class="num">Bâtiments</th><th class="num">Marchandises</th><th class="num">Militaire</th><th class="num">Or</th>' +
       '<th class="num">Productivité</th><th class="num">Vaincus</th></tr></thead><tbody>' +
