@@ -135,6 +135,27 @@ Côté joueur :
   noms en minuscules (version GOG) sont acceptés.
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
+- Un **pack d'images** personnalisé peut remplacer des images du jeu : voir ci-dessous.
+
+### Pack d'images personnalisé
+
+Les images du jeu (personnages, bâtiments, décors, interface…) peuvent être retouchées avec l'**Atelier d'assets**
+de [RTTR_webassembly_tools](https://github.com/MrP1xel/RTTR_webassembly_tools), qui les extrait des fichiers de
+Settlers II, propose un éditeur et exporte un pack de remplacement `rttr-pack-images.zip`.
+
+Sur la page du jeu, sous le choix du dossier Settlers II :
+
+| Bouton | Effet |
+|---|---|
+| **Installer un pack d'images…** | Choisissez le `.zip` exporté. Son dossier `LSTS` est copié dans le dossier utilisateur du jeu (`~/.s25rttr/LSTS`, gardé dans le navigateur). Un pack déjà installé est remplacé. |
+| **Retirer le pack** | Supprime le pack : le jeu reprend les images d'origine. |
+
+La ligne « Pack d'images » indique combien d'images sont remplacées. Le pack est utilisé au **prochain
+lancement** de la partie (rechargez la page si le jeu tourne déjà). Les fichiers de Settlers II ne sont jamais
+modifiés : Return to the Roots charge simplement les images de `LSTS/<FICHIER>/` à la place des originales.
+
+Le `.zip` doit contenir un dossier `LSTS` (à la racine ou dans un sous-dossier), compressé ou non. Tout autre
+fichier est ignoré.
 
 ### Serveur Python prêt à l'emploi (`serve.py`)
 
@@ -274,6 +295,9 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
 - Import du dossier Settlers II (normalisation des noms en majuscules, seuls `DATA` et `GFX` sont gardés),
   stockage persistant IndexedDB, sauvegarde automatique toutes les 15 s et à la fermeture de l'onglet.
 - Pack S2 joint optionnel (`s2/manifest.json`), installé une seule fois.
+- Pack d'images personnalisé : lecture du `.zip` dans le navigateur (entrées stockées ou compressées), copie du
+  dossier `LSTS` dans le dossier utilisateur `~/.s25rttr/LSTS`, d'où RTTR charge ses images de remplacement ;
+  retrait en un clic.
 
 ### Limitations
 
@@ -315,6 +339,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
 | `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
+| « aucun dossier LSTS dans ce fichier » | Ce n'est pas un pack exporté pour le jeu : dans l'Atelier d'assets, utilisez **Exporter pour le jeu** (et non « Pack de la sélection »). |
+| Les images modifiées n'apparaissent pas | Le pack est chargé au lancement : rechargez la page puis relancez la partie. |
 
 ---
 
