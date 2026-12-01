@@ -160,6 +160,10 @@ Côté joueur :
   `GFX`), **ou une archive `.zip`** de ce dossier. Les fichiers sont copiés dans le stockage du navigateur
   (IndexedDB), rien n'est envoyé au serveur. Les noms en minuscules (version GOG) sont acceptés, et seuls `DATA`
   et `GFX` sont gardés.
+- **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
+  (au minimum 800×600). Le bouton **⛶** en haut à droite passe en **plein écran**, et en paysage sur les
+  téléphones qui le permettent. Safari sur iPhone n'autorise pas le plein écran d'une page : ajoutez-la à
+  l'écran d'accueil (Partager → « Sur l'écran d'accueil »).
 - **Sur téléphone et tablette**, les navigateurs ne permettent pas de choisir un dossier : utilisez l'archive
   `.zip` (créée sur un ordinateur, puis copiée sur l'appareil ou dans votre stockage en ligne). Le jeu se joue
   au doigt (le toucher remplace la souris).
@@ -270,7 +274,9 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   `requestAnimationFrame`). Le limiteur d'images ne fait plus d'attente active.
 - **Chemins** : le préfixe d'installation est fixé à `/rttr` (pas de fichier exécutable dans un navigateur).
   Les données utilisateur restent dans `~/.s25rttr`.
-- Le jeu démarre en mode fenêtré (le plein écran exige une action de l'utilisateur).
+- La taille du jeu est pilotée par la page : la fonction exportée `rttr_resizeScreen()` adapte la résolution à
+  l'espace disponible (fenêtre ou plein écran, minimum 800×600) et la fenêtre SDL n'est plus redimensionnable
+  d'elle-même. Le plein écran passe par le bouton ⛶ de la page (les navigateurs l'exigent après un geste).
 
 ### Rendu (OpenGL → WebGL)
 
