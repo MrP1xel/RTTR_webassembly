@@ -168,6 +168,19 @@ Côté joueur :
   jeu la reprend.
 - **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre
   réduite) ; elle n'est simplement plus dessinée.
+- **Tableau de bord (2ᵉ écran)** : le bouton **📊** (en haut à droite pendant la partie), ou le lien « Tableau de
+  bord de la partie » de l'écran de lancement, ouvre `stats.html` dans une fenêtre à placer sur un deuxième écran.
+  Elle se met à jour en direct, depuis l'onglet du jeu du **même navigateur** (aucun serveur ni compte nécessaire) :
+  - **À faire en priorité** : liste classée (critique, important, à prévoir, conseil), avec la raison de chaque
+    point : planches insuffisantes pour les chantiers, mines sans nourriture, bâtiment sans ouvrier faute d'outil,
+    produit fabriqué que personne n'utilise (farine sans fournil…), production arrêtée ou peu productive ;
+  - **Alertes de stock** : marchandises basses compte tenu des bâtiments qui les consomment, avec la tendance et
+    l'épuisement estimé ;
+  - **Chaînes de production** (bois, pierre, nourriture, pain, viande, fer, outils, armée, or, et les chaînes
+    optionnelles en place) : chaque bâtiment en vert (en place), orange (en construction, sans ouvrier, arrêté,
+    peu productif) ou rouge (manquant), avec « Il manque : … » ;
+  - **Stocks** par catégorie avec leur évolution, et **graphiques** sur 15 min, 1 h, 4 h ou toute la partie.
+  L'historique des graphiques est gardé dans le navigateur : il survit à un rechargement de la page.
 - **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
   (au minimum 800×600). Le bouton **⛶** en haut à droite passe en **plein écran**, et en paysage sur les
   téléphones qui le permettent. Safari sur iPhone n'autorise pas le plein écran d'une page : ajoutez-la à
@@ -436,6 +449,12 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
 - **Onglet en arrière-plan** : les navigateurs n'appellent plus la boucle principale d'un onglet masqué. La page
   appelle alors `rttr_backgroundTick()` toutes les 20 ms depuis un Web Worker (ses minuteurs ne sont pas ralentis),
   ou à défaut un minuteur normal : la simulation avance sans dessin et rattrape le temps écoulé.
+- **Tableau de bord** : le patch 0009 complète l'état de la partie exporté par le moteur (`rttr_game_state_json`) :
+  identifiant indépendant de la langue pour chaque marchandise, métier et bâtiment, et, par type de bâtiment de
+  production, le nombre de bâtiments, occupés, arrêtés et leur productivité moyenne. La page de jeu le lit toutes
+  les 3 s et l'envoie à `stats.html` par un `BroadcastChannel` (même navigateur), avec un point d'historique
+  toutes les 20 s de jeu (rien pendant les pauses), conservé dans `localStorage`. L'analyse (chaînes, alertes,
+  priorités) suit la table des bâtiments de RTTR : ouvrier, outil, marchandises consommées et produites.
 - **Couper le son** : Maj+M en partie. `AudioDriverWrapper` garde les volumes réglés et applique 0 pendant la
   coupure.
 
@@ -542,6 +561,7 @@ patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
+web/stats.html         Tableau de bord de la partie (2ᵉ écran)
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation

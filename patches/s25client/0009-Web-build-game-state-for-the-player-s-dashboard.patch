@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 10:09:31 +0000
+Subject: [PATCH] Web build: game state for the player's dashboard
+
+Add the language-independent key to every count ([name, count, key])
+and, per production building type, the number of buildings, with a
+worker, with production stopped and their average productivity. The
+dashboard page uses them to check the production chains.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ libs/s25main/WebGameState.cpp | 40 +++++++++++++++++++++++++++++++++--
+ 1 file changed, 38 insertions(+), 2 deletions(-)
+
+diff --git a/libs/s25main/WebGameState.cpp b/libs/s25main/WebGameState.cpp
+index 5b05e30..6def3bf 100644
+--- a/libs/s25main/WebGameState.cpp
++++ b/libs/s25main/WebGameState.cpp
+@@ -12,7 +12,9 @@
+ #    include "world/GameWorld.h"
+ #    include "gameTypes/BuildingCount.h"
+ #    include "gameTypes/StatisticTypes.h"
++#    include "buildings/nobUsual.h"
+ #    include "gameData/BuildingConsts.h"
++#    include "gameData/BuildingProperties.h"
+ #    include "gameData/GoodConsts.h"
+ #    include "gameData/JobConsts.h"
+ #    include "helpers/EnumRange.h"
+@@ -56,7 +58,8 @@ void appendKey(std::string& out, const char* key)
+     out += "\":";
+ }
+ 
+-/// A list of [name, count] pairs, without the empty entries
++/// A list of [name, count, key] entries without the empty ones: name translated for display, key = English name
++/// (stable whatever the language, used by the player's statistics page to analyse the economy)
+ template<typename T_Enum, typename T_Names, typename T_Count>
+ void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
+ {
+@@ -73,7 +76,9 @@ void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
+         first = false;
+         out += '[';
+         appendString(out, _(name));
+-        out += ',' + std::to_string(n) + ']';
++        out += ',' + std::to_string(n) + ',';
++        appendString(out, name);
++        out += ']';
+     }
+     out += ']';
+ }
+@@ -187,6 +192,37 @@ std::string buildState()
+         out += ',';
+         appendKey(out, "sites");
+         appendCounts<BuildingType>(out, BUILDING_NAMES, [&](BuildingType b) { return buildings.buildingSites[b]; });
++        out += ',';
++
++        // Production buildings by type: [key, total, with worker, production stopped, average productivity %]
++        appendKey(out, "production");
++        out += '[';
++        bool firstProd = true;
++        for(const auto type : helpers::enumRange<BuildingType>())
++        {
++            if(!BuildingProperties::isUsual(type) || !BUILDING_NAMES[type] || !*BUILDING_NAMES[type])
++                continue;
++            const std::list<nobUsual*>& list = player.getBuildingRegister().getBuildings(type);
++            if(list.empty())
++                continue;
++            unsigned withWorker = 0, stopped = 0, productivity = 0;
++            for(const nobUsual* bld : list)
++            {
++                if(bld->hasWorker())
++                    ++withWorker;
++                if(bld->isProductionDisabled())
++                    ++stopped;
++                productivity += bld->getProductivity();
++            }
++            if(!firstProd)
++                out += ',';
++            firstProd = false;
++            out += '[';
++            appendString(out, BUILDING_NAMES[type]);
++            out += ',' + std::to_string(list.size()) + ',' + std::to_string(withWorker) + ','
++                   + std::to_string(stopped) + ',' + std::to_string(productivity / list.size()) + ']';
++        }
++        out += ']';
+         out += '}';
+     }
+     out += "]}";

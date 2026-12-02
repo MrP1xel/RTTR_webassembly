@@ -256,7 +256,8 @@ def clean_game_state(game):
     def counts(v):
         out = []
         for item in v if isinstance(v, list) else []:
-            if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) and number(item[1]):
+            # [name, count] or [name, count, key] (newer engines add a language-independent key)
+            if isinstance(item, list) and len(item) in (2, 3) and isinstance(item[0], str) and number(item[1]):
                 out.append([text(item[0], 60), item[1]])
         return out[:120]
 

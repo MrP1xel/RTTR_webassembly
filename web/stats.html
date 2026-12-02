@@ -1,0 +1,671 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Tableau de bord RTTR</title>
+<style>
+/* VOICE work: a live dashboard on a second screen, read at a glance during play
+   IDEA the settlement's ledger: what to do next on top, then the chains, stocks and their curves
+   PICTURE the production chains drawn as rows of buildings, green / amber / red
+   COLOUR the game's night wood: dark brown ground, parchment ink, gold accent; green, amber and red for status
+   TYPE system sans, tabular figures
+   LAYOUT laptop: priorities + alerts | chains | stocks, graphs below; phone: one column, priorities first */
+:root{color-scheme:dark;--bg:#14110d;--panel:#1f1912;--panel2:#2a2219;--line:#4a3d2a;--ink:#efe6d4;--muted:#b3a688;--gold:#d9a441;
+  --ok:#7cc47f;--warn:#e8b04a;--bad:#ff8577;--info:#8fb8e8;--grid:#3a3022}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:clip}
+.wrap{padding-block:14px 28px;padding-left:max(2vw,16px,env(safe-area-inset-left,0px));padding-right:max(2vw,16px,env(safe-area-inset-right,0px));max-width:1900px;margin:0 auto}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;margin-bottom:12px}
+h1{margin:0;font-size:clamp(22px,2.2vw,30px);line-height:1.1;letter-spacing:-.01em}
+.who{display:flex;align-items:center;gap:8px;color:var(--muted);font-size:15px}
+.who .dot{width:12px;height:12px;border-radius:50%;background:var(--gold);flex:none}
+.who strong{color:var(--ink)}
+.live{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:14px;color:var(--muted);white-space:nowrap}
+.live i{width:9px;height:9px;border-radius:50%;background:#776a55}
+.live.on i{background:var(--ok);box-shadow:0 0 0 3px #7cc47f33}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:8px;margin-bottom:12px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:8px 12px}
+.kpi b{display:block;font-size:clamp(20px,1.8vw,26px);font-variant-numeric:tabular-nums;line-height:1.15}
+.kpi span{font-size:13px;color:var(--muted)}
+.kpi em{font-style:normal;font-size:12px;margin-left:6px}
+.up{color:var(--ok)}.down{color:var(--bad)}.flat{color:var(--muted)}
+.grid{display:grid;gap:12px;grid-template-columns:minmax(0,1fr)}
+@media(min-width:1100px){.grid{grid-template-columns:minmax(0,1.05fr) minmax(0,1.15fr) minmax(0,.9fr)}}
+@media(min-width:720px) and (max-width:1099px){.grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.grid .stocks{grid-column:1 / -1}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+.card h2{margin:0 0 8px;font-size:16px;display:flex;align-items:baseline;gap:8px}
+.card h2 small{font-weight:400;color:var(--muted);font-size:13px}
+.stack{display:grid;gap:12px;align-content:start}
+ol.prio{margin:0;padding:0;list-style:none;counter-reset:p}
+ol.prio li{counter-increment:p;display:grid;grid-template-columns:28px minmax(0,1fr);gap:2px 8px;padding:8px 0;border-top:1px solid var(--grid)}
+ol.prio li:first-child{border-top:0;padding-top:2px}
+ol.prio li::before{content:counter(p);grid-row:span 2;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:700;color:#1b150c;background:var(--sev,var(--muted))}
+ol.prio .t{font-weight:600}
+ol.prio .r{font-size:13px;color:var(--muted)}
+.sev-crit{--sev:var(--bad)}.sev-high{--sev:var(--warn)}.sev-med{--sev:#c9b27a}.sev-tip{--sev:var(--info)}
+.tag{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.02em;border-radius:4px;padding:0 5px;margin-right:6px;color:#1b150c;background:var(--sev)}
+.alerts{display:grid;gap:6px}
+.alert{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;align-items:baseline;padding:6px 8px;border-radius:6px;background:var(--panel2);border-left:3px solid var(--sev)}
+.alert .n{font-variant-numeric:tabular-nums;font-weight:700;white-space:nowrap}
+.alert .r{grid-column:1 / -1;font-size:13px;color:var(--muted)}
+.chain{padding:8px 0;border-top:1px solid var(--grid)}
+.chain:first-of-type{border-top:0;padding-top:0}
+.chain .head{display:flex;align-items:baseline;gap:8px;margin-bottom:6px}
+.chain .head b{font-size:15px}
+.chain .state{font-size:12px;font-weight:700;border-radius:4px;padding:0 6px;color:#1b150c;background:var(--st)}
+.steps{display:flex;flex-wrap:wrap;align-items:center;gap:4px}
+.step{display:inline-flex;flex-direction:column;border-radius:6px;padding:3px 8px;background:var(--panel2);border:1px solid var(--st);font-size:13px;line-height:1.25}
+.step small{color:var(--muted);font-size:11.5px;white-space:nowrap}
+.arrow{color:var(--muted);font-size:12px}
+.st-ok{--st:var(--ok)}.st-warn{--st:var(--warn)}.st-bad{--st:var(--bad)}.st-off{--st:#6b5e48}
+.missing{margin-top:5px;font-size:13px;color:var(--bad)}
+.watch{margin-top:3px;font-size:13px;color:var(--warn)}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th{text-align:left;font-weight:600;color:var(--muted);font-size:12.5px;padding:6px 4px 3px;border-bottom:1px solid var(--line)}
+td{padding:3px 4px;border-bottom:1px solid var(--grid)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+td.spark{width:64px}
+td.spark svg{display:block;width:64px;height:18px}
+.charts{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));margin-top:12px}
+.charttop{display:flex;align-items:center;gap:10px;margin:16px 0 0}
+.charttop h2{margin:0;font-size:16px}
+.range{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden;margin-left:auto}
+.range button{appearance:none;border:0;background:transparent;color:var(--muted);font:inherit;font-size:13px;padding:5px 10px;cursor:pointer;min-height:32px}
+.range button[aria-pressed=true]{background:var(--gold);color:#1b150c;font-weight:600}
+.fig{position:relative;height:210px}
+.fig svg{position:absolute;inset:0;width:100%;height:100%}
+.fig text{fill:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.empty{color:var(--muted);font-size:14px}
+.waiting{background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:18px;margin-bottom:12px}
+.waiting b{color:var(--ink)}
+.ok-msg{color:var(--ok);font-size:14px}
+@media(max-width:600px){table{font-size:13px}td.spark{display:none}th.spark{display:none}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Tableau de bord</h1>
+    <div class="who" id="who" hidden><span class="dot" id="dot"></span><span id="whoText"></span></div>
+    <div class="live" id="live"><i></i><span id="liveText">En attente du jeu</span></div>
+  </header>
+
+  <div class="waiting" id="waiting">
+    <b>En attente de la partie.</b> Lancez une partie dans l'onglet du jeu (même navigateur) : cette page se remplit
+    toute seule et se met à jour en continu. Placez-la sur votre deuxième écran.
+  </div>
+
+  <section class="kpis" id="kpis" hidden></section>
+
+  <div class="grid" id="main" hidden>
+    <div class="stack">
+      <section class="card">
+        <h2>À faire en priorité</h2>
+        <ol class="prio" id="prio"></ol>
+      </section>
+      <section class="card">
+        <h2>Alertes de stock <small id="alertsNote"></small></h2>
+        <div class="alerts" id="alerts"></div>
+      </section>
+    </div>
+    <section class="card">
+      <h2>Chaînes de production</h2>
+      <div id="chains"></div>
+    </section>
+    <section class="card stocks">
+      <h2>Stocks <small>dans les entrepôts</small></h2>
+      <div id="stocks"></div>
+    </section>
+  </div>
+
+  <div id="chartsBlock" hidden>
+    <div class="charttop">
+      <h2>Évolution</h2>
+      <div class="range" id="range" role="group" aria-label="Période">
+        <button type="button" data-min="15">15 min</button>
+        <button type="button" data-min="60" aria-pressed="true">1 h</button>
+        <button type="button" data-min="240">4 h</button>
+        <button type="button" data-min="0">Toute la partie</button>
+      </div>
+    </div>
+    <div class="charts" id="charts"></div>
+  </div>
+</div>
+
+<script>
+{
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+
+  // ---- Names shown to the player (French). Keys are the game's internal English names ----------------------------
+  const FR = {
+    Woodcutter: 'Bûcheron', Forester: 'Sylviculteur', Sawmill: 'Scierie', Quarry: 'Carrière', 'Granite mine': 'Mine de granite',
+    'Coal mine': 'Mine de charbon', 'Iron mine': 'Mine de fer', 'Gold mine': "Mine d'or", Fishery: 'Cabane de pêcheur',
+    Hunter: 'Pavillon de chasse', Well: 'Puits', Farm: 'Ferme', Mill: 'Moulin', Bakery: 'Fournil', 'Pig farm': 'Porcherie',
+    Slaughterhouse: 'Boucherie', Brewery: 'Brasserie', 'Iron smelter': 'Fonderie', Metalworks: 'Atelier (outils)', Armory: 'Forge',
+    Mint: 'Hôtel des monnaies', 'Donkey breeding': 'Élevage de mules', Shipyard: 'Chantier naval', Charburner: 'Charbonnière',
+    Vineyard: 'Vignoble', Winery: 'Cave à vin', Temple: 'Temple', Skinner: 'Dépeceur', Tannery: 'Tannerie', Leatherworks: 'Maroquinerie',
+    Wood: 'Bois', Boards: 'Planches', Stones: 'Pierres', Fish: 'Poisson', Meat: 'Viande', Bread: 'Pain', Grain: 'Céréales',
+    Flour: 'Farine', Water: 'Eau', Ham: 'Cochons', Coal: 'Charbon', 'Iron ore': 'Minerai de fer', Iron: 'Fer', Gold: 'Or',
+    Coins: 'Pièces', Beer: 'Bière', Sword: 'Épées', Shield: 'Boucliers', Tongs: 'Tenailles', Hammer: 'Marteaux', Axe: 'Haches',
+    Saw: 'Scies', 'Pick-axe': 'Pioches', Shovel: 'Pelles', Crucible: 'Creusets', 'Rod and line': 'Cannes à pêche', Scythe: 'Faux',
+    Cleaver: 'Hachoirs', 'Rolling pin': 'Rouleaux à pâtisserie', Bow: 'Arcs', Boat: 'Bateaux', Grapes: 'Raisin', Wine: 'Vin',
+    Skins: 'Peaux', Leather: 'Cuir', Armor: 'Armures',
+    Helper: 'Assistants', Woodchopper: 'Bûcherons', 'Tree planter': 'Sylviculteurs', Carpenter: 'Menuisiers', Stonemason: 'Tailleurs de pierre',
+    Fisher: 'Pêcheurs', Huntsman: 'Chasseurs', Farmer: 'Paysans', Miller: 'Meuniers', Baker: 'Boulangers', 'Pig breeder': 'Éleveurs de porcs',
+    Butcher: 'Bouchers', Miner: 'Mineurs', Brewer: 'Brasseurs', 'Iron founder': 'Fondeurs', Minter: 'Monnayeurs', Metalworker: 'Ferronniers',
+    Armorer: 'Forgerons', 'Donkey breeder': 'Muletiers', Shipwright: 'Charpentiers de marine', Charburner: 'Charbonniers',
+    Winegrower: 'Viticulteurs', Vintner: 'Vignerons', 'Temple Servant': 'Serviteurs du temple', Skinner_: 'Dépeceurs', Tanner: 'Tanneurs',
+    Leatherworker: 'Maroquiniers', Private: 'Soldats', 'Private first class': 'Caporaux', Sergeant: 'Sergents', Officer: 'Officiers', General: 'Généraux'
+  };
+  const fr = key => FR[key] || key;
+  const FEMININE = new Set(['Sawmill', 'Quarry', 'Granite mine', 'Coal mine', 'Iron mine', 'Gold mine', 'Fishery', 'Farm', 'Pig farm', 'Slaughterhouse',
+    'Brewery', 'Iron smelter', 'Armory', 'Charburner', 'Winery', 'Tannery', 'Leatherworks']);
+  const withArticle = key => (FEMININE.has(key) ? 'une ' : 'un ') + fr(key);
+  const list = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' ou ' + n[n.length - 1]; };
+  const andList = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' et ' + n[n.length - 1]; };
+
+  // ---- The economy of the game (from RTTR's building table): worker, tool, inputs, outputs -------------------------
+  const FOOD = ['Fish', 'Meat', 'Bread'];
+  const TOOLS = ['Tongs', 'Hammer', 'Axe', 'Saw', 'Pick-axe', 'Shovel', 'Crucible', 'Rod and line', 'Scythe', 'Cleaver', 'Rolling pin', 'Bow'];
+  // in: list of needs; each need is a list of goods of which any one will do
+  const B = {
+    Woodcutter: {job: 'Woodchopper', tool: 'Axe', out: ['Wood']},
+    Forester: {job: 'Tree planter', tool: 'Shovel', out: []},
+    Sawmill: {job: 'Carpenter', tool: 'Saw', out: ['Boards'], in: [['Wood']]},
+    Quarry: {job: 'Stonemason', tool: 'Pick-axe', out: ['Stones']},
+    'Granite mine': {job: 'Miner', tool: 'Pick-axe', out: ['Stones'], in: [FOOD]},
+    'Coal mine': {job: 'Miner', tool: 'Pick-axe', out: ['Coal'], in: [FOOD]},
+    'Iron mine': {job: 'Miner', tool: 'Pick-axe', out: ['Iron ore'], in: [FOOD]},
+    'Gold mine': {job: 'Miner', tool: 'Pick-axe', out: ['Gold'], in: [FOOD]},
+    Fishery: {job: 'Fisher', tool: 'Rod and line', out: ['Fish']},
+    Hunter: {job: 'Huntsman', tool: 'Bow', out: ['Meat']},
+    Well: {job: 'Helper', out: ['Water']},
+    Farm: {job: 'Farmer', tool: 'Scythe', out: ['Grain']},
+    Mill: {job: 'Miller', out: ['Flour'], in: [['Grain']]},
+    Bakery: {job: 'Baker', tool: 'Rolling pin', out: ['Bread'], in: [['Flour'], ['Water']]},
+    'Pig farm': {job: 'Pig breeder', out: ['Ham'], in: [['Grain'], ['Water']]},
+    Slaughterhouse: {job: 'Butcher', tool: 'Cleaver', out: ['Meat'], in: [['Ham']]},
+    Brewery: {job: 'Brewer', out: ['Beer'], in: [['Grain'], ['Water']]},
+    'Iron smelter': {job: 'Iron founder', tool: 'Crucible', out: ['Iron'], in: [['Iron ore'], ['Coal']]},
+    Metalworks: {job: 'Metalworker', tool: 'Tongs', out: TOOLS, in: [['Iron'], ['Boards']]},
+    Armory: {job: 'Armorer', tool: 'Hammer', out: ['Sword', 'Shield'], in: [['Iron'], ['Coal']]},
+    Mint: {job: 'Minter', tool: 'Crucible', out: ['Coins'], in: [['Gold'], ['Coal']]},
+    'Donkey breeding': {job: 'Donkey breeder', out: [], in: [['Grain'], ['Water']]},
+    Shipyard: {job: 'Shipwright', tool: 'Hammer', out: ['Boat'], in: [['Boards']]},
+    Charburner: {job: 'Charburner', tool: 'Shovel', out: ['Coal'], in: [['Wood'], ['Grain']]},
+    Vineyard: {job: 'Winegrower', tool: 'Shovel', out: ['Grapes'], in: [['Wood'], ['Water']]},
+    Winery: {job: 'Vintner', out: ['Wine'], in: [['Grapes']]},
+    Temple: {job: 'Temple Servant', tool: 'Crucible', out: ['Gold'], in: [['Wine'], ['Meat'], ['Bread']]},
+    Skinner: {job: 'Skinner', tool: 'Cleaver', out: ['Skins'], in: [['Ham']]},
+    Tannery: {job: 'Tanner', tool: 'Saw', out: ['Leather'], in: [['Skins'], ['Boards']]},
+    Leatherworks: {job: 'Leatherworker', tool: 'Tongs', out: ['Armor'], in: [['Leather']]},
+  };
+  const PRODUCERS = {};
+  for (const [k, b] of Object.entries(B)) for (const g of b.out) (PRODUCERS[g] = PRODUCERS[g] || []).push(k);
+  // Upstream depth (a farm comes before a mill, which comes before a bakery): used to order the advice
+  const DEPTH = {};
+  const depth = (k, seen = new Set()) => {
+    if (DEPTH[k] != null) return DEPTH[k];
+    if (seen.has(k)) return 0;
+    seen.add(k);
+    let d = 0;
+    for (const need of B[k].in || []) for (const g of need) for (const p of PRODUCERS[g] || []) if (p !== k) d = Math.max(d, depth(p, seen) + 1);
+    return (DEPTH[k] = d);
+  };
+  Object.keys(B).forEach(k => depth(k));
+
+  const CHAINS = [
+    {name: 'Bois et planches', steps: ['Forester', 'Woodcutter', 'Sawmill'], core: true,
+      why: 'Les planches servent à presque tous les bâtiments.'},
+    {name: 'Pierre', steps: [['Quarry', 'Granite mine']], core: true, why: 'La pierre sert aux bâtiments moyens et grands.'},
+    {name: 'Nourriture des mines', steps: [['Fishery', 'Hunter', 'Bakery', 'Slaughterhouse']], showIf: ['Granite mine', 'Coal mine', 'Iron mine', 'Gold mine', 'Temple'],
+      why: 'Chaque mine consomme du poisson, de la viande ou du pain.'},
+    {name: 'Pain', steps: ['Farm', 'Well', 'Mill', 'Bakery'], showIf: ['Mill', 'Bakery']},
+    {name: 'Viande d\'élevage', steps: ['Farm', 'Well', 'Pig farm', 'Slaughterhouse'], showIf: ['Pig farm', 'Slaughterhouse']},
+    {name: 'Fer', steps: [['Coal mine', 'Charburner'], 'Iron mine', 'Iron smelter'], showIf: ['Iron mine', 'Iron smelter', 'Metalworks', 'Armory'],
+      why: 'Le fer sert aux outils et aux armes.'},
+    {name: 'Outils', steps: ['Metalworks'], showIf: ['Metalworks', 'Iron smelter'], why: 'Sans outils, plus de nouveaux ouvriers spécialisés.'},
+    {name: 'Armée (recrutement)', steps: ['Armory', 'Brewery'], showIf: ['Armory', 'Brewery'],
+      why: 'Un soldat = un assistant + une épée + un bouclier + une bière.'},
+    {name: 'Or et promotions', steps: ['Gold mine', 'Mint'], showIf: ['Gold mine', 'Mint'], why: 'Les pièces font monter les soldats en grade.'},
+    {name: 'Mules', steps: ['Farm', 'Well', 'Donkey breeding'], showIf: ['Donkey breeding']},
+    {name: 'Bateaux', steps: ['Woodcutter', 'Sawmill', 'Shipyard'], showIf: ['Shipyard']},
+    {name: 'Vin', steps: ['Vineyard', 'Winery', 'Temple'], showIf: ['Vineyard', 'Winery', 'Temple']},
+    {name: 'Cuir', steps: ['Pig farm', 'Skinner', 'Tannery', 'Leatherworks'], showIf: ['Skinner', 'Tannery', 'Leatherworks']},
+  ];
+
+  const GOOD_GROUPS = [
+    ['Construction', ['Wood', 'Boards', 'Stones']],
+    ['Nourriture', ['Fish', 'Meat', 'Bread', 'Grain', 'Flour', 'Water', 'Ham', 'Grapes', 'Wine']],
+    ['Mines et métaux', ['Coal', 'Iron ore', 'Iron', 'Gold', 'Coins']],
+    ['Armée', ['Sword', 'Shield', 'Beer', 'Skins', 'Leather', 'Armor']],
+    ['Outils', TOOLS],
+    ['Divers', ['Boat']],
+  ];
+  const CHART_GROUPS = [
+    {title: 'Matériaux de construction', keys: ['Wood', 'Boards', 'Stones']},
+    {title: 'Nourriture', keys: ['Fish', 'Meat', 'Bread', 'Grain', 'Flour']},
+    {title: 'Mines et métaux', keys: ['Coal', 'Iron ore', 'Iron', 'Gold', 'Coins']},
+    {title: 'Royaume', stats: [['inhabitants', 'Habitants'], ['buildings', 'Bâtiments'], ['military', 'Armée']]},
+  ];
+  const COLORS = ['#e8b04a', '#8fb8e8', '#7cc47f', '#e58fb8', '#c9a6ff'];
+
+  // ---- Data from the game tab ------------------------------------------------------------------------------------------
+  // Messages on the "rttr-stats" channel: {type:'state', key, game, me, t} every few seconds, {type:'history', key,
+  // samples} on request, {type:'ended'} when the game is closed. A sample: {t, gf, s:{stats}, g:{good:n}, j:{job:n}}
+  let game = null, me = null, samples = [], gameKey = null, lastMessage = 0;
+  let rangeMinutes = 60;
+
+  const goodsOf = p => { const m = {}; for (const [, n, k] of p.goods || []) if (k) m[k] = (m[k] || 0) + n; return m; };
+  const countsOf = arr => { const m = {}; for (const [, n, k] of arr || []) if (k) m[k] = (m[k] || 0) + n; return m; };
+  const prodOf = p => { const m = {}; for (const [k, n, w, s, pr] of p.production || []) m[k] = {n, w, s, pr}; return m; };
+
+  // Stock n minutes ago (from the history), for trends
+  function past(key, minutes, kind = 'g') {
+    if (!samples.length) return null;
+    const target = Date.now() - minutes * 60000;
+    let best = null;
+    for (const s of samples) { if (s.t <= target) best = s; else break; }
+    if (!best) return null;
+    return kind === 's' ? best.s[key] : (best[kind][key] || 0);
+  }
+  // Change per minute over the last ~10 minutes (null without enough history)
+  function rate(key, kind = 'g') {
+    if (samples.length < 2) return null;
+    const now = samples[samples.length - 1];
+    let old = null;
+    for (const s of samples) if (now.t - s.t >= 4 * 60000) old = s;
+    if (!old) old = samples[0];
+    const minutes = (now.t - old.t) / 60000;
+    if (minutes < 1.5) return null;
+    const a = kind === 's' ? old.s[key] : (old[kind][key] || 0), b = kind === 's' ? now.s[key] : (now[kind][key] || 0);
+    return (b - a) / minutes;
+  }
+
+  // ---- Analysis -------------------------------------------------------------------------------------------------------
+  function analyse() {
+    const stock = goodsOf(me), people = countsOf(me.people), prod = prodOf(me);
+    const sites = countsOf(me.sites);
+    const present = k => (prod[k] && prod[k].n) || 0;
+    const building = k => present(k) + (sites[k] || 0);   // built or under construction
+    const anySites = Object.values(sites).reduce((a, b) => a + b, 0);
+    const prio = [], alerts = [];
+    const addPrio = (sev, title, reason, order = 50) => {
+      const known = prio.find(p => p.title === title);
+      if (known) { if (reason && !known.reasons.includes(reason)) known.reasons.push(reason); if (SEV[sev] < SEV[known.sev]) known.sev = sev; return; }
+      prio.push({sev, title, reasons: reason ? [reason] : [], order});
+    };
+    const SEV = {crit: 0, high: 1, med: 2, tip: 3};
+
+    // Construction basics
+    if (!building('Woodcutter')) addPrio('crit', 'Construire un ' + fr('Woodcutter'), 'Aucun bûcheron : plus de bois pour faire des planches.', 0);
+    if (!building('Sawmill')) addPrio('crit', 'Construire une ' + fr('Sawmill'), 'Aucune scierie : plus de planches pour construire.', 1);
+    if (!building('Quarry') && !building('Granite mine')) addPrio('high', 'Construire une ' + fr('Quarry'), 'Aucune source de pierres.', 2);
+    if (present('Woodcutter') && !building('Forester')) addPrio('med', 'Construire un ' + fr('Forester'), 'Les bûcherons finiront par manquer d\'arbres.', 3);
+    if (anySites && (stock.Boards || 0) < 4) addPrio('crit', 'Produire des ' + fr('Boards').toLowerCase(), (stock.Boards || 0) + ' planche(s) en stock pour ' + anySites + ' chantier(s).', 0);
+    if (anySites && (stock.Stones || 0) < 4) addPrio('high', 'Produire des ' + fr('Stones').toLowerCase(), (stock.Stones || 0) + ' pierre(s) en stock pour ' + anySites + ' chantier(s).', 2);
+
+    // Every present building: inputs, worker, production state
+    for (const [k, b] of Object.entries(B)) {
+      const n = present(k), total = building(k);
+      if (!total) continue;
+      for (const need of b.in || []) {
+        const producers = [...new Set(need.flatMap(g => PRODUCERS[g] || []))].filter(p => p !== k);
+        const have = need.reduce((a, g) => a + (stock[g] || 0), 0);
+        const working = producers.filter(p => present(p));
+        if (!producers.some(p => building(p))) {
+          const best = producers.slice().sort((x, y) => depth(x) - depth(y))[0];
+          const title = producers.length > 1 ? 'Construire : ' + list(producers.slice(0, 4)) : 'Construire ' + withArticle(best);
+          addPrio(have < 3 ? 'high' : 'med', title, fr(k) + ' a besoin de ' + list(need).toLowerCase() + ' (' + have + ' en stock).', 10 + depth(best));
+        } else if (!working.length && have < 3) {
+          addPrio('med', 'Terminer : ' + list(producers.filter(p => building(p))), fr(k) + ' attend ' + list(need).toLowerCase() + '.', 20);
+        }
+      }
+      if (n && prod[k].w < n) {
+        const missing = n - prod[k].w;
+        const job = b.job, tool = b.tool;
+        const helpers = people.Helper || 0;
+        if (!(people[job] > 0)) {
+          if (tool && !(stock[tool] > 0)) {
+            if (!building('Metalworks')) addPrio('high', 'Construire un ' + fr('Metalworks'), missing + ' ' + fr(k) + ' sans ouvrier : il faut des ' + fr(tool).toLowerCase() + '.', 12);
+            else addPrio('high', 'Produire des ' + fr(tool).toLowerCase(), missing + ' ' + fr(k) + ' sans ouvrier (' + fr(job).toLowerCase() + ').', 12);
+          } else if (!helpers) {
+            addPrio('med', 'Manque d\'assistants', missing + ' ' + fr(k) + ' sans ouvrier : aucun assistant libre (ils naissent au QG avec le temps).', 25);
+          }
+        }
+      }
+      if (n && prod[k].s >= n && n > 0) addPrio('tip', 'Production arrêtée : ' + fr(k), 'Réactivez-la dans la fenêtre du bâtiment si vous en avez besoin.', 60);
+      else if (n && prod[k].w && prod[k].pr < 25 && !['Forester', 'Well'].includes(k)) {
+        const hint = {Woodcutter: 'plus d\'arbres à proximité : ajoutez un sylviculteur', Quarry: 'plus de rochers à proximité : construisez une carrière ailleurs',
+          Fishery: 'plus de poissons à cet endroit', Hunter: 'plus de gibier à proximité', Farm: 'pas assez de place pour les champs'}[k];
+        addPrio('tip', 'Faible productivité : ' + fr(k) + ' (' + prod[k].pr + ' %)', hint ? 'Probablement ' + hint + '.' : 'Vérifiez ses approvisionnements.', 55);
+      }
+    }
+
+    // Intermediate goods made but used by nobody: build the next link of the chain
+    const minesHungry = ['Granite mine', 'Coal mine', 'Iron mine', 'Gold mine'].some(present) && FOOD.reduce((a, g) => a + (stock[g] || 0), 0) < 6;
+    const NEXT = {Flour: ['Bakery'], Ham: ['Slaughterhouse', 'Skinner'], 'Iron ore': ['Iron smelter'], Gold: ['Mint'], Grapes: ['Winery'],
+      Wine: ['Temple'], Skins: ['Tannery'], Leather: ['Leatherworks'], Wood: ['Sawmill']};
+    for (const [g, users] of Object.entries(NEXT)) {
+      const makers = (PRODUCERS[g] || []).filter(present);
+      if (!makers.length || users.some(building)) continue;
+      const food = ['Flour', 'Ham'].includes(g);
+      addPrio(food && minesHungry ? 'high' : 'med', 'Construire ' + (users.length > 1 ? ': ' + list(users) : withArticle(users[0])),
+        list(makers) + ' produit ' + fr(g).toLowerCase() + ' que personne n\'utilise (' + (stock[g] || 0) + ' en stock)' + (food && minesHungry ? ' : de quoi nourrir les mines.' : '.'),
+        food && minesHungry ? 9 : 15 + depth(users[0]));
+    }
+
+    // Development advice
+    if (!building('Metalworks') && present('Iron smelter')) addPrio('med', 'Construire un ' + fr('Metalworks'), 'Le fer sert à fabriquer les outils des nouveaux ouvriers.', 30);
+    if (!building('Armory') && present('Iron smelter')) addPrio('tip', 'Construire une ' + fr('Armory'), 'Pour équiper de nouveaux soldats.', 40);
+    if (present('Armory') && !building('Brewery')) addPrio('med', 'Construire une ' + fr('Brewery'), 'Chaque nouveau soldat a besoin d\'une bière.', 35);
+    if (!building('Iron mine') && !building('Coal mine') && present('Sawmill') && present('Quarry') && (me.stats.buildings || 0) > 15)
+      addPrio('tip', 'Préparer l\'industrie : mines de charbon et de fer', 'Envoyez un géologue sur les montagnes pour trouver les gisements.', 45);
+
+    // ---- Low stocks: only goods that a present building consumes, or the construction materials
+    const consumers = {};
+    for (const [k, b] of Object.entries(B)) if (present(k)) for (const need of b.in || []) for (const g of need) (consumers[g] = consumers[g] || []).push(k);
+    const checks = [['Boards', 10, anySites || 1], ['Stones', 8, anySites || 1]];
+    for (const g of Object.keys(consumers)) if (!['Boards', 'Stones'].includes(g)) checks.push([g, 4 + 2 * new Set(consumers[g]).size, 1]);
+    const foodTotal = FOOD.reduce((a, g) => a + (stock[g] || 0), 0);
+    const minesFed = ['Granite mine', 'Coal mine', 'Iron mine', 'Gold mine'].filter(present);
+    for (const [g, threshold] of checks) {
+      if (FOOD.includes(g) && minesFed.length) continue;  // Food is judged as a whole below
+      const have = stock[g] || 0, r = rate(g);
+      const eta = r != null && r < -0.05 ? have / -r : null;
+      if (have < threshold || (eta != null && eta < 15)) {
+        const sev = have === 0 ? 'crit' : have < threshold / 2 || (eta != null && eta < 5) ? 'high' : 'med';
+        const who = consumers[g] ? [...new Set(consumers[g])].map(fr).join(', ') : 'les chantiers';
+        alerts.push({sev, good: g, have, rate: r, eta, reason: 'Utilisé par : ' + who + '.'});
+      }
+    }
+    if (minesFed.length) {
+      const r = FOOD.reduce((a, g) => a + (rate(g) || 0), 0);
+      const eta = r < -0.05 ? foodTotal / -r : null;
+      const threshold = 4 + 3 * minesFed.length;
+      if (foodTotal < threshold || (eta != null && eta < 15))
+        alerts.push({sev: foodTotal === 0 ? 'crit' : foodTotal < threshold / 2 ? 'high' : 'med', good: 'Nourriture (poisson + viande + pain)', have: foodTotal, rate: r, eta,
+          reason: 'Pour ' + minesFed.length + ' type(s) de mine : ' + minesFed.map(fr).join(', ') + '.', label: true});
+      if (foodTotal < threshold) addPrio(foodTotal === 0 ? 'crit' : 'high', 'Plus de nourriture pour les mines',
+        'Développez la pêche, la chasse, le pain ou la viande d\'élevage (' + foodTotal + ' en stock).', 8);
+    }
+    // Recruiting soldiers
+    if (present('Armory') || (stock.Sword || 0) + (stock.Shield || 0) > 0) {
+      const can = Math.min(stock.Sword || 0, stock.Shield || 0, stock.Beer || 0, people.Helper || 0);
+      if (can === 0) alerts.push({sev: 'tip', good: 'Recrutement de soldats', have: 0, rate: null, eta: null, label: true,
+        reason: 'Il manque : ' + [['Sword', stock.Sword], ['Shield', stock.Shield], ['Beer', stock.Beer], ['Helper', people.Helper]]
+          .filter(([, n]) => !n).map(([k]) => fr(k).toLowerCase()).join(', ') + '.'});
+    }
+    alerts.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.have - b.have);
+    prio.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.order - b.order);
+    return {prio, alerts, stock, people, prod, sites};
+  }
+
+  // ---- Rendering ------------------------------------------------------------------------------------------------------
+  const SEV_LABEL = {crit: 'Critique', high: 'Important', med: 'À prévoir', tip: 'Conseil'};
+  const fmt = n => Math.round(n).toLocaleString('fr-FR');
+  const signed = (v, digits = 0) => (v > 0 ? '+' : v < 0 ? '−' : '±') + Math.abs(v).toLocaleString('fr-FR', {maximumFractionDigits: digits});
+
+  function renderKpis() {
+    const k = $('kpis'); k.replaceChildren();
+    const items = [['inhabitants', 'Habitants'], ['buildings', 'Bâtiments'], ['productivity', 'Productivité', '%'], ['military', 'Armée'],
+      ['gold', 'Or'], ['merchandise', 'Marchandises'], ['country', 'Territoire']];
+    for (const [key, label, unit] of items) {
+      const v = me.stats[key] || 0, old = past(key, 10, 's');
+      const box = el('div', 'kpi');
+      const b = el('b', null, fmt(v) + (unit ? ' ' + unit : ''));
+      box.append(b, el('span', null, label));
+      if (old != null && old !== v) box.append(el('em', v > old ? 'up' : 'down', signed(v - old) + ' en 10 min'));
+      k.append(box);
+    }
+    k.hidden = false;
+  }
+
+  function renderPrio(a) {
+    const ol = $('prio'); ol.replaceChildren();
+    if (!a.prio.length) { ol.append(el('li', 'sev-tip')); ol.lastChild.append(el('span', 'ok-msg', 'Rien d\'urgent : votre économie tourne.')); return; }
+    for (const p of a.prio.slice(0, 9)) {
+      const li = el('li', 'sev-' + p.sev);
+      const t = el('div', 't'); t.append(el('span', 'tag', SEV_LABEL[p.sev]), p.title);
+      li.append(t, el('div', 'r', p.reasons.slice(0, 2).join(' ')));
+      ol.append(li);
+    }
+    if (a.prio.length > 9) { const li = el('li', 'sev-tip'); li.append(el('div', 'r', 'et ' + (a.prio.length - 9) + ' autre(s) point(s) moins urgents.')); ol.append(li); }
+  }
+
+  function renderAlerts(a) {
+    const box = $('alerts'); box.replaceChildren();
+    $('alertsNote').textContent = samples.length > 2 ? 'tendance sur ~5 min' : '';
+    if (!a.alerts.length) { box.append(el('div', 'ok-msg', 'Aucun stock bas pour les bâtiments en place.')); return; }
+    for (const x of a.alerts) {
+      const row = el('div', 'alert sev-' + x.sev);
+      row.append(el('div', null, x.label ? x.good : fr(x.good)));
+      let n = fmt(x.have);
+      if (x.rate != null && Math.abs(x.rate) >= 0.05) n += ' (' + signed(x.rate, 1) + '/min)';
+      row.append(el('div', 'n', n));
+      let r = x.reason;
+      if (x.eta != null) r = 'Épuisé dans ~' + Math.max(1, Math.round(x.eta)) + ' min. ' + r;
+      row.append(el('div', 'r', r));
+      box.append(row);
+    }
+  }
+
+  function stepStatus(k, a) {
+    const p = a.prod[k], site = a.sites[k] || 0;
+    if (!p || !p.n) return site ? {cls: 'st-warn', sub: 'en construction'} : {cls: 'st-bad', sub: 'manquant'};
+    const detail = p.n + (p.n > 1 ? ' bâtiments' : ' bâtiment') + (k === 'Forester' || k === 'Well' ? '' : ' · ' + p.pr + ' %');
+    if (!p.w) return {cls: 'st-warn', sub: 'sans ouvrier', issue: fr(k) + ' sans ouvrier'};
+    if (p.s >= p.n) return {cls: 'st-warn', sub: 'arrêté', issue: fr(k) + ' arrêté'};
+    if (p.w < p.n) return {cls: 'st-warn', sub: p.w + '/' + p.n + ' occupés', issue: (p.n - p.w) + ' ' + fr(k) + ' sans ouvrier'};
+    if (p.pr < 25 && k !== 'Forester' && k !== 'Well') return {cls: 'st-warn', sub: detail, issue: fr(k) + ' peu productif (' + p.pr + ' %)'};
+    return {cls: 'st-ok', sub: detail};
+  }
+
+  function renderChains(a) {
+    const box = $('chains'); box.replaceChildren();
+    const has = k => (a.prod[k] && a.prod[k].n) || a.sites[k];
+    for (const c of CHAINS) {
+      if (!c.core && !(c.showIf || []).some(has)) continue;
+      const row = el('div', 'chain');
+      const missing = [], watch = [];
+      const steps = el('div', 'steps');
+      c.steps.forEach((s, i) => {
+        if (i) steps.append(el('span', 'arrow', '→'));
+        const alts = Array.isArray(s) ? s : [s];
+        const states = alts.map(k => [k, stepStatus(k, a)]);
+        const ok = states.filter(([, st]) => st.cls === 'st-ok');
+        const shown = ok.length ? ok : states.filter(([, st]) => st.cls !== 'st-bad');
+        if (!shown.length) {
+          const pill = el('span', 'step st-bad');
+          pill.append(el('span', null, list(alts)), el('small', null, 'manquant'));
+          steps.append(pill);
+          if (!(alts.length === 1 && alts[0] === 'Forester' && c.name === 'Bateaux')) missing.push(list(alts));
+        } else {
+          for (const [k, st] of shown) {
+            const pill = el('span', 'step ' + st.cls);
+            pill.append(el('span', null, fr(k)), el('small', null, st.sub));
+            steps.append(pill);
+            if (st.issue && !ok.length) watch.push(st.issue);
+          }
+        }
+      });
+      const state = missing.length ? ['st-bad', missing.length === c.steps.length ? 'absente' : 'incomplète'] : watch.length ? ['st-warn', 'à surveiller'] : ['st-ok', 'complète'];
+      const head = el('div', 'head');
+      head.append(el('b', null, c.name), el('span', 'state ' + state[0], state[1]));
+      row.append(head, steps);
+      if (missing.length) row.append(el('div', 'missing', 'Il manque : ' + missing.join(', ') + '.' + (c.why ? ' ' + c.why : '')));
+      if (watch.length) row.append(el('div', 'watch', 'À surveiller : ' + watch.join(', ') + '.'));
+      box.append(row);
+    }
+  }
+
+  function sparkline(key) {
+    const since = Date.now() - 30 * 60000;
+    const pts = samples.filter(s => s.t >= since).map(s => s.g[key] || 0);
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 64 18'); svg.setAttribute('aria-hidden', 'true');
+    if (pts.length < 2) return svg;
+    const max = Math.max(...pts, 1);
+    const d = pts.map((v, i) => (i ? 'L' : 'M') + (i * 62 / (pts.length - 1) + 1).toFixed(1) + ' ' + (17 - v * 15 / max).toFixed(1)).join(' ');
+    const path = document.createElementNS(svgNS, 'path');
+    path.setAttribute('d', d); path.setAttribute('fill', 'none'); path.setAttribute('stroke', '#d9a441'); path.setAttribute('stroke-width', '1.5');
+    svg.append(path);
+    return svg;
+  }
+
+  function renderStocks(a) {
+    const box = $('stocks'); box.replaceChildren();
+    const table = el('table');
+    const head = el('tr'); head.append(el('th', null, 'Marchandise'), el('th', 'num', 'Stock'), el('th', 'num', '10 min'), el('th', 'spark', '30 min'));
+    const thead = el('thead'); thead.append(head); table.append(thead);
+    const tbody = el('tbody');
+    for (const [group, keys] of GOOD_GROUPS) {
+      const shown = keys.filter(k => a.stock[k] || past(k, 30));
+      if (!shown.length) continue;
+      const gr = el('tr'); const th = el('th', null, group); th.colSpan = 4; gr.append(th); tbody.append(gr);
+      for (const k of shown) {
+        const tr = el('tr');
+        const v = a.stock[k] || 0, old = past(k, 10);
+        const d = old == null ? '' : v - old;
+        tr.append(el('td', null, fr(k)), el('td', 'num', fmt(v)));
+        const dc = el('td', 'num ' + (d > 0 ? 'up' : d < 0 ? 'down' : 'flat'), d === '' ? '' : d ? signed(d) : '=');
+        const sp = el('td', 'spark'); sp.append(sparkline(k));
+        tr.append(dc, sp);
+        tbody.append(tr);
+      }
+    }
+    table.append(tbody);
+    box.append(table);
+  }
+
+  // Line chart with direct labels at the end of each line
+  function drawChart(fig, series) {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const W = fig.clientWidth, H = fig.clientHeight;
+    const svg = document.createElementNS(svgNS, 'svg');
+    const add = (tag, attrs, text) => { const e = document.createElementNS(svgNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); if (text != null) e.textContent = text; svg.append(e); return e; };
+    const pts = series.flatMap(s => s.points);
+    if (!pts.length) { fig.replaceChildren(el('p', 'empty', 'Pas encore assez de données.')); return; }
+    const t0 = Math.min(...pts.map(p => p[0])), t1 = Math.max(...pts.map(p => p[0]), t0 + 60000);
+    const maxV = Math.max(...pts.map(p => p[1]), 4);
+    const step = Math.pow(10, Math.floor(Math.log10(maxV))) * (maxV / Math.pow(10, Math.floor(Math.log10(maxV))) > 5 ? 2 : 1);
+    const top = Math.ceil(maxV / step) * step;
+    // Right margin sized for the longest end label ("Minerai de fer 1 234")
+    const longest = Math.max(...series.filter(s => s.points.length).map(s => (s.name + ' ' + fmt(s.points[s.points.length - 1][1])).length));
+    const L = 40, R = Math.min(Math.round(W * 0.45), 14 + longest * 7), T = 10, Bm = 22;
+    const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), y = v => T + (1 - v / top) * (H - T - Bm);
+    for (let v = 0; v <= top + 1e-9; v += top / 2) {
+      add('line', {x1: L, x2: W - R, y1: y(v), y2: y(v), stroke: '#3a3022'});
+      add('text', {x: L - 6, y: y(v) + 4, 'text-anchor': 'end'}, fmt(v));
+    }
+    const fmtT = t => new Date(t).toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit'});
+    add('text', {x: L, y: H - 5}, fmtT(t0));
+    add('text', {x: W - R, y: H - 5, 'text-anchor': 'end'}, fmtT(t1));
+    const labels = [];
+    series.forEach((s, i) => {
+      if (!s.points.length) return;
+      const d = s.points.map((p, j) => (j ? 'L' : 'M') + x(p[0]).toFixed(1) + ' ' + y(p[1]).toFixed(1)).join(' ');
+      add('path', {d, fill: 'none', stroke: s.color, 'stroke-width': 2, 'stroke-linejoin': 'round'});
+      const last = s.points[s.points.length - 1];
+      labels.push({y: y(last[1]), text: s.name + ' ' + fmt(last[1]), color: s.color, x: x(last[0])});
+    });
+    labels.sort((a, b) => a.y - b.y);
+    for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 14) labels[i].y = labels[i - 1].y + 14;
+    for (const l of labels) {
+      add('circle', {cx: l.x, cy: Math.min(l.y, H - Bm), r: 3, fill: l.color});
+      const t = add('text', {x: l.x + 6, y: l.y + 4}, l.text); t.setAttribute('style', 'fill:' + l.color);
+    }
+    fig.replaceChildren(svg);
+  }
+
+  const figures = [];
+  function renderCharts() {
+    const box = $('charts');
+    if (!figures.length) {
+      for (const g of CHART_GROUPS) {
+        const card = el('section', 'card');
+        card.append(el('h2', null, g.title));
+        const fig = el('div', 'fig'); card.append(fig);
+        box.append(card);
+        figures.push({g, fig});
+      }
+      const ro = new ResizeObserver(() => renderCharts());
+      figures.forEach(f => ro.observe(f.fig));
+    }
+    const since = rangeMinutes ? Date.now() - rangeMinutes * 60000 : 0;
+    const shown = samples.filter(s => s.t >= since);
+    for (const {g, fig} of figures) {
+      const series = g.keys
+        ? g.keys.filter(k => shown.some(s => s.g[k])).slice(0, 5).map((k, i) => ({name: fr(k), color: COLORS[i], points: shown.map(s => [s.t, s.g[k] || 0])}))
+        : g.stats.map(([k, name], i) => ({name, color: COLORS[i], points: shown.map(s => [s.t, s.s[k] || 0])}));
+      drawChart(fig, series);
+    }
+    $('chartsBlock').hidden = false;
+  }
+  $('range').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    rangeMinutes = +b.dataset.min;
+    for (const x of $('range').children) x.setAttribute('aria-pressed', x === b ? 'true' : 'false');
+    renderCharts();
+  });
+
+  function render() {
+    if (!me) return;
+    $('waiting').hidden = true;
+    $('main').hidden = false;
+    $('who').hidden = false;
+    $('dot').style.background = me.color || '#d9a441';
+    $('whoText').replaceChildren();
+    const name = el('strong', null, me.name || 'Joueur');
+    $('whoText').append(name, ' — ' + (game.map || 'carte inconnue'));
+    renderKpis();
+    const a = analyse();
+    renderPrio(a); renderAlerts(a); renderChains(a); renderStocks(a); renderCharts();
+  }
+
+  function setLive() {
+    const on = Date.now() - lastMessage < 15000;
+    $('live').classList.toggle('on', on);
+    $('liveText').textContent = on ? 'En direct' : me ? 'Jeu en pause ou fermé' : 'En attente du jeu';
+  }
+  setInterval(setLive, 2000);
+
+  // ---- Connection to the game tab -------------------------------------------------------------------------------------
+  if (!('BroadcastChannel' in window)) {
+    $('waiting').textContent = 'Ce navigateur ne permet pas de relier cette page au jeu. Utilisez un navigateur récent (Chrome, Edge, Firefox, Safari 15.4+).';
+  } else {
+    const channel = new BroadcastChannel('rttr-stats');
+    let renderPending = false;
+    const scheduleRender = () => { if (!renderPending) { renderPending = true; requestAnimationFrame(() => { renderPending = false; render(); }); } };
+    channel.onmessage = e => {
+      const m = e.data || {};
+      lastMessage = Date.now();
+      if (m.type === 'history' && Array.isArray(m.samples)) {
+        if (m.key !== gameKey) { gameKey = m.key; }
+        samples = m.samples;
+        if (m.game && m.me) { game = m.game; me = m.me; }
+        scheduleRender();
+      } else if (m.type === 'state' && m.me) {
+        if (m.key !== gameKey) { gameKey = m.key; samples = []; channel.postMessage({type: 'hello'}); }
+        game = m.game; me = m.me;
+        if (m.sample && (!samples.length || m.sample.t > samples[samples.length - 1].t)) samples.push(m.sample);
+        scheduleRender();
+      } else if (m.type === 'ended') {
+        lastMessage = 0;
+      }
+      setLive();
+    };
+    channel.postMessage({type: 'hello'});
+    // In case the game tab starts later
+    setInterval(() => { if (!me) channel.postMessage({type: 'hello'}); }, 5000);
+  }
+}
+</script>
+</body>
+</html>
