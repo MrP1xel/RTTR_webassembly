@@ -169,6 +169,15 @@ Côté joueur :
   au doigt (le toucher remplace la souris).
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
+- **Exporter / Importer** (écran de lancement, rubrique « Sauvegardes ») : **Exporter** télécharge un `.zip`
+  avec les réglages, les parties sauvegardées et les replays. **Importer** sur un autre ordinateur accepte ce
+  `.zip`, un `.zip` du dossier `.s25rttr` d'une installation de RTTR, ou des fichiers `.sav` / `.rpl` isolés.
+  Les fichiers de même nom sont remplacés après confirmation. Connecté à un compte, ce qui est importé est
+  aussitôt enregistré sur le serveur.
+- Avec `serve.py`, le joueur peut **se connecter à un compte** avant de lancer une partie : ses réglages, ses
+  sauvegardes et ses replays sont alors gardés sur le serveur et retrouvés depuis n'importe quel navigateur
+  (voir « Comptes joueurs »). Sur un hébergement statique (GitHub Pages…), il n'y a pas de comptes : la page
+  fonctionne comme avant.
 
 ### Serveur Python prêt à l'emploi (`serve.py`)
 
@@ -193,6 +202,13 @@ autre machine.
 | `python3 serve.py --host 127.0.0.1` | Accessible seulement depuis cette machine (par défaut : tout le réseau) |
 | `python3 serve.py --dir chemin` | Sert un autre dossier |
 | `python3 serve.py --s2 /chemin/Settlers2` | Joint **vos** fichiers Settlers II (dossier ou `.zip`) : serveur privé uniquement, voir ci-dessous |
+| `python3 serve.py --no-signup` | Les joueurs ne peuvent pas créer de compte eux-mêmes (voir « Comptes joueurs ») |
+| `python3 serve.py --admin NOM` | Le joueur NOM peut ouvrir la page de statistiques `/admin` (option répétable) |
+| `python3 serve.py --add-user NOM` | Crée un compte joueur (demande le mot de passe), puis s'arrête |
+| `python3 serve.py --reset-password NOM` | Change le mot de passe d'un joueur et le déconnecte partout, puis s'arrête |
+| `python3 serve.py --accounts chemin` | Dossier des comptes et des sauvegardes (défaut : `accounts/`) |
+| `python3 serve.py --quota 500` | Espace de stockage par joueur, en Mo (défaut : 200) |
+| `python3 serve.py --no-accounts` | Pas de comptes : chaque joueur garde ses données dans son navigateur |
 
 Sous Windows, remplacez `python3` par `py`. Arrêt avec `Ctrl+C`.
 
@@ -231,6 +247,100 @@ sudo systemctl enable --now rttr     # démarre maintenant et à chaque redémar
 sudo systemctl restart rttr          # pour passer à la dernière version
 ```
 
+### Comptes joueurs
+
+Quand le site est servi par `serve.py`, la page commence par un écran de connexion :
+
+- **Se connecter** / **Créer un compte** (nom de joueur et mot de passe). Une fois connecté, le dossier
+  utilisateur du jeu (`CONFIG.INI`, `IngameOptions.ini`, `SAVE/`, `REPLAYS/`, `WORLDS/`, `PRESETS/`…) est
+  téléchargé depuis le serveur au clic sur **Jouer**. Pendant la partie, les fichiers modifiés sont renvoyés
+  au serveur toutes les 10 s, quand l'onglet passe en arrière-plan et quand le jeu se ferme. Seuls les fichiers
+  modifiés sont envoyés. Les journaux (`LOGS/`) et les captures d'écran ne sont pas gardés.
+- **Jouer sans compte** : comme avant, tout reste dans le navigateur.
+- À la **première connexion** à un compte encore vide, les réglages et sauvegardes déjà présents dans ce
+  navigateur (parties jouées sans compte) sont copiés dans le compte.
+- On reste connecté 30 jours sur un navigateur (cookie). Le lien **Se déconnecter** est sur l'écran de
+  lancement.
+- Les fichiers de Settlers II ne sont **jamais** envoyés au serveur : ils restent dans le navigateur de chaque
+  joueur.
+
+Côté serveur, tout est dans le dossier `accounts/` (à sauvegarder pour ne rien perdre) :
+
+```
+accounts/users.json        joueurs et mots de passe (hachés : PBKDF2-SHA256, sel aléatoire)
+accounts/sessions.json     sessions ouvertes (seule une empreinte du jeton est stockée)
+accounts/files/<joueur>/   réglages, sauvegardes et replays de chaque joueur
+```
+
+Sécurité :
+
+- Après 10 échecs de connexion en 10 minutes depuis une même adresse, les tentatives sont refusées.
+- Le cookie de session est `HttpOnly` et `SameSite=Strict`, et les requêtes qui modifient quelque chose
+  doivent venir de la page elle-même.
+- Les mots de passe circulent en clair en HTTP : **sur Internet, placez `serve.py` derrière un serveur HTTPS**
+  (nginx, Caddy…) qui transmet l'en-tête `X-Forwarded-Proto: https`, pour que le cookie soit marqué `Secure`.
+  En réseau local, le HTTP simple suffit.
+
+Pour un serveur réservé à vos amis, désactivez l'inscription et créez les comptes vous-même :
+
+```bash
+python3 serve.py --add-user Alice          # demande le mot de passe
+python3 serve.py --no-signup               # puis lancez le serveur sans inscription libre
+```
+
+### Statistiques du serveur (`/admin`)
+
+Lancez le serveur avec `--admin VOTRE_NOM` (un compte joueur existant), puis ouvrez
+`http://<serveur>:8080/admin`. Une fois connecté, le lien **Statistiques du serveur** apparaît aussi sur l'écran
+de lancement du jeu. Les autres joueurs n'y ont pas accès.
+
+La page s'actualise toutes les 30 s et affiche :
+
+- en résumé : joueurs inscrits, en jeu maintenant, actifs sur 24 h, temps de jeu cumulé, nombre de sauvegardes,
+  espace utilisé ;
+- pour chaque joueur : en jeu (et depuis quand) ou dernière activité, temps total passé en jeu, dernière
+  sauvegarde (carte, temps de partie, date), nombre de sauvegardes et de replays, espace utilisé ;
+- en cliquant sur un joueur : ses dates d'inscription et de connexion, **sa partie en cours** (voir ci-dessous),
+  et le détail de chaque sauvegarde et de chaque replay (carte, temps de partie, joueurs et IA, date, taille).
+
+**Partie en cours** : pour chaque participant (le joueur et les IA) : peuple, couleur, vaincu ou non, les valeurs
+de la fenêtre Statistiques du jeu (pays, habitants, bâtiments, marchandises, militaire, or, productivité, ennemis
+vaincus), et, en dépliant, les **stocks** et les **habitants** des entrepôts (comme la fenêtre Inventaire) et les
+**bâtiments** par type avec les chantiers en cours. Les noms sont dans la langue choisie dans le jeu.
+
+D'où viennent les informations :
+
+- **En jeu / temps passé en jeu** : la page du jeu prévient le serveur toutes les 30 s pendant une partie
+  (fichier `accounts/activity.json`).
+- **Partie en cours** : à chaque signal, la page lit l'état de la partie dans le moteur (fonction
+  `rttr_game_state_json`, patch `0006`) et l'envoie avec. Le serveur garde seulement le dernier état de chaque
+  joueur, en mémoire (il réapparaît dans les 30 s après un redémarrage du serveur), et l'efface quand la partie
+  s'arrête. Ces chiffres viennent du navigateur du joueur : ils suffisent pour suivre les parties, pas comme preuve
+  contre la triche. Avec un moteur compilé sans ce patch, la page ne montre simplement pas de partie en cours.
+- **Carte, temps de partie, adversaires** : lus dans l'en-tête des fichiers `.sav` et `.rpl` (format de RTTR ;
+  temps de partie = images de jeu × 50 ms, comme l'horloge du jeu). Ils correspondent à la **dernière
+  sauvegarde**. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
+- Les joueurs sans compte n'apparaissent pas.
+
+### Graphiques des parties (`/graphs`)
+
+Réservée aux mêmes administrateurs que `/admin` (lien **Graphiques des parties** en haut de `/admin`, et
+**Graphiques** à côté de chaque partie en cours). On choisit un compte et une de ses parties enregistrées :
+
+- **Comparaison des joueurs** : une courbe par participant (joueur et IA) pour chaque valeur de la fenêtre
+  Statistiques (pays, bâtiments, habitants, marchandises, puissance militaire, or, productivité, ennemis vaincus),
+  selon le temps de partie, avec le tableau des dernières valeurs ;
+- **Économie d'un joueur** (au choix parmi les participants) : un petit graphique par marchandise en stock, par
+  métier et par type de bâtiment (avec les chantiers), triés par valeur actuelle, avec un filtre par nom.
+
+Survol (ou toucher, ou flèches du clavier) : valeurs exactes à un instant. La page s'actualise toutes les 30 s.
+
+L'historique est enregistré par `serve.py` à chaque signal de la page du jeu (toutes les 30 s, rien pendant une
+pause) dans `accounts/history/<joueur>/<début>.jsonl` (une ligne par point, environ 3 Ko pour 4 joueurs). Une
+nouvelle partie commence quand la carte change ou que le temps de partie recule (autre sauvegarde). Les 10
+dernières parties de chaque joueur sont gardées ; la page reçoit au plus 360 points par partie (répartis sur toute
+la durée).
+
 ### Option : joindre vos fichiers Settlers II au site
 
 Pour un déploiement **privé** uniquement, vous pouvez joindre les fichiers de **votre** installation. La page
@@ -267,6 +377,9 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
 
 ### Moteur
 
+- **État de la partie pour le serveur** : `rttr_game_state_json()` (exportée du `.wasm`,
+  `libs/s25main/WebGameState.cpp`) renvoie en JSON la carte, le temps de jeu et, pour chaque joueur, ses
+  statistiques, l'inventaire des entrepôts et ses bâtiments. La page l'appelle entre deux images (`Module.ccall`).
 - **Drivers liés statiquement** : RTTR charge normalement ses drivers vidéo et audio comme bibliothèques
   dynamiques (`dlopen`), ce qui est impossible dans un navigateur. Ils sont liés dans l'exécutable
   (`RTTR_STATIC_DRIVERS`) et `DriverWrapper` utilise une table interne de leurs points d'entrée.
@@ -310,6 +423,14 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
 - Import du dossier Settlers II (normalisation des noms en majuscules, seuls `DATA` et `GFX` sont gardés),
   stockage persistant IndexedDB, sauvegarde automatique toutes les 15 s et à la fermeture de l'onglet.
 - Pack S2 joint optionnel (`s2/manifest.json`), installé une seule fois.
+- Comptes joueurs (avec `serve.py`) : écran de connexion, dossier utilisateur du jeu chargé depuis le compte
+  (`GET api/files`, archive `.tar.gz`) et renvoyé fichier par fichier (`PUT` / `DELETE api/files/<chemin>`).
+  Sans serveur de comptes (`api/status` absent), mode navigateur seul.
+- Page de statistiques `/admin` (servie par `serve.py` depuis `web/admin.html`, réservée aux comptes `--admin`) :
+  activité des joueurs (signal `POST api/ping` pendant les parties, avec l'état de la partie en cours) et lecture
+  des en-têtes de sauvegardes.
+- Export / import des sauvegardes en `.zip` (écrit sans compression, relu avec ou sans compression), sans
+  bibliothèque externe.
 
 ### Limitations
 
@@ -351,6 +472,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 | Page blanche ou « Échec du chargement » | La page doit être servie en HTTP, pas ouverte depuis le disque. |
 | `serve.py` : « Download failed » | Aucune release n'est encore publiée, ou le réseau bloque GitHub : compilez avec `./build.sh`, puis `python3 serve.py` (qui sert alors `dist/`). |
 | Le jeu demande les fichiers à chaque visite | Le navigateur bloque le stockage (navigation privée, données du site effacées). |
+| Bandeau « Sauvegarde en ligne impossible » en jeu | Le serveur est injoignable, la session a expiré ou l'espace du compte est plein (`--quota`). Les données restent dans la page : ne la fermez pas avant le retour du serveur. |
+| Pas d'écran de connexion | Le site n'est pas servi par `serve.py` (hébergement statique), ou `--no-accounts` est utilisé. |
 
 ---
 
@@ -358,13 +481,15 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
-serve.py               Serveur Python : télécharge la dernière version et la sert
+serve.py               Serveur Python : télécharge la dernière version, la sert, gère les comptes joueurs
 .github/workflows/     build.yml : suivi de RTTR, compilation et publication automatiques ;
                        publish.yml : remise en ligne manuelle d'une release sur GitHub Pages
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
+web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
+web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
 ```

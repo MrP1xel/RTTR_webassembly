@@ -1,0 +1,265 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 13:06:59 +0000
+Subject: [PATCH] Web build: export the state of the running game as JSON
+
+rttr_game_state_json() returns, for each player: name, nation, colour, team,
+AI or human, defeated, the current values of the statistics window, the wares
+and people in the warehouses and the buildings and construction sites by type.
+The web page sends it to serve.py for the server statistics page.
+---
+ libs/s25client/CMakeLists.txt     |   4 +-
+ libs/s25main/WebGameState.cpp     | 213 ++++++++++++++++++++++++++++++
+ libs/s25main/network/GameClient.h |   4 +
+ 3 files changed, 220 insertions(+), 1 deletion(-)
+ create mode 100644 libs/s25main/WebGameState.cpp
+
+diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
+index 2fa0721..c0aac1b 100644
+--- a/libs/s25client/CMakeLists.txt
++++ b/libs/s25client/CMakeLists.txt
+@@ -52,7 +52,9 @@ if(EMSCRIPTEN)
+         -sFORCE_FILESYSTEM=1
+         -sINVOKE_RUN=0
+         -sEXIT_RUNTIME=0
+-        "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','IDBFS']"
++        "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','IDBFS','ccall']"
++        # rttr_game_state_json: state of the running game for the web page (libs/s25main/WebGameState.cpp)
++        "-sEXPORTED_FUNCTIONS=['_main','_rttr_game_state_json']"
+         -lidbfs.js
+         --preload-file "${rttrDataBuildDir}@/rttr/${RTTR_DATADIR}/RTTR"
+         --shell-file "${RTTR_WEB_SHELL}"
+diff --git a/libs/s25main/WebGameState.cpp b/libs/s25main/WebGameState.cpp
+new file mode 100644
+index 0000000..5b05e30
+--- /dev/null
++++ b/libs/s25main/WebGameState.cpp
+@@ -0,0 +1,213 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Web build only: state of the running game as JSON, read by the web page (server statistics page).
++
++#ifdef __EMSCRIPTEN__
++
++#    include "Game.h"
++#    include "GamePlayer.h"
++#    include "network/GameClient.h"
++#    include "world/GameWorld.h"
++#    include "gameTypes/BuildingCount.h"
++#    include "gameTypes/StatisticTypes.h"
++#    include "gameData/BuildingConsts.h"
++#    include "gameData/GoodConsts.h"
++#    include "gameData/JobConsts.h"
++#    include "helpers/EnumRange.h"
++#    include <mygettext/mygettext.h>
++#    include <emscripten.h>
++#    include <array>
++#    include <cstdio>
++#    include <string>
++
++namespace {
++
++void appendString(std::string& out, const std::string& s)
++{
++    out += '"';
++    for(const char c : s)
++    {
++        switch(c)
++        {
++            case '"': out += "\\\""; break;
++            case '\\': out += "\\\\"; break;
++            case '\n': out += "\\n"; break;
++            case '\r': out += "\\r"; break;
++            case '\t': out += "\\t"; break;
++            default:
++                if(static_cast<unsigned char>(c) < 0x20)
++                {
++                    char buf[8];
++                    std::snprintf(buf, sizeof(buf), "\\u%04x", static_cast<unsigned char>(c));
++                    out += buf;
++                } else
++                    out += c;
++        }
++    }
++    out += '"';
++}
++
++void appendKey(std::string& out, const char* key)
++{
++    out += '"';
++    out += key;
++    out += "\":";
++}
++
++/// A list of [name, count] pairs, without the empty entries
++template<typename T_Enum, typename T_Names, typename T_Count>
++void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
++{
++    out += '[';
++    bool first = true;
++    for(const auto i : helpers::enumRange<T_Enum>())
++    {
++        const unsigned n = count(i);
++        const std::string name = names[i];
++        if(!n || name.empty())
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += '[';
++        appendString(out, _(name));
++        out += ',' + std::to_string(n) + ']';
++    }
++    out += ']';
++}
++
++const char* nationKey(Nation nation)
++{
++    switch(nation)
++    {
++        case Nation::Africans: return "africans";
++        case Nation::Japanese: return "japanese";
++        case Nation::Romans: return "romans";
++        case Nation::Vikings: return "vikings";
++        case Nation::Babylonians: return "babylonians";
++    }
++    return "";
++}
++
++std::string buildState()
++{
++    std::string out;
++    const GameClient& client = GAMECLIENT;
++    const std::shared_ptr<const Game> game = client.getGameForWeb();
++    if(client.getState() != ClientState::Game || !game)
++        return "null";
++    const GameWorld& world = game->world_;
++
++    out.reserve(16384);
++    out += '{';
++    appendKey(out, "map");
++    appendString(out, client.getMapTitle());
++    out += ',';
++    appendKey(out, "gf");
++    out += std::to_string(client.getGFNumber());
++    out += ',';
++    appendKey(out, "replay");
++    out += client.isReplayModeOn() ? "true" : "false";
++    out += ',';
++    appendKey(out, "localPlayer");
++    out += std::to_string(client.getPlayerId());
++    out += ',';
++    appendKey(out, "players");
++    out += '[';
++    bool firstPlayer = true;
++    for(unsigned id = 0; id < world.getNumPlayers(); ++id)
++    {
++        const GamePlayer& player = world.getPlayer(id);
++        if(!player.isUsed())
++            continue;
++        if(!firstPlayer)
++            out += ',';
++        firstPlayer = false;
++
++        out += '{';
++        appendKey(out, "id");
++        out += std::to_string(id) + ',';
++        appendKey(out, "name");
++        appendString(out, player.name);
++        out += ',';
++        appendKey(out, "ai");
++        out += player.isHuman() ? "false" : "true";
++        out += ',';
++        appendKey(out, "defeated");
++        out += player.isDefeated() ? "true" : "false";
++        out += ',';
++        appendKey(out, "nation");
++        appendString(out, nationKey(player.nation));
++        out += ',';
++        appendKey(out, "team");
++        out += std::to_string(static_cast<unsigned>(player.team)) + ',';
++        appendKey(out, "color");
++        char color[12];
++        std::snprintf(color, sizeof(color), "\"#%06x\"", player.color & 0xFFFFFF);
++        out += color;
++        out += ',';
++
++        // Current values of the statistics window (updated by the game every few seconds)
++        appendKey(out, "stats");
++        out += '{';
++        static constexpr std::array<std::pair<StatisticType, const char*>, 8> statNames{{
++          {StatisticType::Country, "country"},
++          {StatisticType::Buildings, "buildings"},
++          {StatisticType::Inhabitants, "inhabitants"},
++          {StatisticType::Merchandise, "merchandise"},
++          {StatisticType::Military, "military"},
++          {StatisticType::Gold, "gold"},
++          {StatisticType::Productivity, "productivity"},
++          {StatisticType::Vanquished, "vanquished"},
++        }};
++        for(unsigned i = 0; i < statNames.size(); ++i)
++        {
++            if(i)
++                out += ',';
++            appendKey(out, statNames[i].second);
++            out += std::to_string(player.getStatisticCurrentValue(statNames[i].first));
++        }
++        out += "},";
++
++        // Wares and people in the warehouses (inventory window)
++        const Inventory& inventory = player.getInventory();
++        appendKey(out, "goods");
++        appendCounts<GoodType>(out, WARE_NAMES, [&](GoodType g) { return inventory[g]; });
++        out += ',';
++        appendKey(out, "people");
++        appendCounts<Job>(out, JOB_NAMES, [&](Job j) { return inventory[j]; });
++        out += ',';
++
++        // Buildings and construction sites by type (buildings window)
++        const BuildingCount buildings = player.getBuildingRegister().getBuildingNums();
++        appendKey(out, "buildings");
++        appendCounts<BuildingType>(out, BUILDING_NAMES, [&](BuildingType b) { return buildings.buildings[b]; });
++        out += ',';
++        appendKey(out, "sites");
++        appendCounts<BuildingType>(out, BUILDING_NAMES, [&](BuildingType b) { return buildings.buildingSites[b]; });
++        out += '}';
++    }
++    out += "]}";
++    return out;
++}
++
++} // namespace
++
++/// Called by the web page (Module.ccall): JSON of the running game, or "null" outside a game.
++/// The string stays valid until the next call.
++extern "C" EMSCRIPTEN_KEEPALIVE const char* rttr_game_state_json()
++{
++    static std::string result;
++    try
++    {
++        result = buildState();
++    } catch(const std::exception&)
++    {
++        result = "null";
++    }
++    return result.c_str();
++}
++
++#endif
+diff --git a/libs/s25main/network/GameClient.h b/libs/s25main/network/GameClient.h
+index ee290d2..56ca760 100644
+--- a/libs/s25main/network/GameClient.h
++++ b/libs/s25main/network/GameClient.h
+@@ -103,6 +103,10 @@ public:
+     void exitGame();
+ 
+     ClientState getState() const { return state; }
++#ifdef __EMSCRIPTEN__
++    /// Web build: the running game, read by the web page (WebGameState.cpp)
++    std::shared_ptr<const Game> getGameForWeb() const { return game; }
++#endif
+     Replay* getReplay();
+     std::shared_ptr<const NWFInfo> getNWFInfo() const;
+     std::shared_ptr<GameLobby> getGameLobby();
