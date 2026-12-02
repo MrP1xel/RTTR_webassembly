@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 2 décembre 2026 — bâtiments inoccupés, pas de conseils sur la pierre sans pierre
+
+- Nouvelle carte **Bâtiments inoccupés** (tableau de bord) : pour chaque bâtiment sans ouvrier, la raison et la
+  correction. Le plus souvent il manque l'outil du métier : la page dit lequel et le réglage à faire, par exemple
+  « Fenêtre Outils › Pioche : 2 → 10, et commandez-en 1 ». Elle signale aussi un atelier sans fer ou sans planches,
+  un atelier à construire, le manque d'assistants, ou un ouvrier qui ne peut pas venir (route).
+- **Pas de pierre sur la partie explorée** (ni rochers, ni granite trouvé par un géologue) : plus de conseils,
+  d'alertes ni de chaîne de production sur la pierre.
+- Le nom de la fenêtre du jeu est maintenant écrit comme dans le jeu : « Distribution des ressources ».
+
 ## 2 décembre 2026 — icônes d'onglet
 
 - Chaque page a son **icône dans l'onglet** du navigateur : le jeu (une maison), le tableau de bord (des barres),
@@ -22,9 +32,9 @@ La plus récente est en haut.
 
 - **Pourquoi ça ne produit pas** (tableau de bord) : pour chaque bâtiment peu productif, la cause exacte. Par exemple, la
   porcherie ne reçoit pas d'eau alors qu'il y en a en stock, une matière absente des entrepôts, des routes trop
-  longues, des arbres ou un filon épuisés. Avec le réglage à faire, par exemple « Distribution des marchandises ›
+  longues, des arbres ou un filon épuisés. Avec le réglage à faire, par exemple « Distribution des ressources ›
   Eau › Porcherie : 2 → 6 ».
-- **Distribution des marchandises idéale** (tableau de bord) : pour chaque onglet de la fenêtre du jeu, vos réglages,
+- **Distribution des ressources idéale** (tableau de bord) : pour chaque onglet de la fenêtre du jeu, vos réglages,
   la valeur idéale à cet instant et l'écart. Les écarts importants remontent dans les priorités.
 - **Écran de lancement** : la version de RTTR et des patchs est affichée tout en haut, avec ce journal des
   nouveautés (bouton « Nouveautés »).

@@ -182,19 +182,27 @@ Côté joueur :
   - **Chaînes de production** (bois, pierre, nourriture, pain, viande, fer, outils, armée, or, et les chaînes
     optionnelles en place) : chaque bâtiment en vert (en place), orange (en construction, sans ouvrier, arrêté,
     peu productif) ou rouge (manquant), avec « Il manque : … » ;
+  - **Bâtiments inoccupés** : pour chaque bâtiment de production sans ouvrier, la raison et la correction. Un
+    nouvel ouvrier, c'est un assistant et l'outil de son métier : s'il manque l'outil, la page dit lequel et le
+    réglage à faire dans la fenêtre Outils du jeu (« Fenêtre Outils › Pioche : 2 → 10, et commandez-en 1 »), ou
+    qu'il faut construire l'atelier, ou lui fournir du fer ou des planches. Elle signale aussi le manque
+    d'assistants, et l'ouvrier disponible qui ne peut pas venir (route coupée) ;
   - **Pourquoi ça ne produit pas** : pour chaque type de bâtiment peu productif, la cause : matière absente des
     entrepôts (et qui la produit), matière en stock mais **pas assez distribuée** à ce bâtiment (par exemple « la
     porcherie reçoit trop peu d'eau »), transport trop lent, ou ressource naturelle épuisée (arbres, filon, poissons,
     gibier, terrain). Quand c'est la distribution, le réglage à faire est indiqué :
-    « Distribution des marchandises › Eau › Porcherie : 2 → 10 » ;
+    « Distribution des ressources › Eau › Porcherie : 2 → 10 » ;
   - **Mines épuisées** : nombre de mines détruites automatiquement dans la partie (voir ci-dessous), par type à
     côté des mines en service, et les dernières avec leur position et le moment de la partie. Le compte est gardé
     dans le navigateur, par partie ;
-  - **Distribution des marchandises** : pour chaque onglet de la fenêtre du jeu (Nourriture, Céréales, Fer, Charbon,
+  - **Distribution des ressources** : pour chaque onglet de la fenêtre du jeu (Nourriture, Céréales, Fer, Charbon,
     Bois, Planches, Eau, Cochons), vos réglages actuels, la **distribution idéale à cet instant** et l'écart. L'idéal
     est calculé à partir des bâtiments en activité qui consomment la marchandise, de ceux qui en manquent et du stock
     de ce qu'ils produisent (un produit déjà abondant passe après) ; les écarts de 2 ou plus remontent dans les
     priorités ;
+  - **Pierre** : quand la partie explorée de la carte n'a aucune pierre (ni rochers, ni granite signalé par un
+    géologue) et que vous n'avez ni carrière ni mine de granite, la page ne donne aucun conseil, alerte ou chaîne
+    sur la pierre ;
   - **Stocks** par catégorie avec leur évolution, et **graphiques** sur 15 min, 1 h, 4 h ou toute la partie.
   L'historique des graphiques est gardé dans le navigateur : il survit à un rechargement de la page.
 - **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
@@ -472,7 +480,9 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   production, le nombre de bâtiments, occupés, arrêtés et leur productivité moyenne, combien sont à court de
   matières et, pour chaque matière consommée, la quantité en attente et le nombre de bâtiments qui n'en ont plus.
   Pour le joueur local, il exporte aussi la distribution des marchandises appliquée (onglet, bâtiment, valeur 0–10,
-  via `GamePlayer::fillVisualSettings`). La page de jeu le lit toutes
+  via `GamePlayer::fillVisualSettings`). Le patch 0011 y ajoute les réglages de la fenêtre Outils (priorité et
+  commandes de chaque outil) et la pierre connue du joueur : rochers et panneaux « granite » des géologues sur la
+  partie explorée de la carte. La page de jeu le lit toutes
   les 3 s et l'envoie à `stats.html` par un `BroadcastChannel` (même navigateur), avec un point d'historique
   toutes les 20 s de jeu (rien pendant les pauses), conservé dans `localStorage`. L'analyse (chaînes, alertes,
   priorités) suit la table des bâtiments de RTTR : ouvrier, outil, marchandises consommées et produites.

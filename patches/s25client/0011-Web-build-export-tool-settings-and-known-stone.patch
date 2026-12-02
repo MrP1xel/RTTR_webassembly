@@ -1,0 +1,76 @@
+From 3b505e0a1533f0f7df7fd0dfada6eee793ce0e8a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 15:45:20 +0000
+Subject: [PATCH] Web build: export tool settings and the stone known to the
+ player
+
+For the player's dashboard (local player only): priorities and orders of the Tools window, whether
+tools can be ordered, and the granite piles and granite signs in the explored area.
+---
+ libs/s25main/WebGameState.cpp | 43 +++++++++++++++++++++++++++++++++++
+ 1 file changed, 43 insertions(+)
+
+diff --git a/libs/s25main/WebGameState.cpp b/libs/s25main/WebGameState.cpp
+index 196569d..9a789b2 100644
+--- a/libs/s25main/WebGameState.cpp
++++ b/libs/s25main/WebGameState.cpp
+@@ -19,6 +19,12 @@
+ #    include "gameTypes/SettingsTypes.h"
+ #    include "gameTypes/VisualSettings.h"
+ #    include "gameData/GoodConsts.h"
++#    include "gameData/ToolConsts.h"
++#    include "addons/const_addons.h"
++#    include "nodeObjs/noGranite.h"
++#    include "nodeObjs/noSign.h"
++#    include "RttrForeachPt.h"
++#    include "GlobalGameSettings.h"
+ #    include "gameData/JobConsts.h"
+ #    include "helpers/EnumRange.h"
+ #    include <mygettext/mygettext.h>
+@@ -304,6 +310,43 @@ std::string buildState()
+                 out += ',' + std::to_string(settings.distribution[i]) + ']';
+             }
+             out += ']';
++
++            // Tools window: [[tool, priority 0-10, ordered]] and whether tools can be ordered (addon)
++            out += ',';
++            appendKey(out, "tools");
++            out += '[';
++            bool firstTool = true;
++            for(const auto tool : helpers::enumRange<Tool>())
++            {
++                if(!firstTool)
++                    out += ',';
++                firstTool = false;
++                out += '[';
++                appendString(out, WARE_NAMES[TOOL_TO_GOOD[tool]]);
++                out += ',' + std::to_string(settings.tools_settings[tool]) + ','
++                       + std::to_string(player.getToolsOrderedVisual(tool)) + ']';
++            }
++            out += "],";
++            appendKey(out, "toolOrdering");
++            out += world.getGGS().isEnabled(AddonId::TOOL_ORDERING) ? "true" : "false";
++
++            // Stone the player knows of: granite piles in the explored area, granite signs of geologists
++            unsigned granitePiles = 0, graniteSigns = 0;
++            RTTR_FOREACH_PT(MapPoint, world.getSize())
++            {
++                if(world.getNode(pt).fow[id].visibility == Visibility::Invisible)
++                    continue;
++                if(world.getSpecObj<noGranite>(pt))
++                    ++granitePiles;
++                else if(const auto* sign = world.getSpecObj<noSign>(pt))
++                {
++                    if(sign->getResource().has(ResourceType::Granite))
++                        ++graniteSigns;
++                }
++            }
++            out += ',';
++            appendKey(out, "knownStone");
++            out += "{\"piles\":" + std::to_string(granitePiles) + ",\"signs\":" + std::to_string(graniteSigns) + '}';
+         }
+         out += '}';
+     }
+-- 
+2.43.0
+

@@ -130,6 +130,10 @@ td.spark svg{display:block;width:64px;height:18px}
         <div class="alerts" id="alerts"></div>
       </section>
       <section class="card">
+        <h2>Bâtiments inoccupés</h2>
+        <div id="idle"></div>
+      </section>
+      <section class="card">
         <h2>Pourquoi ça ne produit pas</h2>
         <div id="why"></div>
       </section>
@@ -149,8 +153,8 @@ td.spark svg{display:block;width:64px;height:18px}
   </div>
 
   <section class="card distcard" id="distBlock" hidden>
-    <h2>Distribution des marchandises <small>idéale maintenant, comparée à vos réglages</small></h2>
-    <p class="note">Valeurs de la fenêtre « Distribution des marchandises » du jeu (0 à 10). L'idéal tient compte des bâtiments
+    <h2>Distribution des ressources <small>idéale maintenant, comparée à vos réglages</small></h2>
+    <p class="note">Valeurs de la fenêtre « Distribution des ressources » du jeu (0 à 10). L'idéal tient compte des bâtiments
       en activité, de ceux qui manquent de la marchandise et des stocks de ce qu'ils produisent. Il change au fil de la partie.</p>
     <div class="dists" id="dist"></div>
   </section>
@@ -200,6 +204,12 @@ td.spark svg{display:block;width:64px;height:18px}
   const FEMININE = new Set(['Sawmill', 'Quarry', 'Granite mine', 'Coal mine', 'Iron mine', 'Gold mine', 'Fishery', 'Farm', 'Pig farm', 'Slaughterhouse',
     'Brewery', 'Iron smelter', 'Armory', 'Charburner', 'Winery', 'Tannery', 'Leatherworks']);
   const de = name => (/^[aeiouyhéèêàâîôû]/i.test(name) ? 'd\'' : 'de ') + name;  // "d'eau", "de céréales"
+  // One tool, as in the game's Tools window
+  const TOOL_ONE = {Tongs: 'Tenailles', Hammer: 'Marteau', Axe: 'Hache', Saw: 'Scie', 'Pick-axe': 'Pioche', Shovel: 'Pelle',
+    Crucible: 'Creuset', 'Rod and line': 'Canne à pêche', Scythe: 'Faux', Cleaver: 'Hachoir', 'Rolling pin': 'Rouleau à pâtisserie', Bow: 'Arc'};
+  const TOOL_FEM = new Set(['Tongs', 'Axe', 'Saw', 'Pick-axe', 'Shovel', 'Rod and line', 'Scythe']);
+  const oneTool = (k, article) => (article ? (TOOL_FEM.has(k) ? (k === 'Tongs' ? 'des ' : 'une ') : 'un ') : '') + (article ? TOOL_ONE[k].toLowerCase() : TOOL_ONE[k]);
+  const jobOne = job => fr(job).toLowerCase().replace(/s( |$)/g, '$1').trim();   // "Tailleurs de pierre" -> "tailleur de pierre"
   const withArticle = key => (FEMININE.has(key) ? 'une ' : 'un ') + fr(key);
   const list = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' ou ' + n[n.length - 1]; };
   const andList = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' et ' + n[n.length - 1]; };
@@ -397,6 +407,10 @@ td.spark svg{display:block;width:64px;height:18px}
     const present = k => (prod[k] && prod[k].n) || 0;
     const building = k => present(k) + (sites[k] || 0);   // built or under construction
     const anySites = Object.values(sites).reduce((a, b) => a + b, 0);
+    // No stone in the explored area (no rocks, no granite found by a geologist) and no quarry or granite mine:
+    // nothing to advise about stone (older engines don't send knownStone: stone is then treated as available)
+    const ks = me.knownStone;
+    const noStone = !!ks && !ks.piles && !ks.signs && !building('Quarry') && !building('Granite mine');
     const prio = [], alerts = [];
     const addPrio = (sev, title, reason, order = 50) => {
       const known = prio.find(p => p.title === title);
@@ -408,10 +422,10 @@ td.spark svg{display:block;width:64px;height:18px}
     // Construction basics
     if (!building('Woodcutter')) addPrio('crit', 'Construire un ' + fr('Woodcutter'), 'Aucun bûcheron : plus de bois pour faire des planches.', 0);
     if (!building('Sawmill')) addPrio('crit', 'Construire une ' + fr('Sawmill'), 'Aucune scierie : plus de planches pour construire.', 1);
-    if (!building('Quarry') && !building('Granite mine')) addPrio('high', 'Construire une ' + fr('Quarry'), 'Aucune source de pierres.', 2);
+    if (!noStone && !building('Quarry') && !building('Granite mine')) addPrio('high', 'Construire une ' + fr('Quarry'), 'Aucune source de pierres.', 2);
     if (present('Woodcutter') && !building('Forester')) addPrio('med', 'Construire un ' + fr('Forester'), 'Les bûcherons finiront par manquer d\'arbres.', 3);
     if (anySites && (stock.Boards || 0) < 4) addPrio('crit', 'Produire des ' + fr('Boards').toLowerCase(), (stock.Boards || 0) + ' planche(s) en stock pour ' + anySites + ' chantier(s).', 0);
-    if (anySites && (stock.Stones || 0) < 4) addPrio('high', 'Produire des ' + fr('Stones').toLowerCase(), (stock.Stones || 0) + ' pierre(s) en stock pour ' + anySites + ' chantier(s).', 2);
+    if (!noStone && anySites && (stock.Stones || 0) < 4) addPrio('high', 'Produire des ' + fr('Stones').toLowerCase(), (stock.Stones || 0) + ' pierre(s) en stock pour ' + anySites + ' chantier(s).', 2);
 
     // Every present building: inputs, worker, production state
     for (const [k, b] of Object.entries(B)) {
@@ -429,21 +443,64 @@ td.spark svg{display:block;width:64px;height:18px}
           addPrio('med', 'Terminer : ' + list(producers.filter(p => building(p))), fr(k) + ' attend ' + list(need).toLowerCase() + '.', 20);
         }
       }
-      if (n && prod[k].w < n) {
-        const missing = n - prod[k].w;
-        const job = b.job, tool = b.tool;
-        const helpers = people.Helper || 0;
-        if (!(people[job] > 0)) {
-          if (tool && !(stock[tool] > 0)) {
-            if (!building('Metalworks')) addPrio('high', 'Construire un ' + fr('Metalworks'), missing + ' ' + fr(k) + ' sans ouvrier : il faut des ' + fr(tool).toLowerCase() + '.', 12);
-            else addPrio('high', 'Produire des ' + fr(tool).toLowerCase(), missing + ' ' + fr(k) + ' sans ouvrier (' + fr(job).toLowerCase() + ').', 12);
-          } else if (!helpers) {
-            addPrio('med', 'Manque d\'assistants', missing + ' ' + fr(k) + ' sans ouvrier : aucun assistant libre (ils naissent au QG avec le temps).', 25);
-          }
-        }
-      }
       if (n && prod[k].s >= n && n > 0) addPrio('tip', 'Production arrêtée : ' + fr(k), 'Réactivez-la dans la fenêtre du bâtiment si vous en avez besoin.', 60);
     }
+
+    // ---- Buildings without worker: why, and what to do (usually: make the right tool)
+    // A new worker = a helper + the job's tool, taken in a warehouse. Tools are made by the metalworks, which picks
+    // the tool to make from the priorities of the Tools window (and from the orders, with the tool ordering addon)
+    const tools = {};
+    for (const [g, p, o] of me.tools || []) tools[g] = {p, o};
+    const idle = [];
+    const toolNeed = {};   // tool -> number of buildings waiting for it
+    for (const [k, b] of Object.entries(B)) {
+      const n = present(k);
+      if (!n || !prod[k] || prod[k].w >= n) continue;
+      const missing = n - prod[k].w, job = b.job, tool = b.tool;
+      const helpers = people.Helper || 0, workers = people[job] || 0, toolStock = tool ? stock[tool] || 0 : 0;
+      const reasons = [];
+      let sev = 'med';
+      if (workers > 0) {
+        reasons.push({text: workers + ' ' + fr(job).toLowerCase() + ' attend(ent) dans les entrepôts sans pouvoir venir.',
+          fix: 'Reliez le bâtiment par une route à un entrepôt (ou vérifiez que la route n\'est pas coupée).'});
+      } else if (tool && toolStock < missing) {
+        sev = 'high';
+        toolNeed[tool] = (toolNeed[tool] || 0) + missing - toolStock;
+        const what = 'Chaque ' + jobOne(job) + ' demande ' + oneTool(tool, true) + ' : ' +
+          (toolStock ? 'seulement ' + toolStock + ' en stock.' : 'aucune en stock.'.replace('aucune', TOOL_FEM.has(tool) ? 'aucune' : 'aucun'));
+        if (!building('Metalworks')) {
+          reasons.push({text: what, fix: 'Construisez ' + withArticle('Metalworks') + ' : il fabrique les outils avec du fer et des planches.'});
+        } else if (!present('Metalworks')) {
+          reasons.push({text: what, fix: 'Terminez ' + withArticle('Metalworks').replace(/^un /, 'l\'') + ' (en construction).'});
+        } else {
+          const t = tools[tool];
+          let fix = 'Fenêtre Outils › ' + oneTool(tool) + ' : ' + (t ? t.p + ' → 10' : 'au maximum (10)');
+          if (me.toolOrdering && (!t || t.o < missing - toolStock)) fix += ', et commandez-en ' + (missing - toolStock);
+          if (t && t.o >= missing - toolStock) fix = fr(tool) + ' déjà commandé(e)s (' + t.o + ') : l\'atelier les fabrique.';
+          const mw = prod.Metalworks;
+          if (mw && mw.lack) {
+            const lacking = (mw.inputs || []).filter(i => !i.total).map(i => i.g);
+            const some = {Iron: 'du fer', Boards: 'des planches'};
+            const mat = lacking.length ? lacking.map(g => some[g] || fr(g).toLowerCase()).join(' et ') : 'des matières';
+            reasons.push({text: what + ' L\'atelier n\'a plus ' + mat.replace(/^du /, 'de ').replace(/^des /, 'de ') + '.', fix: fix + ' ; il faut aussi lui fournir ' + mat + ' (sinon il ne fabrique rien)'});
+          } else reasons.push({text: what, fix});
+        }
+        if (!helpers) reasons.push({text: 'Aucun assistant libre non plus.', fix: 'De nouveaux assistants arrivent avec le temps dans les entrepôts.'});
+      } else if (!helpers) {
+        reasons.push({text: 'Aucun assistant libre pour devenir ' + fr(job).toLowerCase() + (tool ? ' (' + toolStock + ' ' + fr(tool).toLowerCase() + ' en stock)' : '') + '.',
+          fix: 'Patientez : de nouveaux assistants arrivent régulièrement dans les entrepôts. Évitez d\'ouvrir d\'autres bâtiments en attendant.'});
+      } else {
+        sev = 'tip';
+        reasons.push({text: (tool ? 'Outil et assistant disponibles' : 'Assistant disponible') + ' : l\'ouvrier est en route.',
+          fix: 'S\'il n\'arrive pas, vérifiez la route entre le bâtiment et l\'entrepôt.'});
+      }
+      idle.push({k, n, missing, job, sev, reasons});
+      const main = reasons[0];
+      addPrio(sev === 'tip' ? 'tip' : sev, tool && toolStock < missing && building('Metalworks') ? 'Fabriquer : ' + oneTool(tool) :
+        tool && toolStock < missing ? 'Construire ' + withArticle('Metalworks') : 'Ouvrier manquant : ' + fr(k),
+        missing + ' ' + fr(k) + ' sans ouvrier — ' + main.fix, sev === 'high' ? 12 : 25);
+    }
+    idle.sort((x, y) => SEV[x.sev] - SEV[y.sev] || y.missing - x.missing);
 
     // Intermediate goods made but used by nobody: build the next link of the chain
     const minesHungry = ['Granite mine', 'Coal mine', 'Iron mine', 'Gold mine'].some(present) && FOOD.reduce((a, g) => a + (stock[g] || 0), 0) < 6;
@@ -468,7 +525,8 @@ td.spark svg{display:block;width:64px;height:18px}
     // ---- Low stocks: only goods that a present building consumes, or the construction materials
     const consumers = {};
     for (const [k, b] of Object.entries(B)) if (present(k)) for (const need of b.in || []) for (const g of need) (consumers[g] = consumers[g] || []).push(k);
-    const checks = [['Boards', 10, anySites || 1], ['Stones', 8, anySites || 1]];
+    const checks = [['Boards', 10, anySites || 1]];
+    if (!noStone) checks.push(['Stones', 8, anySites || 1]);
     for (const g of Object.keys(consumers)) if (!['Boards', 'Stones'].includes(g)) checks.push([g, 4 + 2 * new Set(consumers[g]).size, 1]);
     const foodTotal = FOOD.reduce((a, g) => a + (stock[g] || 0), 0);
     const minesFed = ['Granite mine', 'Coal mine', 'Iron mine', 'Gold mine'].filter(present);
@@ -531,7 +589,7 @@ td.spark svg{display:block;width:64px;height:18px}
           const r = tab && ideal(tab, k);
           if (r && r.ideal - r.cur >= 2) {
             reasons.push({text: 'Reçoit trop peu ' + de(name) + ' (' + who + ' à vide, ' + inStock + ' en stock).',
-              fix: 'Distribution des marchandises › ' + DIST_TABS[tab] + ' › ' + fr(k) + ' : ' + r.cur + ' → ' + r.ideal});
+              fix: 'Distribution des ressources › ' + DIST_TABS[tab] + ' › ' + fr(k) + ' : ' + r.cur + ' → ' + r.ideal});
             sev = gr.empty / p.n >= 0.5 ? 'high' : sev === 'high' ? sev : 'med';
             addPrio(gr.empty / p.n >= 0.5 ? 'high' : 'med', 'Distribution : ' + DIST_TABS[tab] + ' › ' + fr(k) + ' sur ' + r.ideal,
               fr(k) + ' manque ' + de(name) + ' alors qu\'il y en a ' + inStock + ' en stock (réglage actuel : ' + r.cur + ').', 11);
@@ -560,7 +618,7 @@ td.spark svg{display:block;width:64px;height:18px}
 
     alerts.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.have - b.have);
     prio.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.order - b.order);
-    return {prio, alerts, stock, people, prod, sites, why, distribution};
+    return {prio, alerts, stock, people, prod, sites, why, distribution, idle, noStone};
   }
 
   // Ideal distribution for the current state: each consumer gets a share of its tab in proportion to its demand =
@@ -668,6 +726,23 @@ td.spark svg{display:block;width:64px;height:18px}
     }
   }
 
+  function renderIdle(a) {
+    const box = $('idle'); box.replaceChildren(); box.className = 'why';
+    if (!a.idle.length) { box.append(el('div', 'ok-msg', 'Tous les bâtiments de production ont leur ouvrier.')); return; }
+    for (const w of a.idle.slice(0, 8)) {
+      const b = el('div', 'b sev-' + w.sev);
+      b.append(el('div', null, fr(w.k) + ' — ' + w.missing + (w.n > 1 ? ' sur ' + w.n : '') + ' sans ouvrier (' + jobOne(w.job) + ')'));
+      const ul = el('ul');
+      for (const r of w.reasons) {
+        const li = el('li', null, r.text);
+        if (r.fix) li.append(el('br'), el('span', 'fix', '→ ' + r.fix));
+        ul.append(li);
+      }
+      b.append(ul);
+      box.append(b);
+    }
+  }
+
   function renderDistribution(a) {
     const box = $('dist'); box.replaceChildren();
     if (!a.distribution.length) { $('distBlock').hidden = true; return; }
@@ -714,6 +789,7 @@ td.spark svg{display:block;width:64px;height:18px}
     const has = k => (a.prod[k] && a.prod[k].n) || a.sites[k];
     for (const c of CHAINS) {
       if (!c.core && !(c.showIf || []).some(has)) continue;
+      if (a.noStone && c.name === 'Pierre') continue;
       const row = el('div', 'chain');
       const missing = [], watch = [];
       const steps = el('div', 'steps');
@@ -869,7 +945,7 @@ td.spark svg{display:block;width:64px;height:18px}
     $('whoText').append(name, ' — ' + (game.map || 'carte inconnue'));
     renderKpis();
     const a = analyse();
-    renderPrio(a); renderAlerts(a); renderWhy(a); renderMines(a); renderChains(a); renderStocks(a); renderDistribution(a); renderCharts();
+    renderPrio(a); renderAlerts(a); renderIdle(a); renderWhy(a); renderMines(a); renderChains(a); renderStocks(a); renderDistribution(a); renderCharts();
   }
 
   function setLive() {
