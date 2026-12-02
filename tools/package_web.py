@@ -59,6 +59,8 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     for page in ('index.html', 'stats.html'):  # stats.html: dashboard of the running game (second screen)
         shutil.copy(os.path.join(HERE, '..', 'web', page), os.path.join(args.out, page))
+    # Shown by the launcher ("Nouveautés" button)
+    shutil.copy(os.path.join(HERE, '..', 'CHANGELOG.md'), os.path.join(args.out, 'CHANGELOG.md'))
     for f in ('s25client.js', 's25client.wasm'):
         shutil.copy(os.path.join(args.bin, f), os.path.join(args.out, f))
 

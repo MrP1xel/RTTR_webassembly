@@ -79,6 +79,18 @@ td.spark svg{display:block;width:64px;height:18px}
 .fig svg{position:absolute;inset:0;width:100%;height:100%}
 .fig text{fill:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:var(--panel);stroke-width:4px}
 .empty{color:var(--muted);font-size:14px}
+.why{display:grid;gap:8px}
+.why .b{padding:7px 9px;border-radius:6px;background:var(--panel2);border-left:3px solid var(--sev)}
+.why .b > div:first-child{font-weight:600}
+.why ul{margin:3px 0 0;padding-left:18px;font-size:13.5px;color:var(--muted)}
+.why li{margin-top:2px}
+.fix{color:var(--gold);font-weight:600}
+.distcard{margin-top:12px}
+.note{margin:0 0 10px;font-size:13px;color:var(--muted)}
+.dists{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr))}
+.dists h3{margin:0 0 2px;font-size:14px}
+.dists td.off{color:#776a55}
+.gap-big{color:var(--bad);font-weight:700}.gap-mid{color:var(--warn);font-weight:600}.gap-ok{color:var(--ok)}
 .waiting{background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:18px;margin-bottom:12px}
 .waiting b{color:var(--ink)}
 .ok-msg{color:var(--ok);font-size:14px}
@@ -110,6 +122,10 @@ td.spark svg{display:block;width:64px;height:18px}
         <h2>Alertes de stock <small id="alertsNote"></small></h2>
         <div class="alerts" id="alerts"></div>
       </section>
+      <section class="card">
+        <h2>Pourquoi ça ne produit pas</h2>
+        <div id="why"></div>
+      </section>
     </div>
     <section class="card">
       <h2>Chaînes de production</h2>
@@ -120,6 +136,13 @@ td.spark svg{display:block;width:64px;height:18px}
       <div id="stocks"></div>
     </section>
   </div>
+
+  <section class="card distcard" id="distBlock" hidden>
+    <h2>Distribution des marchandises <small>idéale maintenant, comparée à vos réglages</small></h2>
+    <p class="note">Valeurs de la fenêtre « Distribution des marchandises » du jeu (0 à 10). L'idéal tient compte des bâtiments
+      en activité, de ceux qui manquent de la marchandise et des stocks de ce qu'ils produisent. Il change au fil de la partie.</p>
+    <div class="dists" id="dist"></div>
+  </section>
 
   <div id="chartsBlock" hidden>
     <div class="charttop">
@@ -158,13 +181,14 @@ td.spark svg{display:block;width:64px;height:18px}
     Helper: 'Assistants', Woodchopper: 'Bûcherons', 'Tree planter': 'Sylviculteurs', Carpenter: 'Menuisiers', Stonemason: 'Tailleurs de pierre',
     Fisher: 'Pêcheurs', Huntsman: 'Chasseurs', Farmer: 'Paysans', Miller: 'Meuniers', Baker: 'Boulangers', 'Pig breeder': 'Éleveurs de porcs',
     Butcher: 'Bouchers', Miner: 'Mineurs', Brewer: 'Brasseurs', 'Iron founder': 'Fondeurs', Minter: 'Monnayeurs', Metalworker: 'Ferronniers',
-    Armorer: 'Forgerons', 'Donkey breeder': 'Muletiers', Shipwright: 'Charpentiers de marine', Charburner: 'Charbonniers',
-    Winegrower: 'Viticulteurs', Vintner: 'Vignerons', 'Temple Servant': 'Serviteurs du temple', Skinner_: 'Dépeceurs', Tanner: 'Tanneurs',
-    Leatherworker: 'Maroquiniers', Private: 'Soldats', 'Private first class': 'Caporaux', Sergeant: 'Sergents', Officer: 'Officiers', General: 'Généraux'
+    Armorer: 'Forgerons', 'Donkey breeder': 'Muletiers', Shipwright: 'Charpentiers de marine',
+    Winegrower: 'Viticulteurs', Vintner: 'Vignerons', 'Temple Servant': 'Serviteurs du temple', Tanner: 'Tanneurs',
+    Headquarters: 'Chantiers (construction)', Leatherworker: 'Maroquiniers', Private: 'Soldats', 'Private first class': 'Caporaux', Sergeant: 'Sergents', Officer: 'Officiers', General: 'Généraux'
   };
   const fr = key => FR[key] || key;
   const FEMININE = new Set(['Sawmill', 'Quarry', 'Granite mine', 'Coal mine', 'Iron mine', 'Gold mine', 'Fishery', 'Farm', 'Pig farm', 'Slaughterhouse',
     'Brewery', 'Iron smelter', 'Armory', 'Charburner', 'Winery', 'Tannery', 'Leatherworks']);
+  const de = name => (/^[aeiouyhéèêàâîôû]/i.test(name) ? 'd\'' : 'de ') + name;  // "d'eau", "de céréales"
   const withArticle = key => (FEMININE.has(key) ? 'une ' : 'un ') + fr(key);
   const list = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' ou ' + n[n.length - 1]; };
   const andList = keys => { const n = keys.map(fr); return n.length < 2 ? n.join('') : n.slice(0, -1).join(', ') + ' et ' + n[n.length - 1]; };
@@ -263,7 +287,17 @@ td.spark svg{display:block;width:64px;height:18px}
 
   const goodsOf = p => { const m = {}; for (const [, n, k] of p.goods || []) if (k) m[k] = (m[k] || 0) + n; return m; };
   const countsOf = arr => { const m = {}; for (const [, n, k] of arr || []) if (k) m[k] = (m[k] || 0) + n; return m; };
-  const prodOf = p => { const m = {}; for (const [k, n, w, s, pr] of p.production || []) m[k] = {n, w, s, pr}; return m; };
+  const prodOf = p => {
+    const m = {};
+    for (const [k, n, w, s, pr, lack, inputs] of p.production || [])
+      m[k] = {n, w, s, pr, lack: lack || 0, inputs: (inputs || []).map(([g, total, empty]) => ({g, total, empty}))};
+    return m;
+  };
+  const distOf = p => { const m = {}; for (const [g, b, v] of p.distribution || []) (m[g] = m[g] || {})[b] = v; return m; };
+  // Tabs of the game's distribution window (food: one setting for fish, meat and bread). "Headquarters" in the boards
+  // tab stands for the construction sites
+  const DIST_TABS = {Fish: 'Nourriture', Grain: 'Céréales', Iron: 'Fer', Coal: 'Charbon', Wood: 'Bois', Boards: 'Planches', Water: 'Eau', Ham: 'Cochons'};
+  const distTab = g => (FOOD.includes(g) ? 'Fish' : DIST_TABS[g] ? g : null);
 
   // Stock n minutes ago (from the history), for trends
   function past(key, minutes, kind = 'g') {
@@ -340,11 +374,6 @@ td.spark svg{display:block;width:64px;height:18px}
         }
       }
       if (n && prod[k].s >= n && n > 0) addPrio('tip', 'Production arrêtée : ' + fr(k), 'Réactivez-la dans la fenêtre du bâtiment si vous en avez besoin.', 60);
-      else if (n && prod[k].w && prod[k].pr < 25 && !['Forester', 'Well'].includes(k)) {
-        const hint = {Woodcutter: 'plus d\'arbres à proximité : ajoutez un sylviculteur', Quarry: 'plus de rochers à proximité : construisez une carrière ailleurs',
-          Fishery: 'plus de poissons à cet endroit', Hunter: 'plus de gibier à proximité', Farm: 'pas assez de place pour les champs'}[k];
-        addPrio('tip', 'Faible productivité : ' + fr(k) + ' (' + prod[k].pr + ' %)', hint ? 'Probablement ' + hint + '.' : 'Vérifiez ses approvisionnements.', 55);
-      }
     }
 
     // Intermediate goods made but used by nobody: build the next link of the chain
@@ -401,9 +430,107 @@ td.spark svg{display:block;width:64px;height:18px}
         reason: 'Il manque : ' + [['Sword', stock.Sword], ['Shield', stock.Shield], ['Beer', stock.Beer], ['Helper', people.Helper]]
           .filter(([, n]) => !n).map(([k]) => fr(k).toLowerCase()).join(', ') + '.'});
     }
+    // ---- Ideal distribution now, and why buildings do not produce
+    const dist = distOf(me);
+    const distribution = idealDistribution({stock, prod, sites, dist});
+    const ideal = (tab, b) => { const t = distribution.find(d => d.tab === tab); const r = t && t.rows.find(x => x.b === b); return r; };
+    const why = [];
+    for (const [k, b] of Object.entries(B)) {
+      const p = prod[k];
+      if (!p || !p.n || !p.w || p.s >= p.n) continue;  // missing, no worker, stopped: reported elsewhere
+      const reasons = [];
+      let sev = 'tip';
+      // Inputs the buildings lack: food for mines is one group (any of fish, meat, bread)
+      const groups = [];
+      for (const need of b.in || []) {
+        if (need.length > 1) { if (p.lack) groups.push({goods: need, empty: p.lack}); }
+        else { const i = p.inputs.find(x => x.g === need[0]); if (i && i.empty) groups.push({goods: need, empty: i.empty}); }
+      }
+      for (const gr of groups) {
+        const name = gr.goods.length > 1 ? list(gr.goods).toLowerCase() : fr(gr.goods[0]).toLowerCase();
+        const inStock = gr.goods.reduce((x, g) => x + (stock[g] || 0), 0);
+        const who = gr.empty + '/' + p.n + ' ' + (p.n > 1 ? 'bâtiments' : 'bâtiment');
+        if (!inStock) {
+          const makers = [...new Set(gr.goods.flatMap(g => PRODUCERS[g] || []))].filter(x => x !== k);
+          const working = makers.filter(x => prod[x] && prod[x].n);
+          reasons.push({text: 'Ne reçoit pas ' + de(name) + ' (' + who + ') : aucune en stock. ' + (working.length
+            ? 'Production insuffisante : ' + working.map(x => fr(x) + ' ×' + prod[x].n + ' à ' + prod[x].pr + ' %').join(', ') + ' ; construisez-en davantage.'
+            : 'Aucun producteur : construisez ' + list(makers.slice(0, 4)) + '.')});
+          sev = 'high';
+        } else {
+          const tab = distTab(gr.goods[0]);
+          const r = tab && ideal(tab, k);
+          if (r && r.ideal - r.cur >= 2) {
+            reasons.push({text: 'Reçoit trop peu ' + de(name) + ' (' + who + ' à vide, ' + inStock + ' en stock).',
+              fix: 'Distribution des marchandises › ' + DIST_TABS[tab] + ' › ' + fr(k) + ' : ' + r.cur + ' → ' + r.ideal});
+            sev = gr.empty / p.n >= 0.5 ? 'high' : sev === 'high' ? sev : 'med';
+            addPrio(gr.empty / p.n >= 0.5 ? 'high' : 'med', 'Distribution : ' + DIST_TABS[tab] + ' › ' + fr(k) + ' sur ' + r.ideal,
+              fr(k) + ' manque ' + de(name) + ' alors qu\'il y en a ' + inStock + ' en stock (réglage actuel : ' + r.cur + ').', 11);
+          } else {
+            reasons.push({text: inStock + ' ' + name + ' en stock mais n\'arrive pas (' + who + ' à vide) : routes trop longues ou encombrées, '
+              + 'ou entrepôt trop loin. Coupez les longues routes avec des drapeaux (plus de porteurs), ajoutez des mules ou un entrepôt proche.'});
+            if (sev === 'tip') sev = 'med';
+          }
+        }
+      }
+      // Supplied but still slow: the land around the building
+      if (!groups.length && p.pr < 35 && !['Forester', 'Well'].includes(k)) {
+        const hint = {Woodcutter: 'Plus assez d\'arbres à proximité : ajoutez un sylviculteur à côté.',
+          Quarry: 'Plus assez de rochers à proximité : construisez une carrière près d\'autres rochers.',
+          Fishery: 'Plus assez de poissons à cet endroit : construisez la cabane près d\'une autre eau.',
+          Hunter: 'Plus assez de gibier à proximité.', Farm: 'Pas assez de place libre autour pour les champs.',
+          'Granite mine': 'Filon presque épuisé : envoyez un géologue et construisez une autre mine.',
+          'Coal mine': 'Filon presque épuisé : envoyez un géologue et construisez une autre mine.',
+          'Iron mine': 'Filon presque épuisé : envoyez un géologue et construisez une autre mine.',
+          'Gold mine': 'Filon presque épuisé : envoyez un géologue et construisez une autre mine.'}[k];
+        reasons.push({text: hint || 'Approvisionnement irrégulier : les marchandises arrivent au compte-gouttes.'});
+      }
+      if (reasons.length) why.push({k, p, sev, reasons});
+    }
+    why.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.p.pr - b.p.pr);
+
     alerts.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.have - b.have);
     prio.sort((a, b) => SEV[a.sev] - SEV[b.sev] || a.order - b.order);
-    return {prio, alerts, stock, people, prod, sites};
+    return {prio, alerts, stock, people, prod, sites, why, distribution};
+  }
+
+  // Ideal distribution for the current state: each consumer gets a share of its tab in proportion to its demand =
+  // working buildings × (1 + share of them lacking the ware) × need for what it makes (less if already plentiful).
+  function idealDistribution(a) {
+    const out = [];
+    for (const [tab, label] of Object.entries(DIST_TABS)) {
+      const cur = a.dist[tab];
+      if (!cur) continue;
+      const rows = [];
+      for (const [b, v] of Object.entries(cur)) {
+        let active = 0, lacking = 0, factor = 1;
+        if (b === 'Headquarters') {
+          active = Object.values(a.sites).reduce((x, y) => x + y, 0);
+          lacking = active && (a.stock.Boards || 0) < 4 ? 1 : 0;
+        } else {
+          const p = a.prod[b];
+          if (p && p.n) {
+            active = Math.max(0, p.w - p.s);
+            const inp = tab === 'Fish' ? null : p.inputs.find(i => i.g === tab);
+            lacking = p.n ? (tab === 'Fish' ? p.lack : inp ? inp.empty : 0) / p.n : 0;
+            const made = B[b] && B[b].out[0];
+            if (made) { const st = a.stock[made] || 0; factor = st > 40 ? 0.5 : st > 20 ? 0.75 : st < 5 ? 1.4 : 1; }
+          }
+        }
+        rows.push({b, cur: v, active, lacking, demand: active * (1 + lacking) * factor});
+      }
+      const max = Math.max(0, ...rows.map(r => r.demand));
+      const consumers = rows.filter(r => r.demand > 0).length;
+      for (const r of rows) {
+        if (!max) r.ideal = r.cur;
+        else if (!r.demand) r.ideal = 0;
+        // A single consumer gets all of it whatever its value: only make sure it is not 0
+        else if (consumers === 1) r.ideal = r.cur || 10;
+        else r.ideal = Math.max(1, Math.round(10 * r.demand / max));
+      }
+      out.push({tab, label, rows, used: max > 0});
+    }
+    return out;
   }
 
   // ---- Rendering ------------------------------------------------------------------------------------------------------
@@ -453,6 +580,53 @@ td.spark svg{display:block;width:64px;height:18px}
       row.append(el('div', 'r', r));
       box.append(row);
     }
+  }
+
+  function renderWhy(a) {
+    const box = $('why'); box.replaceChildren(); box.className = 'why';
+    if (!a.why.length) { box.append(el('div', 'ok-msg', 'Les bâtiments en activité sont bien approvisionnés.')); return; }
+    for (const w of a.why.slice(0, 8)) {
+      const b = el('div', 'b sev-' + w.sev);
+      b.append(el('div', null, fr(w.k) + ' — ' + w.p.pr + ' % (' + w.p.n + (w.p.n > 1 ? ' bâtiments)' : ' bâtiment)')));
+      const ul = el('ul');
+      for (const r of w.reasons) {
+        const li = el('li', null, r.text);
+        if (r.fix) { li.append(el('br'), el('span', 'fix', '→ ' + r.fix)); }
+        ul.append(li);
+      }
+      b.append(ul);
+      box.append(b);
+    }
+  }
+
+  function renderDistribution(a) {
+    const box = $('dist'); box.replaceChildren();
+    if (!a.distribution.length) { $('distBlock').hidden = true; return; }
+    for (const t of a.distribution) {
+      const wrap = el('div');
+      wrap.append(el('h3', null, t.label));
+      const table = el('table');
+      const hr = el('tr'); hr.append(el('th', null, 'Bâtiment'), el('th', 'num', 'Actuel'), el('th', 'num', 'Idéal'), el('th', 'num', 'Écart'));
+      const thead = el('thead'); thead.append(hr); table.append(thead);
+      const tbody = el('tbody');
+      for (const r of t.rows) {
+        const tr = el('tr');
+        const off = !r.active;
+        const name = el('td', off ? 'off' : null, fr(r.b));
+        if (off) name.title = r.b === 'Headquarters' ? 'Aucun chantier en cours' : 'Aucun bâtiment en activité : réglage sans effet';
+        tr.append(name, el('td', 'num' + (off ? ' off' : ''), String(r.cur)));
+        if (off || !t.used) { tr.append(el('td', 'num off', '—'), el('td', 'num off', '')); }
+        else {
+          const d = r.ideal - r.cur;
+          tr.append(el('td', 'num', String(r.ideal)), el('td', 'num ' + (Math.abs(d) >= 3 ? 'gap-big' : Math.abs(d) >= 2 ? 'gap-mid' : 'gap-ok'), d ? signed(d) : '='));
+        }
+        tbody.append(tr);
+      }
+      table.append(tbody);
+      wrap.append(table);
+      box.append(wrap);
+    }
+    $('distBlock').hidden = false;
   }
 
   function stepStatus(k, a) {
@@ -626,7 +800,7 @@ td.spark svg{display:block;width:64px;height:18px}
     $('whoText').append(name, ' — ' + (game.map || 'carte inconnue'));
     renderKpis();
     const a = analyse();
-    renderPrio(a); renderAlerts(a); renderChains(a); renderStocks(a); renderCharts();
+    renderPrio(a); renderAlerts(a); renderWhy(a); renderChains(a); renderStocks(a); renderDistribution(a); renderCharts();
   }
 
   function setLive() {

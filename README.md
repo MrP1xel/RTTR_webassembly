@@ -90,6 +90,7 @@ utilisé tel quel (version testée : **7.0.1**).
 | `s25client.js`, `s25client.wasm` | Le moteur du jeu (~7 Mo) |
 | `data/manifest.json`, `data/part*.bin` | Données RTTR (cartes, musiques, traductions, ~100 Mo) compressées et découpées (~29 Mo) |
 | `VERSION.txt` | Commit de RTTR compilé |
+| `CHANGELOG.md` | Journal des nouveautés, affiché par le bouton « Nouveautés » de l'écran de lancement |
 
 ---
 
@@ -179,6 +180,16 @@ Côté joueur :
   - **Chaînes de production** (bois, pierre, nourriture, pain, viande, fer, outils, armée, or, et les chaînes
     optionnelles en place) : chaque bâtiment en vert (en place), orange (en construction, sans ouvrier, arrêté,
     peu productif) ou rouge (manquant), avec « Il manque : … » ;
+  - **Pourquoi ça ne produit pas** : pour chaque type de bâtiment peu productif, la cause : matière absente des
+    entrepôts (et qui la produit), matière en stock mais **pas assez distribuée** à ce bâtiment (par exemple « la
+    porcherie reçoit trop peu d'eau »), transport trop lent, ou ressource naturelle épuisée (arbres, filon, poissons,
+    gibier, terrain). Quand c'est la distribution, le réglage à faire est indiqué :
+    « Distribution des marchandises › Eau › Porcherie : 2 → 10 » ;
+  - **Distribution des marchandises** : pour chaque onglet de la fenêtre du jeu (Nourriture, Céréales, Fer, Charbon,
+    Bois, Planches, Eau, Cochons), vos réglages actuels, la **distribution idéale à cet instant** et l'écart. L'idéal
+    est calculé à partir des bâtiments en activité qui consomment la marchandise, de ceux qui en manquent et du stock
+    de ce qu'ils produisent (un produit déjà abondant passe après) ; les écarts de 2 ou plus remontent dans les
+    priorités ;
   - **Stocks** par catégorie avec leur évolution, et **graphiques** sur 15 min, 1 h, 4 h ou toute la partie.
   L'historique des graphiques est gardé dans le navigateur : il survit à un rechargement de la page.
 - **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
@@ -240,8 +251,10 @@ dernière release et ne télécharge que si elle a changé. Pendant qu'il tourne
 6 heures et remplace la version servie sans s'arrêter : les joueurs l'obtiennent en rechargeant la page. Sans accès
 à GitHub, il garde la version installée. Votre propre build (`dist/`, ou `--dir`) n'est jamais remplacé.
 
-La version servie est affichée en bas de l'écran de lancement, par exemple
-« Version : RTTR `ae98f3f4` du 30/11/2026 · patchs `b37e993` » (commit de RTTR et commit de ce dépôt).
+La version servie est affichée tout en haut de l'écran de lancement, par exemple
+« Version : RTTR `ae98f3f4` du 30/11/2026 · patchs `b37e993` » (commit de RTTR et commit de ce dépôt), avec le
+lien **« Nouveautés de cette version »** qui affiche le journal des changements (`CHANGELOG.md`, la version en cours
+en premier).
 
 | Commande | Effet |
 |---|---|
@@ -451,7 +464,10 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   ou à défaut un minuteur normal : la simulation avance sans dessin et rattrape le temps écoulé.
 - **Tableau de bord** : le patch 0009 complète l'état de la partie exporté par le moteur (`rttr_game_state_json`) :
   identifiant indépendant de la langue pour chaque marchandise, métier et bâtiment, et, par type de bâtiment de
-  production, le nombre de bâtiments, occupés, arrêtés et leur productivité moyenne. La page de jeu le lit toutes
+  production, le nombre de bâtiments, occupés, arrêtés et leur productivité moyenne, combien sont à court de
+  matières et, pour chaque matière consommée, la quantité en attente et le nombre de bâtiments qui n'en ont plus.
+  Pour le joueur local, il exporte aussi la distribution des marchandises appliquée (onglet, bâtiment, valeur 0–10,
+  via `GamePlayer::fillVisualSettings`). La page de jeu le lit toutes
   les 3 s et l'envoie à `stats.html` par un `BroadcastChannel` (même navigateur), avec un point d'historique
   toutes les 20 s de jeu (rien pendant les pauses), conservé dans `localStorage`. L'analyse (chaînes, alertes,
   priorités) suit la table des bâtiments de RTTR : ouvrier, outil, marchandises consommées et produites.
@@ -566,6 +582,7 @@ web/admin.html         Page de statistiques du serveur (servie par serve.py sur 
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
+CHANGELOG.md           Nouveautés de chaque version (affichées sur l'écran de lancement)
 ```
 
 ## Licence

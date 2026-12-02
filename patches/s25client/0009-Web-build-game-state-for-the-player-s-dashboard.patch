@@ -1,4 +1,4 @@
-From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From 9cf412147343cac5ab0e38e75e31ee103adcb384 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Wed, 2 Dec 2026 10:09:31 +0000
 Subject: [PATCH] Web build: game state for the player's dashboard
@@ -11,24 +11,26 @@ dashboard page uses them to check the production chains.
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
 ---
- libs/s25main/WebGameState.cpp | 40 +++++++++++++++++++++++++++++++++--
- 1 file changed, 38 insertions(+), 2 deletions(-)
+ libs/s25main/WebGameState.cpp | 94 ++++++++++++++++++++++++++++++++++-
+ 1 file changed, 92 insertions(+), 2 deletions(-)
 
 diff --git a/libs/s25main/WebGameState.cpp b/libs/s25main/WebGameState.cpp
-index 5b05e30..6def3bf 100644
+index 5b05e30..c18fab8 100644
 --- a/libs/s25main/WebGameState.cpp
 +++ b/libs/s25main/WebGameState.cpp
-@@ -12,7 +12,9 @@
+@@ -12,7 +12,11 @@
  #    include "world/GameWorld.h"
  #    include "gameTypes/BuildingCount.h"
  #    include "gameTypes/StatisticTypes.h"
 +#    include "buildings/nobUsual.h"
  #    include "gameData/BuildingConsts.h"
 +#    include "gameData/BuildingProperties.h"
++#    include "gameTypes/SettingsTypes.h"
++#    include "gameTypes/VisualSettings.h"
  #    include "gameData/GoodConsts.h"
  #    include "gameData/JobConsts.h"
  #    include "helpers/EnumRange.h"
-@@ -56,7 +58,8 @@ void appendKey(std::string& out, const char* key)
+@@ -56,7 +60,8 @@ void appendKey(std::string& out, const char* key)
      out += "\":";
  }
  
@@ -38,7 +40,7 @@ index 5b05e30..6def3bf 100644
  template<typename T_Enum, typename T_Names, typename T_Count>
  void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
  {
-@@ -73,7 +76,9 @@ void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
+@@ -73,7 +78,9 @@ void appendCounts(std::string& out, const T_Names& names, const T_Count& count)
          first = false;
          out += '[';
          appendString(out, _(name));
@@ -49,13 +51,15 @@ index 5b05e30..6def3bf 100644
      }
      out += ']';
  }
-@@ -187,6 +192,37 @@ std::string buildState()
+@@ -187,6 +194,89 @@ std::string buildState()
          out += ',';
          appendKey(out, "sites");
          appendCounts<BuildingType>(out, BUILDING_NAMES, [&](BuildingType b) { return buildings.buildingSites[b]; });
 +        out += ',';
 +
-+        // Production buildings by type: [key, total, with worker, production stopped, average productivity %]
++        // Production buildings by type: [key, total, with worker, production stopped, average productivity %,
++        // buildings lacking wares to produce, [[input ware key, wares waiting in these buildings, buildings without
++        // any], ...]]
 +        appendKey(out, "production");
 +        out += '[';
 +        bool firstProd = true;
@@ -66,7 +70,10 @@ index 5b05e30..6def3bf 100644
 +            const std::list<nobUsual*>& list = player.getBuildingRegister().getBuildings(type);
 +            if(list.empty())
 +                continue;
-+            unsigned withWorker = 0, stopped = 0, productivity = 0;
++            const BldWorkDescription& work = BLD_WORK_DESC[type];
++            const unsigned numInputs = work.waresNeeded.size();
++            std::array<unsigned, 3> inputTotal{}, inputEmpty{};
++            unsigned withWorker = 0, stopped = 0, productivity = 0, lacking = 0;
 +            for(const nobUsual* bld : list)
 +            {
 +                if(bld->hasWorker())
@@ -74,6 +81,22 @@ index 5b05e30..6def3bf 100644
 +                if(bld->isProductionDisabled())
 +                    ++stopped;
 +                productivity += bld->getProductivity();
++                bool all = true, any = false;
++                for(unsigned i = 0; i < numInputs; ++i)
++                {
++                    const unsigned n = bld->getNumWares(i);
++                    inputTotal[i] += n;
++                    if(n)
++                        any = true;
++                    else
++                    {
++                        ++inputEmpty[i];
++                        all = false;
++                    }
++                }
++                // Same rule as the building: one of each input, or (mines) any one of them
++                if(numInputs && !(work.useOneWareEach ? all : any))
++                    ++lacking;
 +            }
 +            if(!firstProd)
 +                out += ',';
@@ -81,9 +104,43 @@ index 5b05e30..6def3bf 100644
 +            out += '[';
 +            appendString(out, BUILDING_NAMES[type]);
 +            out += ',' + std::to_string(list.size()) + ',' + std::to_string(withWorker) + ','
-+                   + std::to_string(stopped) + ',' + std::to_string(productivity / list.size()) + ']';
++                   + std::to_string(stopped) + ',' + std::to_string(productivity / list.size()) + ','
++                   + std::to_string(lacking) + ",[";
++            for(unsigned i = 0; i < numInputs; ++i)
++            {
++                if(i)
++                    out += ',';
++                out += '[';
++                appendString(out, WARE_NAMES[work.waresNeeded[i]]);
++                out += ',' + std::to_string(inputTotal[i]) + ',' + std::to_string(inputEmpty[i]) + ']';
++            }
++            out += "]]";
 +        }
 +        out += ']';
++
++        // The local player's distribution of wares (values 0-10 of the distribution window): [[ware, building, value]]
++        if(id == client.getPlayerId())
++        {
++            VisualSettings settings;
++            player.fillVisualSettings(settings);
++            out += ',';
++            appendKey(out, "distribution");
++            out += '[';
++            for(unsigned i = 0; i < distributionMap.size(); ++i)
++            {
++                if(i)
++                    out += ',';
++                out += '[';
++                appendString(out, WARE_NAMES[std::get<0>(distributionMap[i])]);
++                out += ',';
++                appendString(out, BUILDING_NAMES[std::get<1>(distributionMap[i])]);
++                out += ',' + std::to_string(settings.distribution[i]) + ']';
++            }
++            out += ']';
++        }
          out += '}';
      }
      out += "]}";
+-- 
+2.43.0
+

@@ -1,0 +1,50 @@
+# Nouveautés
+
+Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
+La plus récente est en haut.
+
+## 2 décembre 2026 — tableau de bord : pourquoi ça ne produit pas, distribution idéale
+
+- **Pourquoi ça ne produit pas** (tableau de bord) : pour chaque bâtiment peu productif, la cause exacte. Par exemple, la
+  porcherie ne reçoit pas d'eau alors qu'il y en a en stock, une matière absente des entrepôts, des routes trop
+  longues, des arbres ou un filon épuisés. Avec le réglage à faire, par exemple « Distribution des marchandises ›
+  Eau › Porcherie : 2 → 6 ».
+- **Distribution des marchandises idéale** (tableau de bord) : pour chaque onglet de la fenêtre du jeu, vos réglages,
+  la valeur idéale à cet instant et l'écart. Les écarts importants remontent dans les priorités.
+- **Écran de lancement** : la version de RTTR et des patchs est affichée tout en haut, avec ce journal des
+  nouveautés (bouton « Nouveautés »).
+- Le jeu exporte maintenant le contenu de chaque bâtiment (matières en attente) et la distribution appliquée.
+
+## 2 décembre 2026 — tableau de bord de la partie (2ᵉ écran)
+
+- Nouveau **tableau de bord** à ouvrir sur un deuxième écran (bouton 📊 pendant la partie) : priorités de
+  construction, alertes de stock avec épuisement estimé, chaînes de production complètes ou non (« Il manque : … »),
+  stocks et graphiques.
+- La **version** est affichée sur l'écran de lancement.
+- `serve.py` installe tout seul les nouvelles versions (au démarrage, puis toutes les 6 heures).
+
+## 2 décembre 2026 — confort de jeu
+
+- **Maj+M** coupe ou rétablit le son.
+- Avec une souris, le jeu **capture le pointeur** au premier clic (Échap le libère) : le curseur se place sur l'icône
+  par défaut (par exemple la construction d'une route sur un drapeau), comme dans la version de bureau.
+- Le **défilement de la carte** au clic droit ne s'emballe plus.
+- La partie **continue en arrière-plan** quand l'onglet n'est plus affiché.
+- Fusion des **comptes joueurs** (sauvegardes sur le serveur), de la page **/admin** et des **packs d'images**.
+
+## 1ᵉʳ décembre 2026 — mobile et plein écran
+
+- **Plein écran** (bouton ⛶), et jeu adapté à la taille et à la forme de l'écran.
+- Import des fichiers de Settlers II depuis une **archive .zip** (téléphones et tablettes), avec des boutons qui
+  fonctionnent aussi sur Firefox pour Android.
+- **Publication automatique** : compilation et release à chaque nouvelle version de RTTR, avec une notification.
+
+## 1ᵉʳ décembre 2026 — corrections graphiques
+
+- Terrain noir, plantage « null function » et bandes de couleur sur le terrain corrigés.
+- Les parties solo fonctionnent (serveur de jeu local dans la page).
+
+## 30 novembre 2026 — première version
+
+- Return to the Roots compilé en WebAssembly et jouable dans le navigateur, avec les fichiers de votre Settlers II
+  Gold Edition.

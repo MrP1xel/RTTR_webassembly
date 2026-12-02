@@ -18,6 +18,7 @@ on:
       - 'patches/**'
       - 'web/**'
       - 'tools/**'
+      - 'CHANGELOG.md'
       - '.github/workflows/build.yml'
   workflow_dispatch:
     inputs:

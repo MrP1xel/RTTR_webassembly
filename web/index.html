@@ -37,7 +37,19 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .pick:focus-within .btn{outline:2px solid var(--gold);outline-offset:2px}
 #status{min-height:1.5em;color:var(--muted);margin-top:14px;font-size:14px;white-space:pre-line}
 #status.error{color:var(--err)}
-.version{margin:14px 0 0;font-size:13px;color:var(--muted)}
+.topbar{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:-4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.topbar[hidden]{display:none}
+.version{margin:0}
+#changelog{width:min(680px,calc(100vw - 24px));max-height:min(80vh,760px);padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+#changelog::backdrop{background:#000a}
+#changelog header{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+#changelog header h2{margin:0;font-size:18px}
+#changelog .body{padding:4px 18px 18px;font-size:15px;line-height:1.5}
+#changelog .body h3{margin:18px 0 6px;font-size:15px;color:var(--gold)}
+#changelog .body h3 .current{margin-left:8px;font-size:12px;font-weight:400;color:var(--muted)}
+#changelog .body ul{margin:0;padding-left:20px}
+#changelog .body li{margin:4px 0}
+#changelog .body p{color:var(--muted);font-size:14px}
 .version code{font-size:12px}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
@@ -63,9 +75,17 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <button type="button" id="fs" class="fs-btn" hidden aria-label="Plein écran" title="Plein écran">⛶</button>
 <button type="button" id="statsBtn" class="fs-btn stats-btn" hidden aria-label="Tableau de bord de la partie (2e écran)" title="Tableau de bord de la partie (2e écran)">📊</button>
 <div id="toast" class="toast" role="status" hidden></div>
+<dialog id="changelog" aria-labelledby="changelog-title">
+  <header><h2 id="changelog-title">Nouveautés</h2><button type="button" id="changelogClose">Fermer</button></header>
+  <div class="body" id="changelogBody"></div>
+</dialog>
 
 <div id="overlay">
   <div class="panel">
+    <div class="topbar" id="topbar" hidden>
+      <p class="version" id="version"></p>
+      <button type="button" class="link" id="changelogBtn" hidden>Nouveautés de cette version</button>
+    </div>
     <h1>Return to the Roots</h1>
     <p class="sub">Le remake libre de Settlers II, compilé en WebAssembly</p>
 
@@ -130,7 +150,6 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     </div>
 
     <div id="status" role="status"></div>
-    <p class="version" id="version" hidden></p>
   </div>
 </div>
 <div id="sync" role="status" hidden></div>
@@ -1074,8 +1093,61 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     el.append('Version : RTTR ', code(rttr[1].slice(0, 8)));
     if (rttr[2]) el.append(' du ' + rttr[4] + '/' + rttr[3] + '/' + rttr[2]);
     if (patches) el.append(' · patchs ', code(patches[1].slice(0, 7)));
-    el.hidden = false;
+    $('topbar').hidden = false;
   }).catch(() => {});
+
+  // Changelog of the patches (CHANGELOG.md, written in French, newest first)
+  const changelog = $('changelog');
+  const renderChangelog = md => {
+    const body = $('changelogBody');
+    body.textContent = '';
+    const inline = (parent, text) => {  // **bold** and `code`
+      for (const part of text.split(/(\*\*[^*]+\*\*|`[^`]+`)/)) {
+        if (!part) continue;
+        if (part.startsWith('**')) parent.append(Object.assign(document.createElement('strong'), {textContent: part.slice(2, -2)}));
+        else if (part.startsWith('`')) parent.append(Object.assign(document.createElement('code'), {textContent: part.slice(1, -1)}));
+        else parent.append(part);
+      }
+    };
+    let list = null, item = null, first = true;
+    for (const line of md.split('\n')) {
+      if (/^# /.test(line)) continue;
+      const h = /^##+ (.*)/.exec(line);
+      const li = /^[-*] (.*)/.exec(line);
+      if (h) {
+        list = item = null;
+        const el = document.createElement('h3');
+        inline(el, h[1]);
+        if (first) el.append(Object.assign(document.createElement('span'), {className: 'current', textContent: 'version actuelle'}));
+        first = false;
+        body.append(el);
+      } else if (li) {
+        if (!list) body.append(list = document.createElement('ul'));
+        item = document.createElement('li');
+        inline(item, li[1]);
+        list.append(item);
+      } else if (line.trim() && item) {
+        inline(item, ' ' + line.trim());
+      } else if (line.trim()) {
+        const p = document.createElement('p');
+        inline(p, line.trim());
+        body.append(p);
+      } else {
+        item = null;
+      }
+    }
+  };
+  fetch('CHANGELOG.md', {cache: 'no-store'}).then(r => (r.ok ? r.text() : '')).then(md => {
+    if (!md.trim()) return;
+    renderChangelog(md);
+    $('changelogBtn').hidden = false;
+    $('topbar').hidden = false;
+  }).catch(() => {});
+  $('changelogBtn').addEventListener('click', () => {
+    if (changelog.showModal) changelog.showModal(); else changelog.setAttribute('open', '');
+  });
+  $('changelogClose').addEventListener('click', () => changelog.close ? changelog.close() : changelog.removeAttribute('open'));
+  changelog.addEventListener('click', e => { if (e.target === changelog) changelog.close(); });
 
   loadData().catch(err => setStatus('Échec du chargement : ' + err.message, true));
 }
