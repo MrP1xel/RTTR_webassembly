@@ -111,7 +111,7 @@ chez vous.
 1. le workflow détecte les nouveaux commits de RTTR (vérification **une fois par jour**, à 4 h 24 UTC) ;
 2. il compile le jeu avec `build.sh` (environ 6 minutes) ;
 3. il **publie une release** avec `rttr-web.zip` : https://github.com/MrP1xel/RTTR_webassembly/releases
-   (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py --update` télécharge la plus récente ;
+   (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py` l'installe tout seul ;
 4. il **met le site à jour sur GitHub Pages**, si Pages est activé (voir ci-dessous).
 
 **Notification** : chaque release réussie est annoncée par un commentaire dans l'issue « Nouvelles versions
@@ -219,14 +219,23 @@ cd RTTR_webassembly
 python3 serve.py
 ```
 
-Le script télécharge la dernière version publiée automatiquement (voir « Publication automatique »), puis la
-sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
-autre machine.
+Le script installe la dernière version publiée (voir « Publication automatique »), puis la sert sur le port
+8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une autre machine.
+
+**Mises à jour automatiques** : à chaque démarrage, `serve.py` compare la version installée (`site/RELEASE.txt`) à la
+dernière release et ne télécharge que si elle a changé. Pendant qu'il tourne, il vérifie à nouveau toutes les
+6 heures et remplace la version servie sans s'arrêter : les joueurs l'obtiennent en rechargeant la page. Sans accès
+à GitHub, il garde la version installée. Votre propre build (`dist/`, ou `--dir`) n'est jamais remplacé.
+
+La version servie est affichée en bas de l'écran de lancement, par exemple
+« Version : RTTR `ae98f3f4` du 30/11/2026 · patchs `b37e993` » (commit de RTTR et commit de ce dépôt).
 
 | Commande | Effet |
 |---|---|
-| `python3 serve.py` | Sert `dist/` s'il existe (votre propre build), sinon la dernière version téléchargée dans `site/` |
-| `python3 serve.py --update` | Télécharge d'abord la version la plus récente |
+| `python3 serve.py` | Sert `dist/` s'il existe (votre propre build), sinon la version publiée dans `site/`, tenue à jour automatiquement |
+| `python3 serve.py --no-update` | Garde la version installée (aucune vérification) |
+| `python3 serve.py --check-every 1` | Vérifie les nouvelles versions toutes les heures pendant que le serveur tourne (défaut : 6, `0` : jamais) |
+| `python3 serve.py --update` | Sert la version publiée même si `dist/` existe, et la retélécharge même si elle est à jour |
 | `python3 serve.py --port 80` | Change le port (les ports inférieurs à 1024 demandent les droits administrateur) |
 | `python3 serve.py --host 127.0.0.1` | Accessible seulement depuis cette machine (par défaut : tout le réseau) |
 | `python3 serve.py --dir chemin` | Sert un autre dossier |
@@ -262,8 +271,8 @@ After=network-online.target
 
 [Service]
 WorkingDirectory=/opt/RTTR_webassembly
-# --update : récupère la dernière version à chaque démarrage du service
-ExecStart=/usr/bin/python3 serve.py --update --quiet
+# Installe les nouvelles versions tout seul, au démarrage puis toutes les 6 heures
+ExecStart=/usr/bin/python3 serve.py --quiet
 Restart=on-failure
 User=www-data
 
@@ -273,7 +282,7 @@ WantedBy=multi-user.target
 
 ```bash
 sudo systemctl enable --now rttr     # démarre maintenant et à chaque redémarrage
-sudo systemctl restart rttr          # pour passer à la dernière version
+sudo systemctl restart rttr          # pour vérifier les mises à jour tout de suite
 ```
 
 ### Comptes joueurs

@@ -4,3 +4,5 @@ __pycache__/
 site/
 accounts/
 test/
+site.tmp/
+site.old/

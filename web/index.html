@@ -36,6 +36,8 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .pick:focus-within .btn{outline:2px solid var(--gold);outline-offset:2px}
 #status{min-height:1.5em;color:var(--muted);margin-top:14px;font-size:14px;white-space:pre-line}
 #status.error{color:var(--err)}
+.version{margin:14px 0 0;font-size:13px;color:var(--muted)}
+.version code{font-size:12px}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
 .small a{color:var(--gold)}
@@ -124,6 +126,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     </div>
 
     <div id="status" role="status"></div>
+    <p class="version" id="version" hidden></p>
   </div>
 </div>
 <div id="sync" role="status" hidden></div>
@@ -992,6 +995,19 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     document.body.appendChild(script);
   }
   checkAccount();
+  // Version of the game, written by the build in VERSION.txt ("RTTR <commit> (<date>) ..." and the patches' commit)
+  fetch('VERSION.txt', {cache: 'no-store'}).then(r => (r.ok ? r.text() : '')).then(text => {
+    const rttr = /^RTTR ([0-9a-f]{7,40})(?: \((\d{4})-(\d{2})-(\d{2})\))?/m.exec(text);
+    if (!rttr) return;
+    const patches = /RTTR_webassembly ([0-9a-f]{7,40})/.exec(text);
+    const el = $('version');
+    const code = t => { const c = document.createElement('code'); c.textContent = t; return c; };
+    el.append('Version : RTTR ', code(rttr[1].slice(0, 8)));
+    if (rttr[2]) el.append(' du ' + rttr[4] + '/' + rttr[3] + '/' + rttr[2]);
+    if (patches) el.append(' · patchs ', code(patches[1].slice(0, 7)));
+    el.hidden = false;
+  }).catch(() => {});
+
   loadData().catch(err => setStatus('Échec du chargement : ' + err.message, true));
 }
 </script>

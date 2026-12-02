@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Serve Return to the Roots (WebAssembly) with a simple Python web server.
 
-  python3 serve.py                 # downloads the latest build if needed, then serves it on port 8080
-  python3 serve.py --update        # fetch the newest build first
+  python3 serve.py                 # installs the latest published version if needed, serves it on port 8080
+                                   # and installs new versions automatically while running
+  python3 serve.py --no-update     # keep the installed version
   python3 serve.py --dir dist      # serve your own build (./build.sh output)
   python3 serve.py --port 80 --host 0.0.0.0
   python3 serve.py --add-user NAME # create a player account (asks for the password)
@@ -49,9 +50,35 @@ TYPES = {
 }
 
 
-def download_latest(repo, dest):
-    url = 'https://github.com/%s/releases/latest/download/%s' % (repo, ASSET)
-    print('Downloading the latest build: %s' % url)
+RELEASE_FILE = 'RELEASE.txt'  # Tag of the release installed in the served folder
+
+
+def latest_release_tag(repo):
+    """Tag of the latest published release, read from the redirect of /releases/latest (no API, no rate limit)"""
+    req = urllib.request.Request('https://github.com/%s/releases/latest' % repo, method='HEAD')
+    try:
+        with urllib.request.urlopen(req, timeout=30) as res:
+            final_url = res.geturl()
+    except Exception as e:  # noqa: BLE001 - report any network problem plainly
+        raise RuntimeError('Cannot check for updates (%s).' % e) from e
+    m = re.search(r'/releases/tag/([^/?#]+)$', final_url)
+    if not m:
+        raise RuntimeError('No published release found on %s.' % repo)
+    return urllib.parse.unquote(m.group(1))
+
+
+def installed_release(site):
+    try:
+        with open(os.path.join(site, RELEASE_FILE)) as f:
+            return f.read().strip()
+    except OSError:
+        return ''
+
+
+def download_latest(repo, dest, tag=None):
+    tag = tag or latest_release_tag(repo)
+    url = 'https://github.com/%s/releases/download/%s/%s' % (repo, urllib.parse.quote(tag), ASSET)
+    print('Downloading %s: %s' % (tag, url))
     try:
         with urllib.request.urlopen(url, timeout=120) as res:
             total = int(res.headers.get('Content-Length') or 0)
@@ -61,23 +88,52 @@ def download_latest(repo, dest):
                 if not chunk:
                     break
                 data.write(chunk)
-                if total:
+                if total and sys.stdout.isatty():
                     print('\r  %d / %d MB' % (data.tell() >> 20, total >> 20), end='', flush=True)
-            print()
+            if total and sys.stdout.isatty():
+                print()
     except Exception as e:  # noqa: BLE001 - report any network problem plainly
         raise RuntimeError('Download failed (%s).' % e) from e
-    tmp = dest + '.tmp'
+    tmp, old = dest + '.tmp', dest + '.old'
     shutil.rmtree(tmp, ignore_errors=True)
     with zipfile.ZipFile(data) as zf:
         zf.extractall(tmp)
+    with open(os.path.join(tmp, RELEASE_FILE), 'w') as f:
+        f.write(tag + '\n')
     # Keep the Settlers II pack of a previous installation, if any
     if os.path.isdir(os.path.join(dest, 's2')) and not os.path.isdir(os.path.join(tmp, 's2')):
-        shutil.move(os.path.join(dest, 's2'), os.path.join(tmp, 's2'))
-    shutil.rmtree(dest, ignore_errors=True)
+        shutil.copytree(os.path.join(dest, 's2'), os.path.join(tmp, 's2'))
+    # Swap the folders (the server keeps running: only a short moment without files)
+    shutil.rmtree(old, ignore_errors=True)
+    if os.path.isdir(dest):
+        os.replace(dest, old)
     os.replace(tmp, dest)
+    shutil.rmtree(old, ignore_errors=True)
     version = os.path.join(dest, 'VERSION.txt')
     if os.path.isfile(version):
         print(open(version).read().strip())
+
+
+def update_site(repo, site, force=False):
+    """Install the latest release in site if it differs from the installed one. Returns True if it changed."""
+    tag = latest_release_tag(repo)
+    if not force and tag == installed_release(site) and os.path.isfile(os.path.join(site, 'index.html')):
+        print('Up to date: %s' % tag)
+        return False
+    download_latest(repo, site, tag)
+    return True
+
+
+def auto_update(repo, site, hours):
+    """Background thread: look for a new release regularly and install it while serving"""
+    while True:
+        time.sleep(hours * 3600)
+        try:
+            if update_site(repo, site):
+                print('%s  Updated to %s (players get it when they reload the page)'
+                      % (time.strftime('%Y-%m-%d %H:%M'), installed_release(site)))
+        except Exception as e:  # noqa: BLE001 - keep serving whatever happens
+            print('%s  %s' % (time.strftime('%Y-%m-%d %H:%M'), e))
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -801,7 +857,12 @@ def main():
     ap.add_argument('--dir', help='Folder to serve (default: ./dist if it exists, else ./site with the downloaded build)')
     ap.add_argument('--port', type=int, default=8080)
     ap.add_argument('--host', default='0.0.0.0', help='Address to listen on (127.0.0.1: this computer only)')
-    ap.add_argument('--update', action='store_true', help='Download the latest build before serving')
+    ap.add_argument('--update', action='store_true',
+                    help='Serve the published version (not ./dist) and download it again even if up to date')
+    ap.add_argument('--no-update', action='store_true',
+                    help='Do not look for new versions (by default: at start and every --check-every hours)')
+    ap.add_argument('--check-every', type=float, default=6, metavar='HOURS',
+                    help='While running, look for a new version every HOURS hours (default: 6, 0: never)')
     ap.add_argument('--repo', default=DEFAULT_REPO, help='GitHub repository publishing the builds')
     ap.add_argument('--s2', metavar='PATH', help='Attach YOUR Settlers II files (folder or .zip) for a private server')
     ap.add_argument('--quiet', action='store_true', help='Do not log every request')
@@ -844,16 +905,22 @@ def main():
         site = os.path.join(ROOT, 'dist')
     else:
         site = os.path.join(ROOT, 'site')
-    if args.update or not os.path.isfile(os.path.join(site, 'index.html')):
-        if args.dir and not args.update:
-            sys.exit('%s does not contain index.html' % site)
+    # The published version follows the releases. Your own build (./dist, or --dir) is never replaced unless --update
+    own_build = site != os.path.join(ROOT, 'site') and not args.update
+    follow_releases = not own_build and not args.no_update
+    if own_build and not os.path.isfile(os.path.join(site, 'index.html')):
+        sys.exit('%s does not contain index.html' % site)
+    if follow_releases or args.update or not os.path.isfile(os.path.join(site, 'index.html')):
         try:
-            download_latest(args.repo, site)
+            update_site(args.repo, site, force=args.update)
         except RuntimeError as e:
             if os.path.isfile(os.path.join(site, 'index.html')):
-                print('%s Serving the version already downloaded.' % e)
+                print('%s Serving the version already installed.' % e)
             else:
                 sys.exit('%s\nBuild the game yourself with ./build.sh, then run serve.py again (it serves dist/).' % e)
+    elif site == os.path.join(ROOT, 'dist'):
+        print('Serving your own build (dist/): it is not updated automatically. '
+              'Use --update to serve the published version instead.')
 
     if args.s2:
         manifest = json.load(open(os.path.join(site, 'data', 'manifest.json')))
@@ -875,6 +942,10 @@ def main():
     if args.host in ('0.0.0.0', '::'):
         for addr in local_addresses():
             print('  or  http://%s:%d/  (from other devices on the network)' % (addr, args.port))
+    if follow_releases and args.check_every > 0:
+        threading.Thread(target=auto_update, args=(args.repo, site, args.check_every), daemon=True).start()
+        print('New versions are installed automatically (checked every %g h; --no-update to disable).'
+              % args.check_every)
     print('Stop with Ctrl+C\n')
     try:
         server.serve_forever()
