@@ -160,6 +160,14 @@ Côté joueur :
   `GFX`), **ou une archive `.zip`** de ce dossier. Les fichiers sont copiés dans le stockage du navigateur
   (IndexedDB), rien n'est envoyé au serveur. Les noms en minuscules (version GOG) sont acceptés, et seuls `DATA`
   et `GFX` sont gardés.
+- **Son** : **Maj+M** coupe ou rétablit tout le son (musique et effets) pendant la partie, sans toucher aux
+  réglages de volume.
+- **Souris** : avec une souris, le jeu **capture le pointeur** au premier clic, comme la version de bureau. Il peut
+  alors placer le curseur sur l'icône par défaut (par exemple « construire une route » quand on clique sur un
+  drapeau) et faire défiler la carte au clic droit à vitesse normale. **Échap** libère la souris, un clic dans le
+  jeu la reprend.
+- **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre
+  réduite) ; elle n'est simplement plus dessinée.
 - **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
   (au minimum 800×600). Le bouton **⛶** en haut à droite passe en **plein écran**, et en paysage sur les
   téléphones qui le permettent. Safari sur iPhone n'autorise pas le plein écran d'une page : ajoutez-la à
@@ -411,6 +419,16 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
 - La taille du jeu est pilotée par la page : la fonction exportée `rttr_resizeScreen()` adapte la résolution à
   l'espace disponible (fenêtre ou plein écran, minimum 800×600) et la fenêtre SDL n'est plus redimensionnable
   d'elle-même. Le plein écran passe par le bouton ⛶ de la page (les navigateurs l'exigent après un geste).
+- **Souris** : une page web ne peut pas déplacer le pointeur, or RTTR le fait souvent (curseur placé sur le bouton par
+  défaut des fenêtres, défilement de la carte au clic droit). Avec une souris, le driver SDL passe donc en mode
+  relatif au premier clic (Pointer Lock) : SDL suit alors lui-même la position, que le jeu peut modifier. Quand le
+  pointeur n'est pas capturé, le défilement de la carte mesure chaque mouvement depuis le précédent, au lieu de
+  s'emballer.
+- **Onglet en arrière-plan** : les navigateurs n'appellent plus la boucle principale d'un onglet masqué. La page
+  appelle alors `rttr_backgroundTick()` toutes les 20 ms depuis un Web Worker (ses minuteurs ne sont pas ralentis),
+  ou à défaut un minuteur normal : la simulation avance sans dessin et rattrape le temps écoulé.
+- **Couper le son** : Maj+M en partie. `AudioDriverWrapper` garde les volumes réglés et applique 0 pendant la
+  coupure.
 
 ### Rendu (OpenGL → WebGL)
 

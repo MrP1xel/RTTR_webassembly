@@ -1,0 +1,219 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 09:26:52 +0000
+Subject: [PATCH] Web build: mute key, mouse capture, game running in a hidden
+ tab
+
+- Shift+M mutes/unmutes all sounds in game (AudioDriverWrapper keeps
+  the volumes and applies 0 while muted)
+- With a mouse, lock the pointer to the game on the first click so the
+  game can move its cursor like the desktop version (default button of
+  action windows, map scrolling)
+- Map scrolling no longer relies on moving the cursor back when the
+  pointer is not locked: it measures from the last position instead of
+  racing to the other end of the map
+- Export rttr_backgroundTick() to run the game simulation (catching up
+  with the elapsed time) while the browser does not call the main loop
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ extras/videoDrivers/SDL2/VideoSDL2.cpp      | 10 +++++++
+ libs/s25client/s25client.cpp                | 28 ++++++++++++++++++
+ libs/s25main/desktops/dskGameInterface.cpp  | 32 +++++++++++++++++++--
+ libs/s25main/drivers/AudioDriverWrapper.cpp | 14 +++++++--
+ libs/s25main/drivers/AudioDriverWrapper.h   |  5 ++++
+ 5 files changed, 85 insertions(+), 4 deletions(-)
+
+diff --git a/extras/videoDrivers/SDL2/VideoSDL2.cpp b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+index bfa375d..77788bd 100644
+--- a/extras/videoDrivers/SDL2/VideoSDL2.cpp
++++ b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+@@ -20,6 +20,9 @@
+ #include <algorithm>
+ #include <memory>
+ 
++#ifdef __EMSCRIPTEN__
++#    include <emscripten.h>
++#endif
+ #ifdef _WIN32
+ #    include <boost/nowide/convert.hpp>
+ #    ifndef WIN32_LEAN_AND_MEAN
+@@ -443,6 +446,13 @@ bool VideoSDL2::messageLoop()
+                 break;
+             }
+             case SDL_MOUSEBUTTONDOWN:
++#ifdef __EMSCRIPTEN__
++                // With a mouse, lock the pointer to the game (from the first click on): the game then tracks the
++                // cursor itself and can move it, e.g. onto the default button of a window or back to where map
++                // scrolling started. The browser releases it with Escape; the next click locks it again.
++                if(!SDL_GetRelativeMouseMode() && emscripten_run_script_int("matchMedia('(pointer: fine)').matches|0"))
++                    SDL_SetRelativeMouseMode(SDL_TRUE);
++#endif
+                 mouse_xy.pos = getGuiScale().screenToView(Position(ev.button.x, ev.button.y));
+ 
+                 switch(ev.button.button)
+diff --git a/libs/s25client/s25client.cpp b/libs/s25client/s25client.cpp
+index 3df7c5f..dd4bf61 100644
+--- a/libs/s25client/s25client.cpp
++++ b/libs/s25client/s25client.cpp
+@@ -17,7 +17,10 @@
+ #include "files.h"
+ #include "helpers/format.hpp"
+ #include "mygettext/mygettext.h"
++#include "network/GameClient.h"
++#include "network/GameServer.h"
+ #include "ogl/glAllocator.h"
++#include "liblobby/LobbyClient.h"
+ #include "libsiedler2/libsiedler2.h"
+ #include "s25util/LocaleHelper.h"
+ #include "s25util/Log.h"
+@@ -55,6 +58,31 @@ extern "C" EMSCRIPTEN_KEEPALIVE int rttr_resizeScreen(int width, int height)
+     mode.resizeable = false;
+     return VIDEODRIVER.resizeScreen(size, mode) ? 1 : 0;
+ }
++
++/// Called by the web page while its tab is hidden: browsers then stop calling the main loop, which would freeze the
++/// game. Runs the game simulation (no drawing) and catches up with the elapsed time. Returns the game frames run.
++extern "C" EMSCRIPTEN_KEEPALIVE int rttr_backgroundTick()
++{
++    int numFrames = 0;
++    try
++    {
++        // A game frame (GF) runs at most once per call when it is due: repeat to catch up after a long pause
++        for(int i = 0; i < 100; i++)
++        {
++            const unsigned gf = GAMECLIENT.getGFNumber();
++            LOBBYCLIENT.run();
++            GAMECLIENT.run();
++            GAMESERVER.run();
++            if(GAMECLIENT.getGFNumber() == gf)
++                break;
++            ++numFrames;
++        }
++    } catch(const std::exception& e)
++    {
++        LOG.write("Background game update failed: %1%\n", LogTarget::Stderr) % e.what();
++    }
++    return numFrames;
++}
+ #endif
+ #if RTTR_HAS_VLD
+ #    include <vld.h>
+diff --git a/libs/s25main/desktops/dskGameInterface.cpp b/libs/s25main/desktops/dskGameInterface.cpp
+index f9d551a..60a54b0 100644
+--- a/libs/s25main/desktops/dskGameInterface.cpp
++++ b/libs/s25main/desktops/dskGameInterface.cpp
+@@ -10,6 +10,7 @@
+ #include "Loader.h"
+ #include "NWFInfo.h"
+ #include "Settings.h"
++#include "drivers/AudioDriverWrapper.h"
+ #include "SoundManager.h"
+ #include "WindowManager.h"
+ #include "addons/AddonMaxWaterwayLength.h"
+@@ -88,6 +89,10 @@
+ #include <algorithm>
+ #include <cstdio>
+ #include <utility>
++#ifdef __EMSCRIPTEN__
++#    include <emscripten.h>
++#    include <emscripten/html5.h>
++#endif
+ 
+ namespace {
+ enum
+@@ -772,9 +777,19 @@ bool dskGameInterface::msgMouseMove(const MouseCoords& mc)
+             acceleration = -acceleration;
+ 
+         gwv.moveBy((mc.pos - startScrollPt) * acceleration);
+-        VIDEODRIVER.setMousePos(startScrollPt);
+ 
+-        if(!SETTINGS.global.smartCursor)
++        bool canMoveMouse = true;
++#ifdef __EMSCRIPTEN__
++        // A web page can only move the mouse cursor while the pointer is locked to the game. Otherwise the cursor
++        // stays where it is and the distance to the start point would keep growing: measure from the last position.
++        EmscriptenPointerlockChangeEvent pointerLock;
++        canMoveMouse = emscripten_get_pointerlock_status(&pointerLock) == EMSCRIPTEN_RESULT_SUCCESS
++                       && pointerLock.isActive;
++#endif
++        if(canMoveMouse)
++            VIDEODRIVER.setMousePos(startScrollPt);
++
++        if(!SETTINGS.global.smartCursor || !canMoveMouse)
+             startScrollPt = mc.pos;
+     }
+ 
+@@ -950,6 +965,19 @@ bool dskGameInterface::msgKeyDown(const KeyEvent& ke)
+         case 'Z': // shift-z, zoom out
+             gwv.setZoomFactor(getPreviousZoomLevel(gwv.getCurrentTargetZoomFactor()));
+             return true;
++        case 'M': // shift-m, mute/unmute all sounds
++        {
++            const bool muted = AUDIODRIVER.toggleMute();
++#ifdef __EMSCRIPTEN__
++            // Let the web page show it (it can tell the player in their language)
++            emscripten_run_script(muted ? "Module.onSoundMuted && Module.onSoundMuted(true)" :
++                                          "Module.onSoundMuted && Module.onSoundMuted(false)");
++#else
++            messenger.addMessage("", 0, ChatDestination::System, muted ? _("Sound off (Shift+M)") : _("Sound on"),
++                                 COLOR_YELLOW);
++#endif
++            return true;
++        }
+     }
+ 
+     return false;
+diff --git a/libs/s25main/drivers/AudioDriverWrapper.cpp b/libs/s25main/drivers/AudioDriverWrapper.cpp
+index cd73ef7..25b724e 100644
+--- a/libs/s25main/drivers/AudioDriverWrapper.cpp
++++ b/libs/s25main/drivers/AudioDriverWrapper.cpp
+@@ -55,14 +55,24 @@ void AudioDriverWrapper::changeVolume(EffectPlayId play_id, uint8_t volume)
+ 
+ void AudioDriverWrapper::setMasterEffectVolume(uint8_t volume)
+ {
++    effectVolume_ = volume;
+     if(audiodriver_)
+-        audiodriver_->setMasterEffectVolume(volume);
++        audiodriver_->setMasterEffectVolume(muted_ ? 0 : volume);
+ }
+ 
+ void AudioDriverWrapper::setMusicVolume(uint8_t volume)
+ {
++    musicVolume_ = volume;
+     if(audiodriver_)
+-        audiodriver_->setMusicVolume(volume);
++        audiodriver_->setMusicVolume(muted_ ? 0 : volume);
++}
++
++bool AudioDriverWrapper::toggleMute()
++{
++    muted_ = !muted_;
++    setMasterEffectVolume(effectVolume_);
++    setMusicVolume(musicVolume_);
++    return muted_;
+ }
+ 
+ std::string AudioDriverWrapper::getName() const
+diff --git a/libs/s25main/drivers/AudioDriverWrapper.h b/libs/s25main/drivers/AudioDriverWrapper.h
+index f0357a6..cbbec76 100644
+--- a/libs/s25main/drivers/AudioDriverWrapper.h
++++ b/libs/s25main/drivers/AudioDriverWrapper.h
+@@ -64,11 +64,16 @@ public:
+ 
+     void setMasterEffectVolume(uint8_t volume);
+     void setMusicVolume(uint8_t volume);
++    /// Mute or unmute all sounds (music and effects) without changing the volume settings. Returns the new state
++    bool toggleMute();
++    bool isMuted() const { return muted_; }
+ 
+     std::string getName() const;
+ 
+ private:
+     using Handle = std::unique_ptr<driver::IAudioDriver, void (*)(driver::IAudioDriver*)>;
++    bool muted_ = false;
++    uint8_t effectVolume_ = 255, musicVolume_ = 255; ///< Volumes to use when not muted
+     bool init();
+     void msgMusicFinished() override;
+     SoundHandle createSoundHandle(const driver::RawSoundHandle& rawHandle);
