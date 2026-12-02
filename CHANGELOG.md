@@ -3,6 +3,11 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 2 décembre 2026 — icônes d'onglet
+
+- Chaque page a son **icône dans l'onglet** du navigateur : le jeu (une maison), le tableau de bord (des barres),
+  les statistiques du serveur `/admin` (un engrenage) et les graphiques `/graphs` (une courbe).
+
 ## 2 décembre 2026 — mines épuisées détruites, écran de lancement épuré
 
 - **Mines épuisées détruites automatiquement** : quand une de vos mines n'a plus de minerai, le jeu la détruit
