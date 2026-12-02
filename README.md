@@ -300,18 +300,46 @@ La page s'actualise toutes les 30 s et affiche :
   espace utilisé ;
 - pour chaque joueur : en jeu (et depuis quand) ou dernière activité, temps total passé en jeu, dernière
   sauvegarde (carte, temps de partie, date), nombre de sauvegardes et de replays, espace utilisé ;
-- en cliquant sur un joueur : ses dates d'inscription et de connexion, et le détail de chaque sauvegarde et de
-  chaque replay (carte, temps de partie, joueurs et IA, date, taille).
+- en cliquant sur un joueur : ses dates d'inscription et de connexion, **sa partie en cours** (voir ci-dessous),
+  et le détail de chaque sauvegarde et de chaque replay (carte, temps de partie, joueurs et IA, date, taille).
+
+**Partie en cours** : pour chaque participant (le joueur et les IA) : peuple, couleur, vaincu ou non, les valeurs
+de la fenêtre Statistiques du jeu (pays, habitants, bâtiments, marchandises, militaire, or, productivité, ennemis
+vaincus), et, en dépliant, les **stocks** et les **habitants** des entrepôts (comme la fenêtre Inventaire) et les
+**bâtiments** par type avec les chantiers en cours. Les noms sont dans la langue choisie dans le jeu.
 
 D'où viennent les informations :
 
-- **En jeu / temps passé en jeu** : la page du jeu prévient le serveur toutes les minutes pendant une partie
+- **En jeu / temps passé en jeu** : la page du jeu prévient le serveur toutes les 30 s pendant une partie
   (fichier `accounts/activity.json`).
+- **Partie en cours** : à chaque signal, la page lit l'état de la partie dans le moteur (fonction
+  `rttr_game_state_json`, patch `0006`) et l'envoie avec. Le serveur garde seulement le dernier état de chaque
+  joueur, en mémoire (il réapparaît dans les 30 s après un redémarrage du serveur), et l'efface quand la partie
+  s'arrête. Ces chiffres viennent du navigateur du joueur : ils suffisent pour suivre les parties, pas comme preuve
+  contre la triche. Avec un moteur compilé sans ce patch, la page ne montre simplement pas de partie en cours.
 - **Carte, temps de partie, adversaires** : lus dans l'en-tête des fichiers `.sav` et `.rpl` (format de RTTR ;
   temps de partie = images de jeu × 50 ms, comme l'horloge du jeu). Ils correspondent à la **dernière
-  sauvegarde**, pas à l'instant présent : l'état de la partie en cours (population, bâtiments…) n'est pas connu
-  du serveur. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
+  sauvegarde**. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
 - Les joueurs sans compte n'apparaissent pas.
+
+### Graphiques des parties (`/graphs`)
+
+Réservée aux mêmes administrateurs que `/admin` (lien **Graphiques des parties** en haut de `/admin`, et
+**Graphiques** à côté de chaque partie en cours). On choisit un compte et une de ses parties enregistrées :
+
+- **Comparaison des joueurs** : une courbe par participant (joueur et IA) pour chaque valeur de la fenêtre
+  Statistiques (pays, bâtiments, habitants, marchandises, puissance militaire, or, productivité, ennemis vaincus),
+  selon le temps de partie, avec le tableau des dernières valeurs ;
+- **Économie d'un joueur** (au choix parmi les participants) : un petit graphique par marchandise en stock, par
+  métier et par type de bâtiment (avec les chantiers), triés par valeur actuelle, avec un filtre par nom.
+
+Survol (ou toucher, ou flèches du clavier) : valeurs exactes à un instant. La page s'actualise toutes les 30 s.
+
+L'historique est enregistré par `serve.py` à chaque signal de la page du jeu (toutes les 30 s, rien pendant une
+pause) dans `accounts/history/<joueur>/<début>.jsonl` (une ligne par point, environ 3 Ko pour 4 joueurs). Une
+nouvelle partie commence quand la carte change ou que le temps de partie recule (autre sauvegarde). Les 10
+dernières parties de chaque joueur sont gardées ; la page reçoit au plus 360 points par partie (répartis sur toute
+la durée).
 
 ### Option : joindre vos fichiers Settlers II au site
 
@@ -349,6 +377,9 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
 
 ### Moteur
 
+- **État de la partie pour le serveur** : `rttr_game_state_json()` (exportée du `.wasm`,
+  `libs/s25main/WebGameState.cpp`) renvoie en JSON la carte, le temps de jeu et, pour chaque joueur, ses
+  statistiques, l'inventaire des entrepôts et ses bâtiments. La page l'appelle entre deux images (`Module.ccall`).
 - **Drivers liés statiquement** : RTTR charge normalement ses drivers vidéo et audio comme bibliothèques
   dynamiques (`dlopen`), ce qui est impossible dans un navigateur. Ils sont liés dans l'exécutable
   (`RTTR_STATIC_DRIVERS`) et `DriverWrapper` utilise une table interne de leurs points d'entrée.
@@ -396,7 +427,8 @@ RTTR utilise l'OpenGL « à l'ancienne » (pipeline fixe). Le rendu passe par l'
   (`GET api/files`, archive `.tar.gz`) et renvoyé fichier par fichier (`PUT` / `DELETE api/files/<chemin>`).
   Sans serveur de comptes (`api/status` absent), mode navigateur seul.
 - Page de statistiques `/admin` (servie par `serve.py` depuis `web/admin.html`, réservée aux comptes `--admin`) :
-  activité des joueurs (signal `POST api/ping` pendant les parties) et lecture des en-têtes de sauvegardes.
+  activité des joueurs (signal `POST api/ping` pendant les parties, avec l'état de la partie en cours) et lecture
+  des en-têtes de sauvegardes.
 - Export / import des sauvegardes en `.zip` (écrit sans compression, relu avec ou sans compression), sans
   bibliothèque externe.
 
@@ -457,6 +489,7 @@ patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
+web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
 ```

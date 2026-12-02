@@ -130,7 +130,7 @@ def safe_relpath(path):
 
 # Game time of one game frame at normal speed (the in-game clock uses it: SPEED_GF_LENGTHS in RTTR)
 GF_SECONDS = 0.05
-PLAYING_TIMEOUT = 150  # A player is "playing" while the page reports in at least this often (it does every 60 s)
+PLAYING_TIMEOUT = 150  # A player is "playing" while the page reports in at least this often (it does every 30 s)
 
 
 def read_game_header(path):
@@ -182,6 +182,166 @@ def read_game_header(path):
         return None
 
 
+GAME_STATS = ('country', 'buildings', 'inhabitants', 'merchandise', 'military', 'gold', 'productivity', 'vanquished')
+
+
+def clean_game_state(game):
+    """State of a running game sent by the page (read from the engine). It comes from the player's browser:
+    keep only the expected fields, with the expected types and bounded sizes."""
+    if not isinstance(game, dict):
+        return None
+
+    def text(v, limit=80):
+        return v[:limit] if isinstance(v, str) else ''
+
+    def number(v):
+        return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 1 << 32 else 0
+
+    def counts(v):
+        out = []
+        for item in v if isinstance(v, list) else []:
+            if isinstance(item, list) and len(item) == 2 and isinstance(item[0], str) and number(item[1]):
+                out.append([text(item[0], 60), item[1]])
+        return out[:120]
+
+    players = []
+    for p in game.get('players') if isinstance(game.get('players'), list) else []:
+        if not isinstance(p, dict):
+            continue
+        stats = p.get('stats') if isinstance(p.get('stats'), dict) else {}
+        color = text(p.get('color'), 7)
+        players.append({
+            'id': number(p.get('id')), 'name': text(p.get('name')), 'ai': p.get('ai') is True,
+            'defeated': p.get('defeated') is True, 'nation': text(p.get('nation'), 20), 'team': number(p.get('team')),
+            'color': color if re.fullmatch(r'#[0-9a-f]{6}', color) else '#888888',
+            'stats': {k: number(stats.get(k)) for k in GAME_STATS},
+            'goods': counts(p.get('goods')), 'people': counts(p.get('people')),
+            'buildings': counts(p.get('buildings')), 'sites': counts(p.get('sites'))})
+        if len(players) >= 16:
+            break
+    return {'map': text(game.get('map'), 120), 'gf': number(game.get('gf')), 'replay': game.get('replay') is True,
+            'localPlayer': number(game.get('localPlayer')), 'players': players}
+
+
+HISTORY_GAMES = 10     # Games kept per player for the graphs page (the oldest are deleted)
+HISTORY_POINTS = 360   # Points per game sent to the graphs page (longer games are thinned out evenly)
+
+
+def merged_counts(pairs):
+    """[[name, n], ...] -> {name: n}, adding up the entries with the same name"""
+    out = {}
+    for name, n in pairs:
+        out[name] = out.get(name, 0) + n
+    return out
+
+
+class GameHistory:
+    """Evolution of each player's running game, for the graphs page.
+
+    One file per game: accounts/history/<player>/<start time>.jsonl. The first line describes the game, then one
+    line per state received from the game page (every 30 s of real time; nothing while the game is paused)."""
+
+    def __init__(self, root):
+        self.root = os.path.join(root, 'history')
+        self.lock = threading.Lock()
+        self.current = {}  # player -> {'id', 'map', 'replay', 'localPlayer', 'gf'} of the game being recorded
+
+    def _dir(self, key):
+        return os.path.join(self.root, key)
+
+    def _files(self, key):
+        try:
+            return sorted((f for f in os.listdir(self._dir(key)) if re.fullmatch(r'\d+\.jsonl', f)),
+                          key=lambda f: int(f[:-6]))
+        except FileNotFoundError:
+            return []
+
+    @staticmethod
+    def _read(path):
+        header, samples = None, []
+        with open(path, encoding='utf-8') as f:
+            for line in f:
+                try:
+                    item = json.loads(line)
+                except ValueError:
+                    continue  # Line cut by a crash
+                if header is None:
+                    header = item
+                else:
+                    samples.append(item)
+        return header, samples
+
+    def _restore(self, key):
+        """After a restart of the server: the game recorded last, to continue it"""
+        files = self._files(key)
+        if not files:
+            return None
+        header, samples = self._read(os.path.join(self._dir(key), files[-1]))
+        if not header:
+            return None
+        return {'id': files[-1][:-6], 'map': header.get('map'), 'replay': header.get('replay'),
+                'localPlayer': header.get('localPlayer'), 'gf': samples[-1]['gf'] if samples else -1}
+
+    def record(self, key, game, now):
+        with self.lock:
+            cur = self.current.get(key) or self._restore(key)
+            same = cur and cur['map'] == game['map'] and cur['replay'] == game['replay'] \
+                and cur['localPlayer'] == game['localPlayer'] and game['gf'] >= cur['gf']
+            if same and game['gf'] == cur['gf']:
+                return  # Paused: nothing new
+            os.makedirs(self._dir(key), exist_ok=True)
+            if not same:
+                gid = str(int(now * 1000))
+                cur = {'id': gid, 'map': game['map'], 'replay': game['replay'], 'localPlayer': game['localPlayer'],
+                       'gf': -1}
+                header = {'map': game['map'], 'replay': game['replay'], 'localPlayer': game['localPlayer'],
+                          'startedAt': int(now),
+                          'players': [{k: p[k] for k in ('id', 'name', 'ai', 'nation', 'team', 'color')}
+                                      for p in game['players']]}
+                with open(os.path.join(self._dir(key), gid + '.jsonl'), 'w', encoding='utf-8') as f:
+                    f.write(json.dumps(header, ensure_ascii=False, separators=(',', ':')) + '\n')
+                for old in self._files(key)[:-HISTORY_GAMES]:
+                    try:
+                        os.remove(os.path.join(self._dir(key), old))
+                    except OSError:
+                        pass
+            sample = {'t': int(now), 'gf': game['gf'], 'p': [{
+                'id': p['id'], 'defeated': p['defeated'], 's': [p['stats'][k] for k in GAME_STATS],
+                'g': merged_counts(p['goods']), 'j': merged_counts(p['people']),
+                'b': merged_counts(p['buildings']), 'c': merged_counts(p['sites'])} for p in game['players']]}
+            with open(os.path.join(self._dir(key), cur['id'] + '.jsonl'), 'a', encoding='utf-8') as f:
+                f.write(json.dumps(sample, ensure_ascii=False, separators=(',', ':')) + '\n')
+            cur['gf'] = game['gf']
+            self.current[key] = cur
+
+    def games(self, key):
+        """The recorded games of a player, the most recent first (without the data)"""
+        out = []
+        for name in reversed(self._files(key)):
+            path = os.path.join(self._dir(key), name)
+            try:
+                header, samples = self._read(path)
+            except OSError:
+                continue
+            if not header:
+                continue
+            out.append({'id': name[:-6], 'map': header.get('map'), 'replay': header.get('replay'),
+                        'startedAt': header.get('startedAt'), 'updatedAt': samples[-1]['t'] if samples else header.get('startedAt'),
+                        'players': header.get('players', []), 'points': len(samples),
+                        'gf': samples[-1]['gf'] if samples else 0})
+        return out
+
+    def load(self, key, gid):
+        path = os.path.join(self._dir(key), gid + '.jsonl')
+        if not re.fullmatch(r'\d+', gid) or not os.path.isfile(path):
+            raise ApiError(404, 'Partie introuvable.')
+        header, samples = self._read(path)
+        if len(samples) > HISTORY_POINTS:  # Evenly spread points, always with the last one
+            step = (len(samples) - 1) / (HISTORY_POINTS - 1)
+            samples = [samples[round(i * step)] for i in range(HISTORY_POINTS)]
+        return dict(header or {}, id=gid, stats=list(GAME_STATS), samples=samples)
+
+
 class Accounts:
     def __init__(self, root, signup=True, quota_mb=200, admins=()):
         self.root = os.path.abspath(root)
@@ -203,6 +363,9 @@ class Accounts:
         self.sessions = {k: v for k, v in self.sessions.items() if v['expires'] > now and v['user'] in self.users}
         # Per player: lastLogin, lastSeen, playingSince, lastPing, playSeconds
         self.activity = self._load('activity.json')
+        # Per player: last state of the running game sent by the page, and when (kept in memory only)
+        self.live_games = {}
+        self.history = GameHistory(self.root)
 
     # -- storage ------------------------------------------------------------------------------------------------------
     def _load(self, name):
@@ -314,9 +477,18 @@ class Accounts:
             a['lastLogin'] = a['lastSeen']
         self.save_activity(force=login)
 
-    def ping(self, key, playing):
-        """The game page reports in every 60 s while a game runs, and when it stops"""
+    def ping(self, key, playing, game=None):
+        """The game page reports in every 30 s while a game runs (with the state of the game), and when it stops"""
         now = time.time()
+        game = clean_game_state(game) if playing else None
+        if game:
+            self.live_games[key] = {'received': int(now), 'state': game}
+            try:
+                self.history.record(key, game, now)
+            except OSError as e:
+                print('Cannot record the game history of %s: %s' % (key, e), file=sys.stderr)
+        else:
+            self.live_games.pop(key, None)
         a = self.activity.setdefault(key, {})
         last = a.get('lastPing', 0)
         if last and now - last < PLAYING_TIMEOUT:
@@ -342,6 +514,9 @@ class Accounts:
         for key, user in sorted(self.users.items()):
             a = self.activity.get(key, {})
             playing = bool(a.get('lastPing')) and now - a['lastPing'] < PLAYING_TIMEOUT
+            live = self.live_games.get(key)
+            if live and now - live['received'] >= PLAYING_TIMEOUT:
+                live = None
             saves, replays, usage = [], [], 0
             base = self.user_dir(key)
             for root, dirs, files in os.walk(base):
@@ -363,7 +538,8 @@ class Accounts:
                 'name': user['name'], 'admin': key in self.admins, 'created': user.get('created'),
                 'lastLogin': a.get('lastLogin'), 'lastSeen': a.get('lastSeen'), 'playing': playing,
                 'playingSince': a.get('playingSince') if playing else None,
-                'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays})
+                'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays,
+                'game': dict(live['state'], received=live['received']) if live and playing else None})
         return {'now': int(now), 'signup': self.signup, 'quota': self.quota, 'players': players}
 
     # -- files --------------------------------------------------------------------------------------------------------
@@ -450,16 +626,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self._api_path() is not None:
             return self._api('GET')
-        if urllib.parse.urlsplit(self.path).path.rstrip('/').endswith('/admin'):
-            return self._admin_page()
+        page = urllib.parse.urlsplit(self.path).path.rstrip('/')
+        if page.endswith('/admin'):
+            return self._admin_page('admin.html')
+        if page.endswith('/graphs'):
+            return self._admin_page('graphs.html')
         return super().do_GET()
 
-    def _admin_page(self):
-        """Server statistics page (web/admin.html of this repository; the data needs a signed-in administrator)"""
+    def _admin_page(self, name):
+        """Server statistics pages (web/admin.html and web/graphs.html of this repository; the data needs a
+        signed-in administrator)"""
         if self.server.accounts is None:
             return self.send_error(404)
         try:
-            with open(os.path.join(ROOT, 'web', 'admin.html'), 'rb') as f:
+            with open(os.path.join(ROOT, 'web', name), 'rb') as f:
                 body = f.read()
         except OSError:
             return self.send_error(404)
@@ -516,9 +696,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             raise ApiError(413, 'Fichier trop gros.')
         return self.rfile.read(length) if length else b''
 
-    def _json(self):
+    def _json(self, limit=64 << 10):
         try:
-            data = json.loads(self._body(64 << 10) or b'{}')
+            data = json.loads(self._body(limit) or b'{}')
         except ValueError:
             raise ApiError(400, 'Requête invalide') from None
         if not isinstance(data, dict):
@@ -565,12 +745,23 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 raise ApiError(401, 'Session expirée : reconnectez-vous.')
             accounts.touch(key)
             if route == 'ping' and method == 'POST':
-                accounts.ping(key, bool(self._json().get('playing', True)))
+                data = self._json(512 << 10)  # With the state of the running game
+                accounts.ping(key, bool(data.get('playing', True)), data.get('game'))
                 return self._send(200, {'ok': True})
+            if route.startswith('admin/') and key not in accounts.admins:
+                raise ApiError(403, 'Réservé aux administrateurs du serveur.')
             if route == 'admin/stats' and method == 'GET':
-                if key not in accounts.admins:
-                    raise ApiError(403, 'Réservé aux administrateurs du serveur.')
                 return self._send(200, accounts.stats())
+            if route == 'admin/history' and method == 'GET':
+                return self._send(200, {'players': [
+                    {'key': k, 'name': u['name'], 'playing': time.time() - accounts.live_games.get(k, {}).get('received', 0)
+                     < PLAYING_TIMEOUT, 'games': accounts.history.games(k)}
+                    for k, u in sorted(accounts.users.items())]})
+            if route.startswith('admin/history/') and method == 'GET':
+                parts = urllib.parse.unquote(route[len('admin/history/'):]).split('/')
+                if len(parts) != 2 or parts[0] not in accounts.users:
+                    raise ApiError(404, 'Partie introuvable.')
+                return self._send(200, accounts.history.load(parts[0], parts[1]))
             if route == 'password' and method == 'POST':
                 data = self._json()
                 accounts.verify(accounts.users[key]['name'], str(data.get('old', '')), self.client_address[0])
@@ -679,6 +870,7 @@ def main():
                                                         '' if server.accounts.signup else ', sign-up disabled'))
         if args.admin:
             print('Statistics: http://localhost:%d/admin  (administrators: %s)' % (args.port, ', '.join(args.admin)))
+            print('Graphs:     http://localhost:%d/graphs' % args.port)
     print('Open  http://localhost:%d/' % args.port)
     if args.host in ('0.0.0.0', '::'):
         for addr in local_addresses():

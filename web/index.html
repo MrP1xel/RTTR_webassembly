@@ -480,10 +480,21 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     });
   }
 
+  // State of the running game (map, and per player: statistics, wares, people, buildings), read from the engine
+  // (rttr_game_state_json, patch 0006). null outside a game or with an engine built without it.
+  const gameState = () => {
+    try {
+      if (!Module._rttr_game_state_json) return null;
+      return JSON.parse(Module.ccall('rttr_game_state_json', 'string', [], []));
+    } catch (e) { return null; }
+  };
   const ping = playing => {
     if (mode !== 'user' || !started) return;
-    api('ping', {method: 'POST', keepalive: true, headers: {'Content-Type': 'application/json'},
-                 body: JSON.stringify({playing})}).catch(() => {});
+    const body = {playing};
+    if (playing) body.game = gameState();
+    // keepalive (the request outlives the page) only for the small last ping: it is limited to 64 KB
+    api('ping', {method: 'POST', keepalive: !playing, headers: {'Content-Type': 'application/json'},
+                 body: JSON.stringify(body)}).catch(() => {});
   };
 
   // ---- Export / import of the saves (a .zip with the game's user directory) -----------------------------------------
@@ -720,9 +731,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     fitGame();
     setInterval(persist, mode === 'user' ? 10000 : 15000);
     if (mode === 'user') {
-      // Tell the server a game is running (server statistics: who is playing, play time)
+      // Tell the server a game is running, with its current state (server statistics page)
       ping(true);
-      setInterval(() => ping(true), 60000);
+      setInterval(() => ping(true), 30000);
     }
     document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); });
     window.addEventListener('pagehide', () => { persist(true); ping(false); });

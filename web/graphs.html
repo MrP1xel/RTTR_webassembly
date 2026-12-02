@@ -1,0 +1,466 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Graphiques des parties</title>
+<style>
+/* Same look as admin.html (night brown ground, parchment ink, gold accent). Series colours: validated categorical
+   palette (dark steps) on the panel surface #221c14 */
+:root{color-scheme:dark;--bg:#14110d;--panel:#221c14;--panel2:#1b1610;--line:#5a4a32;--grid:#5a4a3255;--ink:#efe6d4;--muted:#b9ac8e;--gold:#d9a441;--on-gold:#1b150c;--err:#ff9a8a;--ok:#8fd18b;
+  --s1:#338ced;--s2:#e76624;--s3:#00a888;--s4:#d28e05;--s5:#e24d8b;--s6:#0aac23;--s7:#9887ef;--s8:#eb6263}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:1280px;margin:0 auto;padding:24px max(16px,env(safe-area-inset-left,0px)) 48px max(16px,env(safe-area-inset-right,0px))}
+header{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:baseline;justify-content:space-between;margin-bottom:16px}
+h1{margin:0;font-size:clamp(24px,4vw,32px);line-height:1.1;letter-spacing:-.02em}
+h2{margin:28px 0 4px;font-size:18px}
+h3{margin:0;font-size:14px;font-weight:600}
+.muted{color:var(--muted)}
+.small{font-size:13px}
+a,.link{color:var(--gold)}
+.link{appearance:none;background:none;border:0;padding:0;font:inherit;text-decoration:underline;cursor:pointer}
+.filters{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:end;margin-bottom:8px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:13px;color:var(--muted)}
+select,input{font:inherit;color:var(--ink);background:#0005;border:1px solid var(--line);border-radius:6px;padding:8px 10px;min-height:40px;max-width:100%}
+select:focus,input:focus,button:focus-visible,a:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+.seg{display:flex;flex-wrap:wrap;gap:6px}
+.seg button{appearance:none;font:inherit;font-size:14px;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 12px;min-height:36px;cursor:pointer;display:inline-flex;align-items:center;gap:7px}
+.seg button[aria-pressed="true"]{border-color:var(--gold);background:#d9a44122;font-weight:600}
+.legend{display:flex;flex-wrap:wrap;gap:6px 18px;margin:10px 0 12px;font-size:14px}
+.legend span{display:inline-flex;align-items:center;gap:7px}
+.key{display:inline-block;width:16px;height:0;border-top:2px solid currentColor;flex:none}
+.tag{font-size:11px;color:var(--muted);border:1px solid var(--line);border-radius:4px;padding:0 5px}
+.tag.lost{color:var(--err);border-color:var(--err)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr));gap:12px}
+.grid.small{grid-template-columns:repeat(auto-fill,minmax(min(100%,165px),1fr))}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px 8px;position:relative}
+.card .head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.card .now{font-variant-numeric:tabular-nums;font-weight:650;font-size:18px;white-space:nowrap}
+.card .sub{font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+.chart{position:relative;margin-top:6px;touch-action:pan-y}
+.chart svg{display:block;width:100%;overflow:visible}
+.chart text{fill:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+.chart .gridline{stroke:var(--grid);stroke-width:1}
+.chart .series{fill:none;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.chart .cross{stroke:var(--muted);stroke-width:1;visibility:hidden}
+.chart .dot{stroke:var(--panel);stroke-width:2;visibility:hidden}
+.chart.hover .cross,.chart.hover .dot{visibility:visible}
+.tip{position:absolute;z-index:5;pointer-events:none;background:#0d0b08f2;border:1px solid var(--line);border-radius:8px;padding:8px 10px;font-size:13px;min-width:140px;max-width:260px;box-shadow:0 6px 20px #0008}
+.tip .t{color:var(--muted);font-size:12px;margin-bottom:4px}
+.tip .row{display:flex;align-items:center;gap:8px;line-height:1.5}
+.tip .row b{font-variant-numeric:tabular-nums;min-width:3ch}
+.tip .row span:last-child{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+details.group{margin-top:14px}
+details.group>summary{cursor:pointer;font-weight:600;font-size:16px;padding:6px 0}
+details.group>summary .muted{font-weight:400;font-size:14px}
+.tools{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;margin:4px 0 10px}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{text-align:left;padding:7px 12px;border-bottom:1px solid #5a4a3266;white-space:nowrap}
+th{font-size:12px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em}
+td.num,th.num{text-align:right}
+.scroll{overflow-x:auto}
+details.table{margin-top:10px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+details.table>summary{cursor:pointer;padding:10px 14px;color:var(--muted)}
+.empty{padding:40px 16px;text-align:center;color:var(--muted);background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.loading{opacity:.55;transition:opacity .2s}
+#error{color:var(--err);margin:8px 0}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Graphiques des parties</h1>
+    <div class="muted small"><span id="updated"></span> · <a href="admin">Statistiques du serveur</a> · <a href="./">Retour au jeu</a></div>
+  </header>
+
+  <div class="filters">
+    <div class="field"><label for="player">Compte</label><select id="player"></select></div>
+    <div class="field"><label for="game">Partie</label><select id="game"></select></div>
+  </div>
+  <div id="error" role="alert"></div>
+
+  <div id="content">
+    <h2>Comparaison des joueurs</h2>
+    <p class="muted small" style="margin:0">Valeurs de la fenêtre Statistiques du jeu, selon le temps de partie.</p>
+    <div class="legend" id="legend"></div>
+    <div class="grid" id="compare"></div>
+    <details class="table"><summary>Voir en tableau (dernières valeurs)</summary><div class="scroll" id="compare-table"></div></details>
+
+    <h2>Économie d'un joueur</h2>
+    <p class="muted small" style="margin:0 0 10px">Contenu des entrepôts (comme la fenêtre Inventaire) et bâtiments, selon le temps de partie.</p>
+    <div class="seg" id="who" role="group" aria-label="Joueur"></div>
+    <div class="tools">
+      <div class="field"><label for="filter">Filtrer</label><input id="filter" type="search" placeholder="Bois, Porteur, Ferme…" autocomplete="off"></div>
+      <label class="small"><input type="checkbox" id="hide-zero" checked style="min-height:0;vertical-align:-2px"> Masquer ce qui est resté à zéro</label>
+    </div>
+    <details class="group" open data-kind="g"><summary>Stocks <span class="muted" id="sum-g"></span></summary><div class="grid small" id="eco-g"></div></details>
+    <details class="group" open data-kind="j"><summary>Habitants <span class="muted" id="sum-j"></span></summary><div class="grid small" id="eco-j"></div></details>
+    <details class="group" open data-kind="b"><summary>Bâtiments <span class="muted" id="sum-b"></span></summary><div class="grid small" id="eco-b"></div></details>
+  </div>
+  <div class="empty" id="nothing" hidden></div>
+</main>
+
+<script>
+{
+  const $ = id => document.getElementById(id);
+  const api = path => fetch('api/' + path, {cache: 'no-store', credentials: 'same-origin', headers: {'X-RTTR': '1'}});
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const fmtInt = n => Math.round(n).toLocaleString('fr-FR');
+  const duration = sec => {
+    sec = Math.max(0, Math.round(sec));
+    const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60);
+    return h ? h + ' h ' + String(m).padStart(2, '0') : m + ' min';
+  };
+  const dateTime = t => t ? new Date(t * 1000).toLocaleString('fr-FR', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}) : '—';
+  const SERIES = ['--s1', '--s2', '--s3', '--s4', '--s5', '--s6', '--s7', '--s8'].map(v => 'var(' + v + ')');
+  const STATS = {country: 'Pays', buildings: 'Bâtiments', inhabitants: 'Habitants', merchandise: 'Marchandises',
+                 military: 'Puissance militaire', gold: 'Or', productivity: 'Productivité', vanquished: 'Ennemis vaincus'};
+  const statFormat = key => key === 'productivity' ? (v => fmtInt(v) + ' %') : fmtInt;
+
+  // ---- Line chart (SVG) with crosshair tooltip ---------------------------------------------------------------------
+  // series: [{name, color, values: [number|null]}], x: game seconds of each point
+  const charts = new Map();  // element -> chart data (for hover and resizing)
+  let chartId = 0;
+  function niceMax(v) {
+    if (v <= 0) return 1;
+    const p = Math.pow(10, Math.floor(Math.log10(v))), n = v / p;
+    return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * p;
+  }
+  function drawChart(el) {
+    const c = charts.get(el);
+    // Direct labels at the end of the lines when there are few of them (the legend is always there too)
+    const labels = c.directLabels && c.series.length <= 4 && el.clientWidth >= 300;
+    const W = Math.max(160, el.clientWidth), H = c.height, L = 40, R = labels ? 84 : 8, T = 6, B = 20;
+    const xs = c.x, x0 = xs[0] || 0, x1 = Math.max(xs[xs.length - 1] || 1, x0 + 1);
+    let max = 0;
+    for (const s of c.series) for (const v of s.values) if (v != null && v > max) max = v;
+    max = niceMax(max);
+    const px = x => L + (x - x0) / (x1 - x0) * (W - L - R), py = v => T + (1 - v / max) * (H - T - B);
+    c.px = px; c.py = py; c.W = W; c.L = L; c.R = R;
+    let svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" height="' + H + '" role="img" aria-label="' + esc(c.label) + '">';
+    for (const f of [0, 0.5, 1]) {
+      const y = py(max * f);
+      svg += '<line class="gridline" x1="' + L + '" x2="' + (W - R) + '" y1="' + y + '" y2="' + y + '"/>' +
+             '<text x="' + (L - 6) + '" y="' + (y + 4) + '" text-anchor="end">' + esc(c.fmtAxis(max * f)) + '</text>';
+    }
+    svg += '<text x="' + L + '" y="' + (H - 4) + '">' + duration(x0) + '</text>' +
+           '<text x="' + (W - R) + '" y="' + (H - 4) + '" text-anchor="end">' + duration(x1) + '</text>';
+    for (const s of c.series) {
+      let d = '', pen = false;
+      s.values.forEach((v, i) => {
+        if (v == null) { pen = false; return; }
+        d += (pen ? 'L' : 'M') + px(xs[i]).toFixed(1) + ' ' + py(v).toFixed(1);
+        pen = true;
+      });
+      svg += '<path class="series" d="' + d + '" style="stroke:' + s.color + '"/>';
+    }
+    if (labels) {
+      const ends = c.series.map(s => {
+        let i = s.values.length - 1;
+        while (i >= 0 && s.values[i] == null) i--;
+        return i < 0 ? null : {name: s.name, y: py(s.values[i])};
+      }).filter(Boolean).sort((a, b) => a.y - b.y);
+      // No overlap: push down, then back up from the bottom of the plot
+      for (let i = 1; i < ends.length; i++) ends[i].y = Math.max(ends[i].y, ends[i - 1].y + 13);
+      if (ends.length) ends[ends.length - 1].y = Math.min(ends[ends.length - 1].y, H - B);
+      for (let i = ends.length - 2; i >= 0; i--) ends[i].y = Math.min(ends[i].y, ends[i + 1].y - 13);
+      for (const e of ends) {
+        const name = e.name.length > 11 ? e.name.slice(0, 10) + '…' : e.name;
+        svg += '<text x="' + (W - R + 6) + '" y="' + (e.y + 4) + '" style="fill:var(--ink)">' + esc(name) + '</text>';
+      }
+    }
+    svg += '<line class="cross" y1="' + T + '" y2="' + (H - B) + '"/>' +
+           c.series.map(s => '<circle class="dot" r="4" style="fill:' + s.color + '"/>').join('') + '</svg>';
+    el.innerHTML = svg;
+  }
+  function makeChart(el, opts) {
+    el.classList.add('chart');
+    el.tabIndex = 0;
+    charts.set(el, Object.assign({height: 150, fmtAxis: v => v >= 10000 ? fmtInt(v / 1000) + 'k' : fmtInt(v), fmt: fmtInt}, opts));
+    drawChart(el);
+  }
+  // Hover / touch / keyboard: nearest point in time
+  const tip = document.createElement('div');
+  tip.className = 'tip'; tip.hidden = true; document.body.append(tip);
+  let hoverEl = null, hoverIdx = -1;
+  function showAt(el, idx) {
+    const c = charts.get(el);
+    if (!c || !c.x.length) return;
+    idx = Math.max(0, Math.min(c.x.length - 1, idx));
+    hoverEl = el; hoverIdx = idx;
+    el.classList.add('hover');
+    const x = c.px(c.x[idx]);
+    const cross = el.querySelector('.cross');
+    cross.setAttribute('x1', x); cross.setAttribute('x2', x);
+    el.querySelectorAll('.dot').forEach((dot, i) => {
+      const v = c.series[i].values[idx];
+      dot.style.display = v == null ? 'none' : '';
+      if (v != null) { dot.setAttribute('cx', x); dot.setAttribute('cy', c.py(v)); }
+    });
+    tip.replaceChildren();
+    const t = document.createElement('div');
+    t.className = 't'; t.textContent = c.label + ' · ' + duration(c.x[idx]) + ' de partie';
+    tip.append(t);
+    c.series.map((s, i) => [s, s.values[idx], i]).filter(r => r[1] != null).sort((a, b) => b[1] - a[1]).forEach(([s, v]) => {
+      const row = document.createElement('div'); row.className = 'row';
+      const key = document.createElement('span'); key.className = 'key'; key.style.color = s.color;
+      const val = document.createElement('b'); val.textContent = c.fmt(v);
+      const name = document.createElement('span'); name.textContent = s.name;
+      row.append(key, val, name);
+      if (s.extra) { const ex = document.createElement('span'); ex.textContent = s.extra(idx); row.append(ex); }
+      tip.append(row);
+    });
+    tip.hidden = false;
+    const box = el.getBoundingClientRect();
+    const tw = tip.offsetWidth;
+    let left = box.left + window.scrollX + x + 14;
+    if (left + tw > window.scrollX + document.documentElement.clientWidth - 8) left = box.left + window.scrollX + x - tw - 14;
+    tip.style.left = Math.max(window.scrollX + 8, left) + 'px';
+    tip.style.top = (box.top + window.scrollY + 4) + 'px';
+  }
+  function hide() {
+    if (hoverEl) hoverEl.classList.remove('hover');
+    hoverEl = null; tip.hidden = true;
+  }
+  function nearest(el, clientX) {
+    const c = charts.get(el), box = el.getBoundingClientRect();
+    const gx = clientX - box.left;
+    let best = 0, bestD = Infinity;
+    c.x.forEach((x, i) => { const d = Math.abs(c.px(x) - gx); if (d < bestD) { bestD = d; best = i; } });
+    return best;
+  }
+  document.addEventListener('pointermove', e => {
+    const el = e.target.closest && e.target.closest('.chart');
+    if (!el || !charts.has(el)) { if (hoverEl && e.pointerType === 'mouse') hide(); return; }
+    showAt(el, nearest(el, e.clientX));
+  });
+  document.addEventListener('pointerdown', e => {
+    const el = e.target.closest && e.target.closest('.chart');
+    if (el && charts.has(el)) showAt(el, nearest(el, e.clientX)); else hide();
+  });
+  document.addEventListener('focusin', e => { if (charts.has(e.target)) showAt(e.target, charts.get(e.target).x.length - 1); });
+  document.addEventListener('focusout', e => { if (e.target === hoverEl) hide(); });
+  document.addEventListener('keydown', e => {
+    if (!hoverEl || e.target !== hoverEl) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); showAt(hoverEl, hoverIdx + (e.key === 'ArrowLeft' ? -1 : 1)); }
+    if (e.key === 'Escape') hide();
+  });
+  window.addEventListener('scroll', () => { if (hoverEl && document.activeElement !== hoverEl) hide(); }, {passive: true});
+  let resizeTimer = null;
+  window.addEventListener('resize', () => {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(() => { hide(); for (const el of charts.keys()) if (el.isConnected) drawChart(el); else charts.delete(el); }, 150);
+  });
+
+  // ---- Page --------------------------------------------------------------------------------------------------------
+  let index = null;     // api/admin/history: accounts and their games
+  let game = null;      // api/admin/history/<account>/<game>
+  let who = null;       // Participant shown in "Économie"
+  let timer = null;
+
+  const participantName = p => p.name || 'Joueur ' + (p.id + 1);
+  const colorOf = p => SERIES[game.players.findIndex(q => q.id === p.id) % SERIES.length];
+
+  function fillSelects(keepGame) {
+    const playerSel = $('player'), gameSel = $('game');
+    const current = playerSel.value;
+    const withGames = index.players.filter(p => p.games.length);
+    playerSel.replaceChildren(...withGames.map(p => {
+      const o = document.createElement('option');
+      o.value = p.key; o.textContent = p.name + (p.playing ? ' (en jeu)' : '');
+      return o;
+    }));
+    const fromUrl = new URLSearchParams(location.hash.slice(1));
+    // By default: a player in a game, else the most recently updated game
+    const recent = withGames.slice().sort((a, b) => b.games[0].updatedAt - a.games[0].updatedAt)[0];
+    const wanted = current || fromUrl.get('compte') || ((withGames.find(p => p.playing) || recent) || {}).key;
+    if (wanted && withGames.some(p => p.key === wanted)) playerSel.value = wanted;
+    const player = withGames.find(p => p.key === playerSel.value);
+    const currentGame = keepGame ? gameSel.value : fromUrl.get('partie');
+    gameSel.replaceChildren(...(player ? player.games : []).map((g, i) => {
+      const o = document.createElement('option');
+      o.value = g.id;
+      o.textContent = (g.map || 'Carte inconnue') + ' · ' + dateTime(g.startedAt) + ' · ' + duration(g.gf * 0.05) +
+        (i === 0 && player.playing ? ' · en cours' : '') + (g.replay ? ' · replay' : '');
+      return o;
+    }));
+    if (currentGame && player && player.games.some(g => g.id === currentGame)) gameSel.value = currentGame;
+    return player;
+  }
+
+  async function loadIndex(keepGame) {
+    const res = await api('admin/history');
+    if (res.status === 401 || res.status === 403) {
+      $('content').hidden = true; $('nothing').hidden = false;
+      $('nothing').innerHTML = 'Réservé aux administrateurs du serveur. <a href="admin">Se connecter sur la page Statistiques</a>, puis revenir ici.';
+      return null;
+    }
+    if (res.status === 404) throw new Error('les comptes joueurs sont désactivés sur ce serveur');
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    index = await res.json();
+    const player = fillSelects(keepGame);
+    if (!player) {
+      $('content').hidden = true; $('nothing').hidden = false;
+      $('nothing').textContent = 'Aucune partie enregistrée pour l\'instant. Les graphiques se remplissent pendant les parties des joueurs connectés à un compte (un point toutes les 30 s).';
+      return null;
+    }
+    $('content').hidden = false; $('nothing').hidden = true;
+    return player;
+  }
+
+  async function loadGame() {
+    const player = $('player').value, gid = $('game').value;
+    if (!player || !gid) return;
+    history.replaceState(null, '', '#compte=' + encodeURIComponent(player) + '&partie=' + encodeURIComponent(gid));
+    $('content').classList.add('loading');
+    try {
+      const res = await api('admin/history/' + encodeURIComponent(player) + '/' + encodeURIComponent(gid));
+      if (!res.ok) throw new Error('HTTP ' + res.status);
+      const data = await res.json();
+      if (!game || game.id !== data.id) who = null;
+      game = data;
+      render();
+      $('error').textContent = '';
+    } finally {
+      $('content').classList.remove('loading');
+    }
+    $('updated').textContent = 'Mis à jour à ' + new Date().toLocaleTimeString('fr-FR', {hour: '2-digit', minute: '2-digit', second: '2-digit'});
+  }
+
+  function playerTags(p, last) {
+    const frag = document.createDocumentFragment();
+    if (p.ai) { const t = document.createElement('span'); t.className = 'tag'; t.textContent = 'IA'; frag.append(t); }
+    if (last && last.defeated) { const t = document.createElement('span'); t.className = 'tag lost'; t.textContent = 'vaincu'; frag.append(t); }
+    return frag;
+  }
+
+  function render() {
+    charts.clear(); hide();
+    const samples = game.samples;
+    const x = samples.map(s => s.gf * 0.05);
+    const lastOf = id => { const l = samples[samples.length - 1]; return l && l.p.find(q => q.id === id); };
+    const valueAt = (sample, id) => sample.p.find(q => q.id === id);
+
+    // Legend (identity never by colour alone: names here and in every tooltip)
+    $('legend').replaceChildren(...game.players.map(p => {
+      const span = document.createElement('span');
+      const key = document.createElement('span'); key.className = 'key'; key.style.color = colorOf(p);
+      const name = document.createElement('span'); name.textContent = participantName(p);
+      span.append(key, name, playerTags(p, lastOf(p.id)));
+      return span;
+    }));
+
+    // Comparison: one chart per statistic, one line per participant
+    $('compare').replaceChildren();
+    game.stats.forEach((key, si) => {
+      const card = document.createElement('div'); card.className = 'card';
+      const head = document.createElement('div'); head.className = 'head';
+      const h = document.createElement('h3'); h.textContent = STATS[key] || key;
+      head.append(h); card.append(head);
+      const el = document.createElement('div'); card.append(el);
+      $('compare').append(card);
+      makeChart(el, {label: STATS[key] || key, x, fmt: statFormat(key), height: 170, directLabels: true,
+        ...(key === 'productivity' ? {fmtAxis: v => fmtInt(v) + ' %'} : {}),
+        series: game.players.map(p => ({name: participantName(p), color: colorOf(p),
+          values: samples.map(s => { const q = valueAt(s, p.id); return q ? q.s[si] : null; })}))});
+    });
+    const table = document.createElement('table');
+    table.innerHTML = '<thead><tr><th>Joueur</th>' + game.stats.map(k => '<th class="num">' + esc(STATS[k] || k) + '</th>').join('') + '</tr></thead>';
+    const tbody = document.createElement('tbody');
+    for (const p of game.players) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td'); td.textContent = participantName(p); tr.append(td);
+      const last = lastOf(p.id);
+      game.stats.forEach((k, si) => {
+        const c = document.createElement('td'); c.className = 'num'; c.textContent = last ? statFormat(k)(last.s[si]) : '—'; tr.append(c);
+      });
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    $('compare-table').replaceChildren(table);
+
+    // Participant buttons
+    if (who == null || !game.players.some(p => p.id === who)) who = game.localPlayer != null && game.players.some(p => p.id === game.localPlayer) ? game.localPlayer : (game.players[0] || {}).id;
+    $('who').replaceChildren(...game.players.map(p => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.setAttribute('aria-pressed', String(p.id === who));
+      const key = document.createElement('span'); key.className = 'key'; key.style.color = colorOf(p);
+      const name = document.createElement('span'); name.textContent = participantName(p);
+      b.append(key, name, playerTags(p, lastOf(p.id)));
+      b.addEventListener('click', () => { who = p.id; render(); });
+      return b;
+    }));
+    renderEconomy(x);
+  }
+
+  function renderEconomy(x) {
+    const samples = game.samples;
+    const filter = $('filter').value.trim().toLocaleLowerCase('fr');
+    const hideZero = $('hide-zero').checked;
+    const of = s => s.p.find(q => q.id === who);
+    for (const kind of ['g', 'j', 'b']) {
+      const box = $('eco-' + kind);
+      for (const el of box.querySelectorAll('.chart')) charts.delete(el);
+      box.replaceChildren();
+      const names = new Set();
+      for (const s of samples) { const q = of(s); if (q) { Object.keys(q[kind]).forEach(n => names.add(n)); if (kind === 'b') Object.keys(q.c).forEach(n => names.add(n)); } }
+      const last = samples.length ? of(samples[samples.length - 1]) : null;
+      const lastVal = n => last ? (last[kind][n] || 0) : 0;
+      const total = last ? Object.values(last[kind]).reduce((a, b) => a + b, 0) : 0;
+      const sites = kind === 'b' && last ? Object.values(last.c).reduce((a, b) => a + b, 0) : 0;
+      $('sum-' + kind).textContent = '(' + fmtInt(total) + (sites ? ' + ' + fmtInt(sites) + ' en chantier' : '') + ')';
+      const list = [...names].filter(n => !filter || n.toLocaleLowerCase('fr').includes(filter))
+        .sort((a, b) => lastVal(b) - lastVal(a) || a.localeCompare(b, 'fr'));
+      let shown = 0;
+      for (const n of list) {
+        const values = samples.map(s => { const q = of(s); return q ? (q[kind][n] || 0) : null; });
+        const siteValues = kind === 'b' ? samples.map(s => { const q = of(s); return q ? (q.c[n] || 0) : 0; }) : null;
+        if (hideZero && values.every(v => !v) && !(siteValues && siteValues.some(v => v))) continue;
+        shown++;
+        const card = document.createElement('div'); card.className = 'card';
+        const head = document.createElement('div'); head.className = 'head';
+        const h = document.createElement('h3'); h.textContent = n;
+        const now = document.createElement('span'); now.className = 'now'; now.textContent = fmtInt(lastVal(n));
+        head.append(h, now); card.append(head);
+        const vals = values.filter(v => v != null);
+        const sub = document.createElement('div'); sub.className = 'sub';
+        const lastSites = siteValues ? siteValues[siteValues.length - 1] : 0;
+        sub.textContent = vals.length ? 'min ' + fmtInt(Math.min(...vals)) + ' · max ' + fmtInt(Math.max(...vals)) + (lastSites ? ' · ' + lastSites + ' en chantier' : '') : '';
+        card.append(sub);
+        const el = document.createElement('div'); card.append(el);
+        box.append(card);
+        makeChart(el, {label: n, x, height: 96, series: [{name: n, color: SERIES[0], values,
+          extra: siteValues ? (i => siteValues[i] ? '+' + siteValues[i] + ' en chantier' : '') : null}]});
+      }
+      if (!shown) {
+        const p = document.createElement('p'); p.className = 'muted small';
+        p.textContent = filter ? 'Rien ne correspond au filtre.' : 'Rien pour l\'instant.';
+        box.append(p);
+      }
+    }
+  }
+
+  // ---- Events ------------------------------------------------------------------------------------------------------
+  const report = err => { $('error').textContent = 'Impossible de charger les données : ' + err.message; };
+  $('player').addEventListener('change', () => { fillSelects(false); loadGame().catch(report); });
+  $('game').addEventListener('change', () => loadGame().catch(report));
+  let filterTimer = null;
+  $('filter').addEventListener('input', () => { clearTimeout(filterTimer); filterTimer = setTimeout(() => game && render(), 200); });
+  $('hide-zero').addEventListener('change', () => game && render());
+
+  // Refresh every 30 s (the game page sends a point every 30 s); keeps the selection
+  async function refresh(first) {
+    try {
+      const player = await loadIndex(!first);
+      if (player) await loadGame();
+    } catch (err) { report(err); }
+  }
+  refresh(true);
+  timer = setInterval(() => { if (!document.hidden) refresh(false); }, 30000);
+}
+</script>
+</body>
+</html>
