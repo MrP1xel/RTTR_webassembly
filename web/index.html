@@ -38,6 +38,8 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
+.small a{color:var(--gold)}
+.mods{margin-top:16px;padding-top:12px;border-top:1px solid var(--line)}
 .saves{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
 .saves h2{margin:0 0 4px;font-size:16px}
 button:disabled{opacity:.5;cursor:default;pointer-events:none}
@@ -99,6 +101,14 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
         <span class="pick" id="pick-dir"><span class="btn primary">Choisir le dossier S2…</span><input id="s2dir" type="file" webkitdirectory directory multiple aria-label="Choisir le dossier S2"></span>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
+      </div>
+      <div class="mods">
+        <p class="small">Pack d'images (créé avec l'<a href="https://github.com/MrP1xel/RTTR_webassembly_tools">Atelier d'assets</a>) :
+          <span id="mods-state">aucun</span></p>
+        <div class="row" style="margin-top:6px">
+          <span class="pick" id="mods-pick"><span class="btn">Installer un pack d'images…</span><input id="mods-zip" type="file" aria-label="Installer un pack d'images (.zip)"></span>
+          <button type="button" id="mods-remove" hidden>Retirer le pack</button>
+        </div>
       </div>
       <div class="saves">
         <h2>Sauvegardes</h2>
@@ -186,7 +196,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     $('saves-help').textContent = mode === 'user'
       ? 'Elles vous suivent déjà sur tout ordinateur où vous vous connectez. L\'export sert de copie de secours, ou pour jouer ailleurs sans compte.'
       : 'Exportez réglages, parties sauvegardées et replays dans un fichier .zip, puis importez-le sur un autre ordinateur. L\'import accepte aussi des fichiers .sav et .rpl.';
-    if (runtimeReady && mode) updateFilesStep();
+    if (runtimeReady && mode) { updateFilesStep(); updateMods(); }
   }
   function linkButton(text, onClick) {
     const b = document.createElement('button');
@@ -377,7 +387,10 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   // Fill the game's user directory for the current player: from the account, or from this browser for guests.
   // Done once per player (before "Play", or earlier for an export/import).
   let preparedFor = null;
-  async function prepareUserDir() {
+  let userDirQueue = Promise.resolve();
+  // One preparation at a time: a second call waits for the first and then finds the directory ready
+  const prepareUserDir = () => (userDirQueue = userDirQueue.then(prepareUserDirNow, prepareUserDirNow));
+  async function prepareUserDirNow() {
     const want = mode === 'user' ? 'user:' + userName : 'guest';
     if (preparedFor === want) return;
     if (preparedFor === 'guest') FS.unmount(USER_DIR);
@@ -385,6 +398,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     preparedFor = null;
     if (mode === 'user') await loadAccountFiles(); else await mountGuestStorage();
     preparedFor = want;
+    updateMods();
   }
 
   let syncing = false;
@@ -596,9 +610,68 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   let busy = false;
   const setBusy = on => {
     busy = on;
-    for (const id of ['export', 'play', 'forget']) $(id).disabled = on;
+    for (const id of ['export', 'play', 'forget', 'mods-remove']) $(id).disabled = on;
     $('import-label').classList.toggle('disabled', on);
+    $('mods-pick').classList.toggle('disabled', on);
   };
+
+  // ---- Image packs (RTTR_webassembly_tools): RTTR loads replacement images from <user data>/LSTS/<FILE>/ ------------
+  // The pack lives in the player's user directory: in this browser for guests, on the server for accounts.
+  const MODS_DIR = USER_DIR + '/LSTS';
+  const countFiles = path => {
+    let n = 0;
+    try {
+      for (const name of FS.readdir(path)) {
+        if (name === '.' || name === '..') continue;
+        const full = path + '/' + name;
+        n += FS.isDir(FS.stat(full).mode) ? countFiles(full) : 1;
+      }
+    } catch (e) { /* missing */ }
+    return n;
+  };
+  function updateMods() {
+    const known = !!mode && preparedFor === (mode === 'user' ? 'user:' + userName : 'guest');
+    const n = known ? countFiles(MODS_DIR) : 0;
+    $('mods-state').textContent = !known ? 'affiché au lancement de la partie' : n ? n + ' images remplacées' : 'aucun';
+    show('mods-remove', !known || n > 0);
+    // Without an account the player's folder is local and cheap to open: show the real state right away
+    if (!known && mode === 'guest' && runtimeReady) prepareUserDir().catch(() => {});
+  }
+  async function installMods(file) {
+    const entries = (await openZip(file)).map(e => {
+      const m = /(?:^|\/)LSTS\/(.+)$/i.exec(e.path);
+      return m && !m[1].split('/').some(part => part === '..' || part === '.' || !part) ? {e, rel: m[1]} : null;
+    }).filter(Boolean);
+    if (!entries.length) throw new Error('aucun dossier LSTS dans ce fichier (utilisez « Exporter pour le jeu » de l\'Atelier d\'assets)');
+    await prepareUserDir();
+    if (fileExists(MODS_DIR)) rmTree(MODS_DIR);
+    for (const {e, rel} of entries) writeTree(MODS_DIR + '/' + rel, await e.read());
+    persist();  // Guests: this browser. Accounts: sent to the server
+    updateMods();
+    setStatus('Pack d\'images installé : ' + entries.length + ' images remplacées. Il sera utilisé au prochain lancement.');
+  }
+  async function removeMods() {
+    await prepareUserDir();
+    const had = countFiles(MODS_DIR) > 0;
+    if (fileExists(MODS_DIR)) rmTree(MODS_DIR);
+    persist();
+    updateMods();
+    setStatus(had ? 'Pack d\'images retiré : les images d\'origine seront utilisées.' : 'Aucun pack d\'images installé.');
+  }
+  $('mods-zip').addEventListener('change', async e => {
+    const f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (!f || busy) return;
+    setBusy(true);
+    try { await installMods(f); } catch (err) { setStatus('Échec de l\'installation du pack : ' + (err.message || err), true); }
+    finally { setBusy(false); }
+  });
+  $('mods-remove').addEventListener('click', async () => {
+    if (busy) return;
+    setBusy(true);
+    try { await removeMods(); } catch (err) { setStatus('Échec du retrait du pack : ' + (err.message || err), true); }
+    finally { setBusy(false); }
+  });
 
   $('export').addEventListener('click', async () => {
     if (busy) return;
