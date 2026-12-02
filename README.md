@@ -167,6 +167,8 @@ Côté joueur :
   alors placer le curseur sur l'icône par défaut (par exemple « construire une route » quand on clique sur un
   drapeau) et faire défiler la carte au clic droit à vitesse normale. **Échap** libère la souris, un clic dans le
   jeu la reprend.
+- **Mines épuisées** : quand une de vos mines n'a plus de minerai, elle est **détruite automatiquement** (le
+  mineur et sa nourriture servent ailleurs). C'est une commande normale du joueur : les replays restent justes.
 - **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre
   réduite) ; elle n'est simplement plus dessinée.
 - **Tableau de bord (2ᵉ écran)** : le bouton **📊** (en haut à droite pendant la partie), ou le lien « Tableau de
@@ -185,6 +187,9 @@ Côté joueur :
     porcherie reçoit trop peu d'eau »), transport trop lent, ou ressource naturelle épuisée (arbres, filon, poissons,
     gibier, terrain). Quand c'est la distribution, le réglage à faire est indiqué :
     « Distribution des marchandises › Eau › Porcherie : 2 → 10 » ;
+  - **Mines épuisées** : nombre de mines détruites automatiquement dans la partie (voir ci-dessous), par type à
+    côté des mines en service, et les dernières avec leur position et le moment de la partie. Le compte est gardé
+    dans le navigateur, par partie ;
   - **Distribution des marchandises** : pour chaque onglet de la fenêtre du jeu (Nourriture, Céréales, Fer, Charbon,
     Bois, Planches, Eau, Cochons), vos réglages actuels, la **distribution idéale à cet instant** et l'écart. L'idéal
     est calculé à partir des bâtiments en activité qui consomment la marchandise, de ceux qui en manquent et du stock
@@ -201,7 +206,7 @@ Côté joueur :
   au doigt (le toucher remplace la souris).
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
-- **Exporter / Importer** (écran de lancement, rubrique « Sauvegardes ») : **Exporter** télécharge un `.zip`
+- **Exporter / Importer** (écran de lancement, « Options › Sauvegardes ») : **Exporter** télécharge un `.zip`
   avec les réglages, les parties sauvegardées et les replays. **Importer** sur un autre ordinateur accepte ce
   `.zip`, un `.zip` du dossier `.s25rttr` d'une installation de RTTR, ou des fichiers `.sav` / `.rpl` isolés.
   Les fichiers de même nom sont remplacés après confirmation. Connecté à un compte, ce qui est importé est
@@ -218,11 +223,11 @@ Les images du jeu (personnages, bâtiments, décors, interface…) peuvent être
 de [RTTR_webassembly_tools](https://github.com/MrP1xel/RTTR_webassembly_tools), qui les extrait des fichiers de
 Settlers II, propose un éditeur et exporte un pack de remplacement `rttr-pack-images.zip`.
 
-Sur la page du jeu, sous le choix du dossier Settlers II :
+Sur l'écran de lancement, dans « Options › Pack d'images » :
 
 | Bouton | Effet |
 |---|---|
-| **Installer un pack d'images…** | Choisissez le `.zip` exporté. Son dossier `LSTS` est copié dans le dossier utilisateur du jeu (`~/.s25rttr/LSTS`) : gardé dans le navigateur, ou sur le serveur si vous êtes connecté à un compte (le pack vous suit alors sur tous vos appareils et compte dans votre quota). Un pack déjà installé est remplacé. |
+| **Installer un pack…** | Choisissez le `.zip` exporté. Son dossier `LSTS` est copié dans le dossier utilisateur du jeu (`~/.s25rttr/LSTS`) : gardé dans le navigateur, ou sur le serveur si vous êtes connecté à un compte (le pack vous suit alors sur tous vos appareils et compte dans votre quota). Un pack déjà installé est remplacé. |
 | **Retirer le pack** | Supprime le pack : le jeu reprend les images d'origine. |
 
 La ligne « Pack d'images » indique combien d'images sont remplacées. Le pack est utilisé au **prochain
@@ -471,6 +476,10 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   les 3 s et l'envoie à `stats.html` par un `BroadcastChannel` (même navigateur), avec un point d'historique
   toutes les 20 s de jeu (rien pendant les pauses), conservé dans `localStorage`. L'analyse (chaînes, alertes,
   priorités) suit la table des bâtiments de RTTR : ouvrier, outil, marchandises consommées et produites.
+- **Mines épuisées** (patch 0010) : dans `nobUsual::onOutOfResources`, une mine du joueur local sans minerai
+  envoie la commande de démolition (comme l'option de jeu « démolir les bâtiments sans ressources », qui concerne
+  aussi puits, carrières et pêcheurs), sauf pendant un replay. La mine est notée et `rttr_game_state_json()` les
+  liste dans `demolishedMines` (`[bâtiment, x, y, gf]`).
 - **Couper le son** : Maj+M en partie. `AudioDriverWrapper` garde les volumes réglés et applique 0 pendant la
   coupure.
 

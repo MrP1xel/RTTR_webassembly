@@ -94,6 +94,12 @@ td.spark svg{display:block;width:64px;height:18px}
 .waiting{background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:18px;margin-bottom:12px}
 .waiting b{color:var(--ink)}
 .ok-msg{color:var(--ok);font-size:14px}
+.mines .total{display:flex;align-items:baseline;gap:8px;margin-bottom:8px}
+.mines .total b{font-size:28px;line-height:1;color:var(--ink)}
+.mines .total span{color:var(--muted);font-size:13.5px}
+.mines table td:first-child{width:60%}
+.mines .last{margin:8px 0 0;padding-left:18px;font-size:13px;color:var(--muted)}
+.mines .last li{margin-top:2px}
 @media(max-width:600px){table{font-size:13px}td.spark{display:none}th.spark{display:none}}
 </style>
 </head>
@@ -125,6 +131,10 @@ td.spark svg{display:block;width:64px;height:18px}
       <section class="card">
         <h2>Pourquoi ça ne produit pas</h2>
         <div id="why"></div>
+      </section>
+      <section class="card mines">
+        <h2>Mines épuisées <small>détruites automatiquement</small></h2>
+        <div id="mines"></div>
       </section>
     </div>
     <section class="card">
@@ -319,6 +329,64 @@ td.spark svg{display:block;width:64px;height:18px}
     if (minutes < 1.5) return null;
     const a = kind === 's' ? old.s[key] : (old[kind][key] || 0), b = kind === 's' ? now.s[key] : (now[kind][key] || 0);
     return (b - a) / minutes;
+  }
+
+  // ---- Exhausted mines demolished by the game (kept per game in this browser: the game forgets them on reload) ----
+  const MINES = ['Gold mine', 'Iron mine', 'Coal mine', 'Granite mine'];
+  const MINES_STORE = 'rttr-stats-mines';
+  let minesLog = [];   // [[building, x, y, gf]]
+  function loadMines(key) {
+    try { minesLog = (JSON.parse(localStorage.getItem(MINES_STORE) || '{}')[key]) || []; } catch (e) { minesLog = []; }
+  }
+  function mergeMines(key, list) {
+    let added = false;
+    for (const m of list || []) {
+      if (!minesLog.some(o => o[1] === m[1] && o[2] === m[2] && o[3] === m[3])) { minesLog.push(m); added = true; }
+    }
+    if (!added) return;
+    minesLog.sort((a, b) => a[3] - b[3]);
+    try {
+      const all = JSON.parse(localStorage.getItem(MINES_STORE) || '{}');
+      all[key] = minesLog;
+      const keys = Object.keys(all);   // keep the 20 last games
+      for (const k of keys.slice(0, Math.max(0, keys.length - 20))) delete all[k];
+      localStorage.setItem(MINES_STORE, JSON.stringify(all));
+    } catch (e) {}
+  }
+  // Game time of a game frame (50 ms at normal speed)
+  const gameTime = gf => {
+    const min = Math.floor(gf * 0.05 / 60);
+    return min >= 60 ? Math.floor(min / 60) + ' h ' + String(min % 60).padStart(2, '0') : min + ' min';
+  };
+  function renderMines(a) {
+    const box = $('mines'); box.replaceChildren();
+    const by = {};
+    for (const [b] of minesLog) by[b] = (by[b] || 0) + 1;
+    const total = el('div', 'total');
+    total.append(el('b', null, String(minesLog.length)),
+      el('span', null, minesLog.length > 1 ? 'mines épuisées détruites dans cette partie' : 'mine épuisée détruite dans cette partie'));
+    box.append(total);
+    const table = el('table');
+    const hr = el('tr'); hr.append(el('th', null, 'Mine'), el('th', 'num', 'En service'), el('th', 'num', 'Détruites'));
+    const thead = el('thead'); thead.append(hr); table.append(thead);
+    const tbody = el('tbody');
+    for (const k of MINES) {
+      const active = (a.prod[k] && a.prod[k].n) || 0;
+      if (!active && !by[k]) continue;
+      const tr = el('tr');
+      tr.append(el('td', null, fr(k)), el('td', 'num', String(active)), el('td', 'num', String(by[k] || 0)));
+      tbody.append(tr);
+    }
+    table.append(tbody);
+    if (tbody.childNodes.length) box.append(table);
+    if (minesLog.length) {
+      const ul = el('ul', 'last');
+      for (const [b, x, y, gf] of minesLog.slice(-5).reverse())
+        ul.append(el('li', null, fr(b) + ' en (' + x + ', ' + y + ') — après ' + gameTime(gf) + ' de jeu'));
+      box.append(ul);
+    } else {
+      box.append(el('p', 'note', 'Aucune pour l\'instant. Quand une mine n\'a plus de minerai, le jeu la détruit tout seul : le mineur et sa nourriture servent ailleurs. Pensez à envoyer un géologue pour en trouver une nouvelle.'));
+    }
   }
 
   // ---- Analysis -------------------------------------------------------------------------------------------------------
@@ -800,7 +868,7 @@ td.spark svg{display:block;width:64px;height:18px}
     $('whoText').append(name, ' — ' + (game.map || 'carte inconnue'));
     renderKpis();
     const a = analyse();
-    renderPrio(a); renderAlerts(a); renderWhy(a); renderChains(a); renderStocks(a); renderDistribution(a); renderCharts();
+    renderPrio(a); renderAlerts(a); renderWhy(a); renderMines(a); renderChains(a); renderStocks(a); renderDistribution(a); renderCharts();
   }
 
   function setLive() {
@@ -821,13 +889,14 @@ td.spark svg{display:block;width:64px;height:18px}
       const m = e.data || {};
       lastMessage = Date.now();
       if (m.type === 'history' && Array.isArray(m.samples)) {
-        if (m.key !== gameKey) { gameKey = m.key; }
+        if (m.key !== gameKey) { gameKey = m.key; loadMines(gameKey); }
         samples = m.samples;
-        if (m.game && m.me) { game = m.game; me = m.me; }
+        if (m.game && m.me) { game = m.game; me = m.me; mergeMines(gameKey, game.mines); }
         scheduleRender();
       } else if (m.type === 'state' && m.me) {
-        if (m.key !== gameKey) { gameKey = m.key; samples = []; channel.postMessage({type: 'hello'}); }
+        if (m.key !== gameKey) { gameKey = m.key; samples = []; loadMines(gameKey); channel.postMessage({type: 'hello'}); }
         game = m.game; me = m.me;
+        mergeMines(gameKey, game.mines);
         if (m.sample && (!samples.length || m.sample.t > samples[samples.length - 1].t)) samples.push(m.sample);
         scheduleRender();
       } else if (m.type === 'ended') {

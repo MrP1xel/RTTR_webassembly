@@ -1,0 +1,149 @@
+From 08d98ac7de83ef874baacdfbe37e30a4e54b94eb Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 2 Dec 2026 13:47:33 +0000
+Subject: [PATCH] Web build: demolish exhausted mines automatically
+
+When a mine of the local player runs out of resources, send the demolition command (like the
+DEMOLISH_BLD_WO_RES addon, which also covers wells, quarries and fisheries) and record it for
+the player's dashboard: rttr_game_state_json() lists them in "demolishedMines".
+---
+ libs/s25main/WebGameState.cpp       | 39 +++++++++++++++++++++++++++++
+ libs/s25main/WebGameState.h         | 21 ++++++++++++++++
+ libs/s25main/buildings/nobUsual.cpp | 12 +++++++++
+ 3 files changed, 72 insertions(+)
+ create mode 100644 libs/s25main/WebGameState.h
+
+diff --git a/libs/s25main/WebGameState.cpp b/libs/s25main/WebGameState.cpp
+index c18fab8..196569d 100644
+--- a/libs/s25main/WebGameState.cpp
++++ b/libs/s25main/WebGameState.cpp
+@@ -6,6 +6,7 @@
+ 
+ #ifdef __EMSCRIPTEN__
+ 
++#    include "WebGameState.h"
+ #    include "Game.h"
+ #    include "GamePlayer.h"
+ #    include "network/GameClient.h"
+@@ -25,9 +26,20 @@
+ #    include <array>
+ #    include <cstdio>
+ #    include <string>
++#    include <vector>
+ 
+ namespace {
+ 
++/// Mines demolished automatically because they were exhausted (nobUsual::onOutOfResources)
++struct DemolishedMine
++{
++    const GameWorld* world; // game they belong to
++    BuildingType type;
++    MapPoint pos;
++    unsigned gf;
++};
++std::vector<DemolishedMine> demolishedMines;
++
+ void appendString(std::string& out, const std::string& s)
+ {
+     out += '"';
+@@ -121,6 +133,22 @@ std::string buildState()
+     appendKey(out, "localPlayer");
+     out += std::to_string(client.getPlayerId());
+     out += ',';
++    // Exhausted mines demolished automatically in this game: [[building, x, y, gf]]
++    appendKey(out, "demolishedMines");
++    out += '[';
++    bool firstMine = true;
++    for(const DemolishedMine& m : demolishedMines)
++    {
++        if(m.world != &world)
++            continue;
++        if(!firstMine)
++            out += ',';
++        firstMine = false;
++        out += '[';
++        appendString(out, BUILDING_NAMES[m.type]);
++        out += ',' + std::to_string(m.pos.x) + ',' + std::to_string(m.pos.y) + ',' + std::to_string(m.gf) + ']';
++    }
++    out += "],";
+     appendKey(out, "players");
+     out += '[';
+     bool firstPlayer = true;
+@@ -285,6 +313,17 @@ std::string buildState()
+ 
+ } // namespace
+ 
++void web::recordAutoDemolishedMine(const GameWorld& world, BuildingType type, MapPoint pos, unsigned gf)
++{
++    // Forget the mines of previous games
++    if(!demolishedMines.empty() && demolishedMines.front().world != &world)
++        demolishedMines.clear();
++    for(const DemolishedMine& m : demolishedMines)
++        if(m.pos == pos && m.gf == gf)
++            return;
++    demolishedMines.push_back({&world, type, pos, gf});
++}
++
+ /// Called by the web page (Module.ccall): JSON of the running game, or "null" outside a game.
+ /// The string stays valid until the next call.
+ extern "C" EMSCRIPTEN_KEEPALIVE const char* rttr_game_state_json()
+diff --git a/libs/s25main/WebGameState.h b/libs/s25main/WebGameState.h
+new file mode 100644
+index 0000000..c67fef9
+--- /dev/null
++++ b/libs/s25main/WebGameState.h
+@@ -0,0 +1,21 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++// Web build only: information collected for the player's dashboard (see WebGameState.cpp)
++
++#ifdef __EMSCRIPTEN__
++
++#    include "gameTypes/BuildingType.h"
++#    include "gameTypes/MapCoordinates.h"
++
++class GameWorld;
++
++namespace web {
++/// A mine of the local player was exhausted and is being demolished automatically
++void recordAutoDemolishedMine(const GameWorld& world, BuildingType type, MapPoint pos, unsigned gf);
++} // namespace web
++
++#endif
+diff --git a/libs/s25main/buildings/nobUsual.cpp b/libs/s25main/buildings/nobUsual.cpp
+index 123afe5..a22b6d8 100644
+--- a/libs/s25main/buildings/nobUsual.cpp
++++ b/libs/s25main/buildings/nobUsual.cpp
+@@ -9,6 +9,7 @@
+ #include "Loader.h"
+ #include "SerializedGameData.h"
+ #include "Ware.h"
++#include "WebGameState.h"
+ #include "addons/const_addons.h"
+ #include "figures/nofBuildingWorker.h"
+ #include "figures/nofPigbreeder.h"
+@@ -562,6 +563,17 @@ void nobUsual::onOutOfResources()
+     {
+         GAMECLIENT.DestroyBuilding(getPos());
+     }
++#ifdef __EMSCRIPTEN__
++    // Web build: exhausted mines of the local player are always demolished (they would only block the miner, his
++    // food and the building site). Like the addon above, this is a normal command of the player, so all clients and
++    // replays stay in sync.
++    else if(GAMECLIENT.getPlayerId() == player && BuildingProperties::isMine(getBuildingType())
++            && !GAMECLIENT.isReplayModeOn())
++    {
++        GAMECLIENT.DestroyBuilding(getPos());
++        web::recordAutoDemolishedMine(*world, getBuildingType(), getPos(), getEvMgr().getCurrentGF());
++    }
++#endif
+ }
+ 
+ void nobUsual::startNotWorking()
+-- 
+2.43.0
+

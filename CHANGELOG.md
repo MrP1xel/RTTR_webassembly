@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 2 décembre 2026 — mines épuisées détruites, écran de lancement épuré
+
+- **Mines épuisées détruites automatiquement** : quand une de vos mines n'a plus de minerai, le jeu la détruit
+  tout seul (le mineur et sa nourriture servent ailleurs). Pensez au géologue pour en trouver une nouvelle.
+- Nouvelle carte **Mines épuisées** dans le tableau de bord : nombre de mines détruites dans la partie, par type
+  (or, fer, charbon, granite) à côté des mines en service, et les dernières avec leur position et le moment.
+- **Écran de lancement épuré** : seulement l'essentiel (choisir les fichiers, puis « Jouer »). Les sauvegardes,
+  le pack d'images et le changement de fichiers sont dans « Options », l'aide et les commandes dans
+  « Aide et commandes ».
+
 ## 2 décembre 2026 — tableau de bord : pourquoi ça ne produit pas, distribution idéale
 
 - **Pourquoi ça ne produit pas** (tableau de bord) : pour chaque bâtiment peu productif, la cause exacte. Par exemple, la

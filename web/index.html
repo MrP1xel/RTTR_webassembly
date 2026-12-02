@@ -37,9 +37,26 @@ button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .pick:focus-within .btn{outline:2px solid var(--gold);outline-offset:2px}
 #status{min-height:1.5em;color:var(--muted);margin-top:14px;font-size:14px;white-space:pre-line}
 #status.error{color:var(--err)}
-.topbar{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 12px;margin:-4px 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:13px;color:var(--muted)}
+.topbar{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;margin:0 0 6px;font-size:12.5px;color:var(--muted)}
 .topbar[hidden]{display:none}
+.topbar .link{font-size:12.5px}
 .version{margin:0}
+.lead{margin:0 0 4px}
+.play-row{margin-top:18px}
+.play-row .primary{font-size:18px;padding:12px 34px}
+.hint{margin:10px 0 0;font-size:13px;color:var(--muted)}
+details.more{margin-top:18px;border-top:1px solid var(--line);padding-top:8px}
+details.more+details.more{margin-top:0;border-top:0;padding-top:0}
+details.more summary{cursor:pointer;color:var(--muted);font-size:14px;padding:6px 0;list-style:none;width:max-content;max-width:100%}
+details.more summary::-webkit-details-marker{display:none}
+details.more summary::before{content:'▸';display:inline-block;width:1.1em}
+details.more[open] summary::before{content:'▾'}
+details.more summary:hover{color:var(--ink)}
+.opt{margin:8px 0 14px 1.1em}
+.opt h2{margin:0 0 2px;font-size:15px}
+.opt .row{margin-top:8px}
+.help{margin:4px 0 12px 1.1em;padding-left:18px;font-size:14px;color:var(--muted)}
+.help li{margin:4px 0}
 #changelog{width:min(680px,calc(100vw - 24px));max-height:min(80vh,760px);padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px}
 #changelog::backdrop{background:#000a}
 #changelog header{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
@@ -84,7 +101,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   <div class="panel">
     <div class="topbar" id="topbar" hidden>
       <p class="version" id="version"></p>
-      <button type="button" class="link" id="changelogBtn" hidden>Nouveautés de cette version</button>
+      <button type="button" class="link" id="changelogBtn" hidden>Nouveautés</button>
     </div>
     <h1>Return to the Roots</h1>
     <p class="sub">Le remake libre de Settlers II, compilé en WebAssembly</p>
@@ -115,38 +132,55 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 
     <div id="step-files" hidden>
       <p class="who" id="who" hidden></p>
-      <p>Le jeu a besoin des fichiers d'une installation originale de <strong>Settlers II Gold Edition</strong>.
-        Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>),
-        ou une archive <code>.zip</code> de ce dossier.</p>
-      <p class="small">Sur téléphone ou tablette, seule l'archive <code>.zip</code> est possible : les navigateurs mobiles ne permettent pas de choisir un dossier.</p>
-      <p class="small">Les fichiers sont copiés uniquement dans le stockage local de votre navigateur ; rien n'est envoyé.</p>
-      <div class="row">
-        <span class="pick"><span class="btn primary">Choisir une archive .zip…</span><input id="s2zip" type="file" aria-label="Choisir une archive .zip"></span>
-        <span class="pick" id="pick-dir"><span class="btn primary">Choisir le dossier S2…</span><input id="s2dir" type="file" webkitdirectory directory multiple aria-label="Choisir le dossier S2"></span>
-        <button id="play" class="primary" hidden>Jouer</button>
-        <button id="forget" hidden>Effacer les fichiers S2</button>
-      </div>
-      <div class="mods">
-        <p class="small">Pack d'images (créé avec l'<a href="https://github.com/MrP1xel/RTTR_webassembly_tools">Atelier d'assets</a>) :
-          <span id="mods-state">aucun</span></p>
-        <div class="row" style="margin-top:6px">
-          <span class="pick" id="mods-pick"><span class="btn">Installer un pack d'images…</span><input id="mods-zip" type="file" aria-label="Installer un pack d'images (.zip)"></span>
-          <button type="button" id="mods-remove" hidden>Retirer le pack</button>
+      <div id="files-home">
+      <div id="files-pick">
+        <p class="lead" id="files-intro">Ajoutez les fichiers de votre <strong>Settlers II Gold Edition</strong> :
+          le dossier d'installation (avec <code>DATA</code> et <code>GFX</code>) ou son archive <code>.zip</code>.</p>
+        <div class="row">
+          <span class="pick"><span class="btn primary">Archive .zip…</span><input id="s2zip" type="file" aria-label="Choisir une archive .zip"></span>
+          <span class="pick" id="pick-dir"><span class="btn primary">Dossier S2…</span><input id="s2dir" type="file" webkitdirectory directory multiple aria-label="Choisir le dossier S2"></span>
         </div>
       </div>
-      <div class="saves">
-        <h2>Sauvegardes</h2>
-        <p class="small" id="saves-help"></p>
-        <div class="row" style="margin-top:10px">
-          <button id="export" type="button">Exporter (.zip)</button>
-          <span class="pick" id="import-label"><span class="btn">Importer…</span><input id="import-file" type="file" multiple aria-label="Importer des sauvegardes (.zip, .sav, .rpl)"></span>
-        </div>
+      <div class="row play-row" id="play-row" hidden>
+        <button id="play" class="primary">Jouer</button>
       </div>
-      <p class="small" style="margin-top:16px"><a href="stats.html" target="_blank" rel="noopener">Tableau de bord de la partie</a> : stocks, chaînes de
-        production, alertes et priorités, à ouvrir sur un 2ᵉ écran (bouton 📊 pendant la partie).
-        Pas de multijoueur réseau dans cette version navigateur. Clic droit et clavier fonctionnent dans le jeu :
-        <strong>Maj+M</strong> coupe ou rétablit le son. Avec une souris, le jeu capture le pointeur au premier clic
-        (<strong>Échap</strong> le libère, un clic le reprend). La partie continue quand l'onglet est en arrière-plan.</p>
+      </div>
+      <details class="more">
+        <summary>Options</summary>
+        <div class="opt" id="files-opt" hidden>
+          <h2>Fichiers de Settlers II</h2>
+          <p class="small">Installés dans ce navigateur. Choisissez-en d'autres pour les remplacer.</p>
+          <div class="row" id="files-opt-row"><button id="forget" hidden>Effacer les fichiers S2</button></div>
+        </div>
+        <div class="opt">
+          <h2>Sauvegardes</h2>
+          <p class="small" id="saves-help"></p>
+          <div class="row">
+            <button id="export" type="button">Exporter (.zip)</button>
+            <span class="pick" id="import-label"><span class="btn">Importer…</span><input id="import-file" type="file" multiple aria-label="Importer des sauvegardes (.zip, .sav, .rpl)"></span>
+          </div>
+        </div>
+        <div class="opt">
+          <h2>Pack d'images</h2>
+          <p class="small">Créé avec l'<a href="https://github.com/MrP1xel/RTTR_webassembly_tools">Atelier d'assets</a> — actuellement : <span id="mods-state">aucun</span></p>
+          <div class="row">
+            <span class="pick" id="mods-pick"><span class="btn">Installer un pack…</span><input id="mods-zip" type="file" aria-label="Installer un pack d'images (.zip)"></span>
+            <button type="button" id="mods-remove" hidden>Retirer le pack</button>
+          </div>
+        </div>
+      </details>
+      <details class="more">
+        <summary>Aide et commandes</summary>
+        <ul class="help">
+          <li>Sur téléphone ou tablette, seule l'archive <code>.zip</code> est possible (pas de choix de dossier).</li>
+          <li>Les fichiers sont copiés uniquement dans ce navigateur ; rien n'est envoyé.</li>
+          <li><strong>Maj+M</strong> coupe ou rétablit le son.</li>
+          <li>Avec une souris, le jeu capture le pointeur au premier clic ; <strong>Échap</strong> le libère.</li>
+          <li>La partie continue quand l'onglet est en arrière-plan. Pas de multijoueur réseau.</li>
+          <li><a href="stats.html" target="_blank" rel="noopener">Tableau de bord de la partie</a> pour un 2ᵉ écran
+            (bouton 📊 pendant la partie) : stocks, chaînes, alertes, priorités.</li>
+        </ul>
+      </details>
     </div>
 
     <div id="status" role="status"></div>
@@ -191,7 +225,12 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   };
   const updateFilesStep = () => {
     const ok = hasGameFiles();
-    show('play', ok); show('forget', ok);
+    // Files installed: only "Jouer" stays in front; changing or removing them moves to the options
+    show('play-row', ok); show('forget', ok); show('files-intro', !ok);
+    if (ok) $('files-opt').insertBefore($('files-pick'), $('files-opt-row')); else $('files-home').prepend($('files-pick'));
+    for (const b of $('files-pick').querySelectorAll('.btn')) b.classList.toggle('primary', !ok);
+    show('files-opt', ok);
+    if ($('files-more')) show('files-more', ok);
     if (ok && !statusEl.classList.contains('error')) setStatus('Fichiers de Settlers II trouvés. Prêt à jouer.');
   };
 
@@ -865,7 +904,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
         statsHistory.samples = statsHistory.samples.slice(0, half).filter((_, i) => i % 2 === 0).concat(statsHistory.samples.slice(half));
       }
     }
-    statsCurrent = {key, game: {map: state.map, gf: state.gf}, me};
+    statsCurrent = {key, game: {map: state.map, gf: state.gf, mines: state.demolishedMines || []}, me};
     statsChannel.postMessage({type: 'state', ...statsCurrent, sample});
     if (now - statsLastSave > 60000) { statsLastSave = now; saveStatsHistory(); }
   }
