@@ -24,7 +24,7 @@ cd RTTR_webassembly
 python3 -m http.server -d dist 8080
 ```
 
-Puis ouvrez <http://localhost:8080/>, choisissez le dossier d'installation de Settlers II, et cliquez sur
+Puis ouvrez <http://localhost:8080/>, choisissez le dossier d'installation de Settlers II (ou une archive `.zip` de ce dossier), et cliquez sur
 **Jouer**.
 
 ---
@@ -101,16 +101,42 @@ chez vous.
 | Quand | Ce qui se passe |
 |---|---|
 | À chaque modification du dépôt (patchs, scripts, page) sur `main` | Compilation de RTTR `master` |
-| Chaque jour (3 h 17 UTC) | Recompilation **uniquement si RTTR a de nouveaux commits**. Si les patchs ne s'appliquent plus, une issue est ouverte automatiquement |
+| Chaque jour à 4 h 24 UTC (5 h 24 à Paris en hiver, 6 h 24 en été) | Vérifie le dépôt officiel de RTTR. **S'il a de nouveaux commits** : compilation et publication automatiques. Si les patchs ne s'appliquent plus, une issue est ouverte (vous recevez un e-mail) |
 | À la demande : onglet **Actions** → *Build RTTR WebAssembly* → **Run workflow** | Compilation de la version de RTTR de votre choix (branche, tag ou commit) |
 
-**Résultat :**
+### Publication automatique
 
-- Le dossier `dist/` est joint à chaque exécution : ouvrez l'exécution dans l'onglet **Actions**, puis
-  téléchargez l'artefact `rttr-web-<commit>` en bas de page (conservé 30 jours).
-- **Publication en ligne (optionnelle)** : activez GitHub Pages dans **Settings → Pages → Source : GitHub
-  Actions**. Chaque compilation réussie est alors publiée sur `https://<utilisateur>.github.io/RTTR_webassembly/`.
-  Sans ce réglage, rien n'est publié.
+À chaque nouvelle version de RTTR, sans aucune intervention :
+
+1. le workflow détecte les nouveaux commits de RTTR (vérification **une fois par jour**, à 4 h 24 UTC) ;
+2. il compile le jeu avec `build.sh` (environ 6 minutes) ;
+3. il **publie une release** avec `rttr-web.zip` : https://github.com/MrP1xel/RTTR_webassembly/releases
+   (nom du type `RTTR master ae98f3f4 (2026-12-01)`). `serve.py --update` télécharge la plus récente ;
+4. il **met le site à jour sur GitHub Pages**, si Pages est activé (voir ci-dessous).
+
+**Notification** : chaque release réussie est annoncée par un commentaire dans l'issue « Nouvelles versions
+publiées », qui vous mentionne. Vous recevez donc une notification GitHub (cloche, e-mail, et notification push
+avec l'application mobile GitHub, selon vos réglages dans **Settings → Notifications**). Gardez cette issue
+ouverte : elle est recréée automatiquement si elle est fermée. Pour vérifier que les notifications arrivent : onglet **Actions** → *Test notification*
+→ **Run workflow**.
+
+Les 10 dernières releases sont conservées, les plus anciennes sont supprimées automatiquement. Une compilation
+lancée à la main pour une autre version que `master` est publiée en *pre-release* : elle ne remplace pas la
+version principale.
+
+Si une mise à jour de RTTR casse la compilation (en général parce que les patchs ne s'appliquent plus), rien
+n'est publié : la version précédente reste en ligne, une issue est ouverte dans le dépôt et GitHub vous envoie un
+e-mail. Voir « Quand RTTR évolue » pour mettre les patchs à jour.
+
+Chaque exécution garde aussi le dossier `dist/` en artefact (`rttr-web-<commit>`, en bas de la page de
+l'exécution, conservé 30 jours).
+
+### Publication en ligne (optionnelle)
+
+Activez GitHub Pages dans **Settings → Pages → Source : GitHub Actions**. Chaque nouvelle version est alors
+mise en ligne automatiquement sur `https://<utilisateur>.github.io/RTTR_webassembly/`. Sans ce réglage, seules
+les releases sont publiées. Pour mettre en ligne tout de suite la dernière release (juste après avoir activé
+Pages, par exemple) : onglet **Actions** → *Publish a release on GitHub Pages* → **Run workflow**.
 
 Une compilation prend environ 6 minutes sur GitHub. Les caches gardent emsdk, Boost et Lua entre deux
 exécutions.
@@ -131,8 +157,16 @@ fonctionne pas.
 Côté joueur :
 
 - Au premier lancement, la page demande le dossier d'installation de Settlers II (celui qui contient `DATA` et
-  `GFX`). Les fichiers sont copiés dans le stockage du navigateur (IndexedDB), rien n'est envoyé au serveur. Les
-  noms en minuscules (version GOG) sont acceptés.
+  `GFX`), **ou une archive `.zip`** de ce dossier. Les fichiers sont copiés dans le stockage du navigateur
+  (IndexedDB), rien n'est envoyé au serveur. Les noms en minuscules (version GOG) sont acceptés, et seuls `DATA`
+  et `GFX` sont gardés.
+- **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
+  (au minimum 800×600). Le bouton **⛶** en haut à droite passe en **plein écran**, et en paysage sur les
+  téléphones qui le permettent. Safari sur iPhone n'autorise pas le plein écran d'une page : ajoutez-la à
+  l'écran d'accueil (Partager → « Sur l'écran d'accueil »).
+- **Sur téléphone et tablette**, les navigateurs ne permettent pas de choisir un dossier : utilisez l'archive
+  `.zip` (créée sur un ordinateur, puis copiée sur l'appareil ou dans votre stockage en ligne). Le jeu se joue
+  au doigt (le toucher remplace la souris).
 - Les fichiers S2, les réglages, les sauvegardes et les replays restent dans le navigateur d'une visite à
   l'autre (sauf si on efface les données du site).
 - **Exporter / Importer** (écran de lancement, rubrique « Sauvegardes ») : **Exporter** télécharge un `.zip`
@@ -156,7 +190,7 @@ cd RTTR_webassembly
 python3 serve.py
 ```
 
-Le script télécharge la dernière version compilée (la release `latest` publiée par GitHub Actions), puis la
+Le script télécharge la dernière version publiée automatiquement (voir « Publication automatique »), puis la
 sert sur le port 8080. Ouvrez `http://localhost:8080/`, ou `http://<adresse-du-serveur>:8080/` depuis une
 autre machine.
 
@@ -322,7 +356,9 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   `requestAnimationFrame`). Le limiteur d'images ne fait plus d'attente active.
 - **Chemins** : le préfixe d'installation est fixé à `/rttr` (pas de fichier exécutable dans un navigateur).
   Les données utilisateur restent dans `~/.s25rttr`.
-- Le jeu démarre en mode fenêtré (le plein écran exige une action de l'utilisateur).
+- La taille du jeu est pilotée par la page : la fonction exportée `rttr_resizeScreen()` adapte la résolution à
+  l'espace disponible (fenêtre ou plein écran, minimum 800×600) et la fenêtre SDL n'est plus redimensionnable
+  d'elle-même. Le plein écran passe par le bouton ⛶ de la page (les navigateurs l'exigent après un geste).
 
 ### Rendu (OpenGL → WebGL)
 
@@ -414,7 +450,8 @@ Si une nouvelle version de RTTR plante ou s'affiche mal, les noms de fonctions s
 ```
 build.sh               Script complet : RTTR officiel → dist/ prêt à héberger
 serve.py               Serveur Python : télécharge la dernière version, la sert, gère les comptes joueurs
-.github/workflows/     Compilation automatique (GitHub Actions) et publication GitHub Pages optionnelle
+.github/workflows/     build.yml : suivi de RTTR, compilation et publication automatiques ;
+                       publish.yml : remise en ligne manuelle d'une release sur GitHub Pages
 patches/s25client/     Patchs du jeu (format git, appliqués dans l'ordre)
 patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés

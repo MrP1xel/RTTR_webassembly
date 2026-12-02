@@ -13,28 +13,35 @@
    LAYOUT canvas centred full screen; launcher panel centred over it */
 :root{color-scheme:dark;--bg:#14110d;--panel:#221c14;--line:#5a4a32;--ink:#efe6d4;--muted:#b9ac8e;--gold:#d9a441;--on-gold:#1b150c;--err:#ff9a8a}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;align-items:center;justify-content:center;overflow:hidden}
-#canvas{display:block;outline:none;background:#000;max-width:100vw;max-height:100vh}
-#overlay{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
-.panel{width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
+#canvas{display:block;outline:none;background:#000;touch-action:none}
+.fs-btn{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));z-index:5;width:44px;height:44px;padding:0;justify-content:center;font-size:22px;line-height:1;background:#000a!important;border-color:#fff4!important;opacity:.55}
+.fs-btn:hover,.fs-btn:focus-visible{opacity:1}
+.toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:6;max-width:min(92vw,520px);background:#000d;color:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px}
+#overlay{position:fixed;inset:0;display:flex;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
+.panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
 h1{margin:0 0 2px;font-size:clamp(28px,5vw,36px);line-height:1.05;letter-spacing:-.02em}
 .sub{margin:0 0 18px;color:var(--muted)}
 p{margin:0 0 12px}
 code{background:#0006;padding:1px 5px;border-radius:4px}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
-button,label.btn{appearance:none;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
-button:hover,label.btn:hover{border-color:var(--gold)}
-button:focus-visible,label.btn:focus-within{outline:2px solid var(--gold);outline-offset:2px}
+button,.btn{appearance:none;border:1px solid var(--line);background:transparent;color:var(--ink);border-radius:6px;padding:10px 18px;font:inherit;cursor:pointer;min-height:44px;display:inline-flex;align-items:center}
+button:hover,.pick:hover .btn{border-color:var(--gold)}
+button:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
 .primary{background:var(--gold)!important;color:var(--on-gold)!important;border-color:var(--gold)!important;font-weight:600}
-input[type=file]{position:absolute;opacity:0;width:1px;height:1px}
+.pick{position:relative;display:inline-flex}
+.pick input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;font-size:16px}
+.pick:focus-within .btn{outline:2px solid var(--gold);outline-offset:2px}
 #status{min-height:1.5em;color:var(--muted);margin-top:14px;font-size:14px;white-space:pre-line}
 #status.error{color:var(--err)}
 progress{width:100%;height:8px;margin-top:6px;accent-color:var(--gold)}
 .small{font-size:14px;color:var(--muted)}
 .saves{margin-top:18px;padding-top:14px;border-top:1px solid var(--line)}
 .saves h2{margin:0 0 4px;font-size:16px}
-button:disabled,label.btn.disabled{opacity:.5;cursor:default;pointer-events:none}
+button:disabled{opacity:.5;cursor:default;pointer-events:none}
+.pick.disabled{opacity:.5;pointer-events:none}
 form{margin:0}
 .field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
 .field label{font-size:14px;color:var(--muted)}
@@ -43,11 +50,13 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 .link{appearance:none;background:none;border:0;padding:0;min-height:0;color:var(--gold);text-decoration:underline;cursor:pointer;font:inherit;display:inline}
 .who{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;margin:0 0 14px;padding-bottom:12px;border-bottom:1px solid var(--line);font-size:14px;color:var(--muted)}
 .who strong{color:var(--ink)}
-#sync{position:fixed;top:8px;right:8px;max-width:min(360px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--err);color:var(--err);border-radius:6px;padding:6px 10px;font-size:13px}
+#sync{position:fixed;top:calc(60px + env(safe-area-inset-top,0px));right:8px;max-width:min(360px,calc(100vw - 16px));background:var(--panel);border:1px solid var(--err);color:var(--err);border-radius:6px;padding:6px 10px;font-size:13px}
 </style>
 </head>
 <body>
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
+<button type="button" id="fs" class="fs-btn" hidden aria-label="Plein écran" title="Plein écran">⛶</button>
+<div id="toast" class="toast" role="status" hidden></div>
 
 <div id="overlay">
   <div class="panel">
@@ -81,10 +90,13 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     <div id="step-files" hidden>
       <p class="who" id="who" hidden></p>
       <p>Le jeu a besoin des fichiers d'une installation originale de <strong>Settlers II Gold Edition</strong>.
-        Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>).</p>
+        Choisissez le dossier d'installation (celui qui contient <code>DATA</code> et <code>GFX</code>),
+        ou une archive <code>.zip</code> de ce dossier.</p>
+      <p class="small">Sur téléphone ou tablette, seule l'archive <code>.zip</code> est possible : les navigateurs mobiles ne permettent pas de choisir un dossier.</p>
       <p class="small">Les fichiers sont copiés uniquement dans le stockage local de votre navigateur ; rien n'est envoyé.</p>
       <div class="row">
-        <label class="btn primary" for="s2dir">Choisir le dossier S2…<input id="s2dir" type="file" webkitdirectory directory multiple></label>
+        <span class="pick"><span class="btn primary">Choisir une archive .zip…</span><input id="s2zip" type="file" aria-label="Choisir une archive .zip"></span>
+        <span class="pick" id="pick-dir"><span class="btn primary">Choisir le dossier S2…</span><input id="s2dir" type="file" webkitdirectory directory multiple aria-label="Choisir le dossier S2"></span>
         <button id="play" class="primary" hidden>Jouer</button>
         <button id="forget" hidden>Effacer les fichiers S2</button>
       </div>
@@ -93,7 +105,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
         <p class="small" id="saves-help"></p>
         <div class="row" style="margin-top:10px">
           <button id="export" type="button">Exporter (.zip)</button>
-          <label class="btn" id="import-label" for="import-file">Importer…<input id="import-file" type="file" accept=".zip,.sav,.rpl,application/zip" multiple></label>
+          <span class="pick" id="import-label"><span class="btn">Importer…</span><input id="import-file" type="file" multiple aria-label="Importer des sauvegardes (.zip, .sav, .rpl)"></span>
         </div>
       </div>
       <p class="small" style="margin-top:16px">Pas de multijoueur réseau dans cette version navigateur. Clic droit et clavier fonctionnent dans le jeu.</p>
@@ -385,29 +397,76 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   };
 
   // ---- Settlers II files -------------------------------------------------------------------------------------------
-  async function importFiles(fileList) {
-    const files = Array.from(fileList);
+  // Minimal .zip reader working on slices of the file (no full copy in memory, important on phones).
+  // Supports stored and deflated entries (what every zip tool produces for these files).
+  async function openZip(file) {
+    const bytes = async (start, end) => new Uint8Array(await file.slice(start, end).arrayBuffer());
+    const tailSize = Math.min(file.size, 65557);
+    const tail = await bytes(file.size - tailSize, file.size);
+    const tv = new DataView(tail.buffer);
+    let eocd = -1;
+    for (let i = tail.length - 22; i >= 0; i--) {
+      if (tv.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
+    }
+    if (eocd < 0) throw new Error('ce fichier n\'est pas une archive .zip valide');
+    const count = tv.getUint16(eocd + 10, true);
+    const cdSize = tv.getUint32(eocd + 12, true);
+    const cdOffset = tv.getUint32(eocd + 16, true);
+    if (count === 0xffff || cdOffset === 0xffffffff) throw new Error('archive .zip trop grande (format zip64 non pris en charge)');
+    const cd = await bytes(cdOffset, cdOffset + cdSize);
+    const dv = new DataView(cd.buffer);
+    const utf8 = new TextDecoder();
+    const entries = [];
+    for (let i = 0, p = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) throw new Error('archive .zip endommagée');
+      const flags = dv.getUint16(p + 8, true), method = dv.getUint16(p + 10, true);
+      const csize = dv.getUint32(p + 20, true), nameLen = dv.getUint16(p + 28, true);
+      const extraLen = dv.getUint16(p + 30, true), commentLen = dv.getUint16(p + 32, true);
+      const localOffset = dv.getUint32(p + 42, true);
+      const path = utf8.decode(cd.subarray(p + 46, p + 46 + nameLen)).replace(/\\/g, '/');
+      p += 46 + nameLen + extraLen + commentLen;
+      if (path.endsWith('/')) continue;
+      entries.push({
+        path,
+        read: async () => {
+          if (flags & 1) throw new Error('archive protégée par mot de passe : ' + path);
+          const head = new DataView((await bytes(localOffset, localOffset + 30)).buffer);
+          const start = localOffset + 30 + head.getUint16(26, true) + head.getUint16(28, true);
+          const blob = file.slice(start, start + csize);
+          if (method === 0) return new Uint8Array(await blob.arrayBuffer());
+          if (method !== 8) throw new Error('méthode de compression non prise en charge (' + method + ') : ' + path);
+          const out = blob.stream().pipeThrough(new DecompressionStream('deflate-raw'));
+          return new Uint8Array(await new Response(out).arrayBuffer());
+        }
+      });
+    }
+    return entries;
+  }
+
+  // entries: [{path, read() -> Uint8Array}] from a folder or a zip. Keeps DATA and GFX below the folder
+  // that contains DATA/IO/IO.DAT, with upper case names as the game expects.
+  async function importEntries(entries) {
     let root = null;
-    for (const f of files) {
-      const parts = f.webkitRelativePath.split('/');
+    for (const e of entries) {
+      const parts = e.path.split('/');
       for (let j = 0; j < parts.length - 1; j++) {
         if (parts[j].toUpperCase() === 'DATA' && parts.slice(j + 1).join('/').toUpperCase() === 'IO/IO.DAT') { root = parts.slice(0, j).join('/'); break; }
       }
       if (root !== null) break;
     }
-    if (root === null) { setStatus('DATA/IO/IO.DAT introuvable dans ce dossier. Choisissez le dossier d\'installation de Settlers II.', true); return; }
+    if (root === null) { setStatus('DATA/IO/IO.DAT introuvable. Choisissez le dossier d\'installation de Settlers II, ou une archive .zip qui le contient.', true); return; }
     const prefix = root ? root + '/' : '';
-    const wanted = files.filter(f => {
-      if (!f.webkitRelativePath.startsWith(prefix)) return false;
-      const top = f.webkitRelativePath.slice(prefix.length).split('/')[0].toUpperCase();
+    const wanted = entries.filter(e => {
+      if (!e.path.startsWith(prefix)) return false;
+      const top = e.path.slice(prefix.length).split('/')[0].toUpperCase();
       return top === 'DATA' || top === 'GFX';
     });
     rmTree(GAME_DIR);
     show('step-loading', true);
     $('loading-text').textContent = 'Copie des fichiers…';
     for (let k = 0; k < wanted.length; k++) {
-      const rel = wanted[k].webkitRelativePath.slice(prefix.length).toUpperCase();
-      writeTree(GAME_DIR + '/' + rel, new Uint8Array(await wanted[k].arrayBuffer()));
+      const rel = wanted[k].path.slice(prefix.length).toUpperCase();
+      writeTree(GAME_DIR + '/' + rel, await wanted[k].read());
       $('progress').value = Math.round(100 * (k + 1) / wanted.length);
       if (k % 50 === 0) setStatus('Copie… ' + (k + 1) + ' / ' + wanted.length);
     }
@@ -591,6 +650,57 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     }
   });
 
+  // ---- Display: the game uses all the space it has (browser window or full screen) ----
+  const canvas = $('canvas');
+  const MIN_W = 800, MIN_H = 600; // Minimum resolution of the game
+  let gameRunning = false, fitPending = false;
+  function fitGame() {
+    fitPending = false;
+    if (!gameRunning) return;
+    const w = window.innerWidth, h = window.innerHeight;
+    // Game resolution: the available size, enlarged to the game's minimum while keeping the screen's shape.
+    // The picture is then scaled to exactly fill the available area.
+    const scale = Math.max(MIN_W / w, MIN_H / h, 1);
+    if (Module._rttr_resizeScreen) Module._rttr_resizeScreen(Math.round(w * scale), Math.round(h * scale));
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+  }
+  const scheduleFit = () => { if (!fitPending) { fitPending = true; requestAnimationFrame(fitGame); } };
+  window.addEventListener('resize', scheduleFit);
+  window.addEventListener('orientationchange', () => setTimeout(scheduleFit, 300));
+  document.addEventListener('fullscreenchange', scheduleFit);
+  document.addEventListener('webkitfullscreenchange', scheduleFit);
+
+  let toastTimer = 0;
+  function toast(msg) {
+    const el = $('toast');
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.hidden = true; }, 6000);
+  }
+  const fullscreenElement = () => document.fullscreenElement || document.webkitFullscreenElement;
+  async function toggleFullscreen() {
+    try {
+      if (fullscreenElement()) {
+        await (document.exitFullscreen || document.webkitExitFullscreen).call(document);
+      } else {
+        const root = document.documentElement;
+        const request = root.requestFullscreen || root.webkitRequestFullscreen;
+        if (!request) throw new Error('non pris en charge');
+        await request.call(root, {navigationUI: 'hide'});
+        // Phones: play in landscape when the browser allows it
+        try { await screen.orientation.lock('landscape'); } catch (e) { /* not supported: keep the orientation */ }
+      }
+    } catch (e) {
+      toast(/iPhone|iPad|iPod/.test(navigator.userAgent)
+        ? 'Safari sur iPhone ne permet pas le plein écran d\'une page. Astuce : Partager → « Sur l\'écran d\'accueil », puis lancez le jeu depuis l\'icône.'
+        : 'Le navigateur a refusé le plein écran ici. Ouvrez la page directement dans le navigateur (hors application ou cadre intégré) et réessayez.');
+    }
+    canvas.focus();
+  }
+  $('fs').addEventListener('click', toggleFullscreen);
+
   async function start() {
     if (busy) return;
     $('play').disabled = true;
@@ -605,6 +715,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     $('overlay').hidden = true;
     $('canvas').focus();
     Module.callMain([]);
+    gameRunning = true;
+    $('fs').hidden = false;
+    fitGame();
     setInterval(persist, mode === 'user' ? 10000 : 15000);
     if (mode === 'user') {
       // Tell the server a game is running (server statistics: who is playing, play time)
@@ -621,8 +734,23 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     });
   }
 
+  // Phones cannot pick folders: hide that button where the browser lacks folder selection or on touch devices
+  if (!('webkitdirectory' in $('s2dir')) || matchMedia('(pointer: coarse)').matches) $('pick-dir').hidden = true;
+  const importFailed = err => { show('step-loading', false); setStatus('Échec de l\'import : ' + (err.message || err), true); };
   $('s2dir').addEventListener('change', e => {
-    if (e.target.files && e.target.files.length) importFiles(e.target.files).catch(err => setStatus('Échec de l\'import : ' + err, true));
+    const files = Array.from(e.target.files || []);
+    if (files.length)
+      importEntries(files.map(f => ({path: f.webkitRelativePath || f.name, read: async () => new Uint8Array(await f.arrayBuffer())})))
+        .catch(importFailed);
+    e.target.value = '';
+  });
+  $('s2zip').addEventListener('change', e => {
+    const file = e.target.files && e.target.files[0];
+    if (file) {
+      setStatus('Lecture de l\'archive…');
+      openZip(file).then(importEntries).catch(importFailed);
+    }
+    e.target.value = '';
   });
   $('play').addEventListener('click', start);
   $('forget').addEventListener('click', () => {
@@ -655,6 +783,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       });
     },
     onGameExit: () => {
+      gameRunning = false;
+      $('fs').hidden = true;
+      if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch(() => {});
       ping(false);
       persist();
       $('overlay').hidden = false;

@@ -1,0 +1,72 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 1 Dec 2026 17:32:00 +0000
+Subject: [PATCH] Web build: let the page size the game (window or full screen)
+
+Export rttr_resizeScreen() so the web page can match the game
+resolution to the available area (at least 800x600). The SDL window is
+no longer resizable by itself on Emscripten and is not re-centred.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01WBq9yRkieLwcACcxARJjdX
+---
+ extras/videoDrivers/SDL2/VideoSDL2.cpp |  7 ++++++-
+ libs/s25client/s25client.cpp           | 19 +++++++++++++++++++
+ 2 files changed, 25 insertions(+), 1 deletion(-)
+
+diff --git a/extras/videoDrivers/SDL2/VideoSDL2.cpp b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+index 9cabdea..bfa375d 100644
+--- a/extras/videoDrivers/SDL2/VideoSDL2.cpp
++++ b/extras/videoDrivers/SDL2/VideoSDL2.cpp
+@@ -174,8 +174,10 @@ bool VideoSDL2::createScreen(const std::string& title, const VideoMode size, Dis
+     // commonFlags |= SDL_WINDOW_ALLOW_HIGHDPI;
+ 
+ #ifdef __EMSCRIPTEN__
+-    // Browsers only allow fullscreen after a user interaction, so always start with a (canvas) window
++    // Browsers only allow fullscreen after a user interaction, so always start with a (canvas) window.
++    // Its size is controlled by the web page (rttr_resizeScreen), not by SDL.
+     displayMode.type = DisplayMode::Windowed;
++    displayMode.resizeable = false;
+ #endif
+ 
+     unsigned windowTypeFlag = 0;
+@@ -291,6 +293,9 @@ bool VideoSDL2::resizeScreen(VideoMode newSize, DisplayMode displayMode)
+         }
+         updateCurrentSizes();
+     }
++#ifdef __EMSCRIPTEN__
++    centerWindow = false; // The canvas is placed by the web page
++#endif
+     if(centerWindow)
+         moveWindowToCenter();
+ 
+diff --git a/libs/s25client/s25client.cpp b/libs/s25client/s25client.cpp
+index 26fb8b7..3df7c5f 100644
+--- a/libs/s25client/s25client.cpp
++++ b/libs/s25client/s25client.cpp
+@@ -36,6 +36,25 @@
+ #include <vector>
+ #ifdef __EMSCRIPTEN__
+ #    include <emscripten.h>
++#    include <algorithm>
++
++/// Called by the web page to adapt the game resolution to the space it has (browser window or full screen).
++/// The size is in pixels and is raised to the minimum window size of the game. Returns 1 on success.
++extern "C" EMSCRIPTEN_KEEPALIVE int rttr_resizeScreen(int width, int height)
++{
++    if(!VIDEODRIVER.isLoaded())
++        return 0;
++    const VideoMode minSize = VideoDriverWrapper::MinWindowSize;
++    const auto clampSize = [](int value, unsigned minValue) {
++        return static_cast<uint16_t>(std::clamp(value, static_cast<int>(minValue), 16384));
++    };
++    const VideoMode size(clampSize(width, minSize.width), clampSize(height, minSize.height));
++    if(size == VIDEODRIVER.getWindowSize())
++        return 1;
++    DisplayMode mode(DisplayMode::Windowed);
++    mode.resizeable = false;
++    return VIDEODRIVER.resizeScreen(size, mode) ? 1 : 0;
++}
+ #endif
+ #if RTTR_HAS_VLD
+ #    include <vld.h>

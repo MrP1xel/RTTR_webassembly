@@ -1,0 +1,66 @@
+# Puts a release on GitHub Pages (if Pages is enabled: Settings -> Pages -> Source: GitHub Actions).
+# build.yml already does this for every automatic build. This workflow is for:
+# - releases you publish yourself (e.g. an older version you want online again),
+# - running it by hand (Actions tab) to put the latest release online, e.g. right after enabling Pages.
+name: Publish a release on GitHub Pages
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      enabled: ${{ steps.pages.outputs.enabled }}
+    steps:
+      - name: Is GitHub Pages enabled?
+        id: pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/${{ github.repository }}/pages" --jq '.build_type' 2>/dev/null | grep -q workflow; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "GitHub Pages is not enabled with source 'GitHub Actions': the release stays downloadable, nothing else to do." | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Get the published version
+        if: steps.pages.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          # The release that triggered this run, or the latest published one when started by hand
+          gh release download ${TAG:+"$TAG"} --repo "${{ github.repository }}" --pattern rttr-web.zip
+          mkdir site && unzip -q rttr-web.zip -d site
+          cat site/VERSION.txt | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the site
+        if: steps.pages.outputs.enabled == 'true'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: prepare
+    if: needs.prepare.outputs.enabled == 'true'
+    runs-on: ubuntu-24.04
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish on GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

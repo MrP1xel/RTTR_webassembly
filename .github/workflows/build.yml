@@ -1,11 +1,13 @@
-# Builds Return to the Roots for the web with build.sh and publishes it on GitHub Pages.
+# Builds Return to the Roots for the web with build.sh.
 #
 # - on every push to main that changes the build (patches, scripts, page)
 # - manually (Actions tab -> "Build RTTR WebAssembly" -> Run workflow), optionally for another RTTR version
-# - every day: rebuilds only when RTTR has new commits; opens an issue if the patches no longer apply
-# The result is attached to each run (artifact "rttr-web-<commit>") and, for RTTR master, to the release "latest"
-# (rttr-web.zip, used by serve.py). It is also published on GitHub Pages
-# when Pages is enabled for the repository with the source "GitHub Actions".
+# - every day (04:23 UTC): checks the official RTTR repository and rebuilds only when it has new commits;
+#   opens an issue if the patches no longer apply
+#
+# Each successful build of RTTR master is published automatically: a release with rttr-web.zip (downloaded by
+# serve.py; the 10 newest are kept) and, when GitHub Pages is enabled (Settings -> Pages -> Source: GitHub
+# Actions), the website. Builds of another RTTR version (manual runs) are published as pre-releases only.
 name: Build RTTR WebAssembly
 
 on:
@@ -23,18 +25,14 @@ on:
         description: 'RTTR version to build (branch, tag or commit)'
         default: 'master'
         required: true
-      deploy:
-        description: 'Publish the result on GitHub Pages'
-        type: boolean
-        default: true
   schedule:
-    - cron: '17 3 * * *'
+    - cron: '24 4 * * *'  # once a day, 04:23 UTC
 
 permissions:
-  contents: write  # publish the "latest" release
-  pages: write
+  contents: write  # publish releases
+  issues: write    # report broken builds
+  pages: write     # publish the website
   id-token: write
-  issues: write
 
 concurrency:
   group: build-${{ github.ref }}
@@ -129,30 +127,82 @@ jobs:
           path: dist
           retention-days: 30
 
-      # Public download without GitHub login, used by serve.py (artifacts require a login)
-      - name: Publish the "latest" release
-        if: >-
-          steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
-          && steps.rttr.outputs.ref == 'master' && github.ref == 'refs/heads/main'
+      - name: Publish the release
+        id: release
+        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RTTR_REF: ${{ steps.rttr.outputs.ref }}
+          RTTR_SHA: ${{ steps.rttr.outputs.sha }}
         run: |
+          short="${RTTR_SHA:0:8}"
+          day="$(date -u +%Y-%m-%d)"
+          tag="rttr-${short}-${GITHUB_SHA:0:7}"   # RTTR commit + commit of this repository (patches)
+          if gh api "repos/$REPO/releases/tags/$tag" >/dev/null 2>&1; then
+            echo "Release $tag already exists: nothing to publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           (cd dist && zip -qr ../rttr-web.zip .)
-          sha="${{ steps.rttr.outputs.sha }}"
-          notes="Compilation automatique de Return to the Roots (master, ${sha:0:8}) pour navigateur.
+          if [ "$RTTR_REF" = "master" ]; then kind=(--latest); else kind=(--prerelease --latest=false); fi
+          cat > notes.md <<EOF
+          Compilation et publication automatiques de Return to the Roots (\`$RTTR_REF\`, commit $short) pour navigateur.
 
-          Pour l'utiliser : décompressez rttr-web.zip et servez le dossier en HTTP, ou lancez simplement
-          \`python3 serve.py\` depuis ce dépôt (téléchargement automatique). Voir le README.
+          - Jouer depuis un serveur : \`python3 serve.py --update\` dans ce dépôt (télécharge cette version).
+          - Ou décompressez \`rttr-web.zip\` et servez le dossier en HTTP (voir le README).
 
-          $(cat dist/VERSION.txt)"
-          gh release delete latest --repo "${{ github.repository }}" --yes --cleanup-tag 2>/dev/null || true
-          gh release create latest rttr-web.zip --repo "${{ github.repository }}" --target "$GITHUB_SHA" \
-            --title "Dernière version (RTTR ${sha:0:8})" --notes "$notes" --latest
+          \`\`\`
+          $(cat dist/VERSION.txt)
+          \`\`\`
+          EOF
+          gh release create "$tag" rttr-web.zip --repo "$REPO" --target "$GITHUB_SHA" "${kind[@]}" \
+            --title "RTTR $RTTR_REF $short ($day)" --notes-file notes.md
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Release published: ${{ github.server_url }}/$REPO/releases/tag/$tag" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      # Publishing is opt-in: only when GitHub Pages is enabled for the repository (Settings -> Pages -> GitHub Actions)
+          # Housekeeping: drop unpublished drafts and the old fixed "latest" release, keep the 10 newest builds
+          for id in $(gh api "repos/$REPO/releases?per_page=100" \
+                        --jq '.[] | select(.draft and (.tag_name | startswith("rttr-"))) | .id'); do
+            gh api -X DELETE "repos/$REPO/releases/$id"
+          done
+          gh release delete latest --repo "$REPO" --yes --cleanup-tag 2>/dev/null || true
+          gh api "repos/$REPO/releases?per_page=100" \
+            --jq '[.[] | select((.draft | not) and (.tag_name | startswith("rttr-")))] | sort_by(.created_at) | reverse | .[10:] | .[].tag_name' |
+          while read -r old; do
+            gh release delete "$old" --repo "$REPO" --yes --cleanup-tag
+          done
+
+      # One issue collects the announcements; mentioning the owner sends a GitHub notification
+      # (web, e-mail and GitHub mobile push, depending on the owner's notification settings)
+      - name: Notify the owner
+        if: steps.release.outputs.published == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+          RTTR_REF: ${{ steps.rttr.outputs.ref }}
+          RTTR_SHA: ${{ steps.rttr.outputs.sha }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          title="Nouvelles versions publiées"
+          issue=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number,title \
+                    --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -z "$issue" ]; then
+            url=$(gh issue create --repo "$REPO" --title "$title" --body "Chaque nouvelle version de Return to the Roots compilée et publiée automatiquement est annoncée ici, avec une mention qui déclenche une notification. Gardez cette issue ouverte.")
+            issue="${url##*/}"
+          fi
+          kind="Nouvelle version"; [ "$RTTR_REF" = "master" ] || kind="Nouvelle pre-release"
+          gh issue comment "$issue" --repo "$REPO" --body "@$OWNER $kind publiée : **RTTR \`$RTTR_REF\` ${RTTR_SHA:0:8}**
+
+          - Release : ${{ github.server_url }}/$REPO/releases/tag/$TAG
+          - Compilation : ${{ github.server_url }}/$REPO/actions/runs/${{ github.run_id }}
+          - Changements de RTTR : https://github.com/Return-To-The-Roots/s25client/commits/$RTTR_SHA"
+
+      # The website follows the published RTTR master builds, when GitHub Pages is enabled
       - name: Is GitHub Pages enabled?
         id: pages
-        if: steps.check.outputs.skip != 'true' && steps.build.outcome == 'success'
+        if: steps.release.outputs.published == 'true' && steps.rttr.outputs.ref == 'master'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -160,7 +210,7 @@ jobs:
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "GitHub Pages is not enabled with source 'GitHub Actions': not publishing." | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "GitHub Pages is not enabled with source 'GitHub Actions': the website is not updated." | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
       - name: Upload the site for GitHub Pages
@@ -201,7 +251,7 @@ jobs:
 
   deploy:
     needs: build
-    if: needs.build.outputs.pages == 'true' && (github.event_name != 'workflow_dispatch' || github.event.inputs.deploy == 'true')
+    if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-24.04
     environment:
       name: github-pages

@@ -1,0 +1,30 @@
+# Sends a test notification the same way as build.yml announces new releases:
+# a comment mentioning the repository owner in the "Nouvelles versions publiées" issue.
+# Start it from the Actions tab -> "Test notification" -> Run workflow.
+name: Test notification
+
+on:
+  workflow_dispatch:
+
+permissions:
+  issues: write
+
+jobs:
+  notify:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Send a test notification
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          OWNER: ${{ github.repository_owner }}
+        run: |
+          title="Nouvelles versions publiées"
+          issue=$(gh issue list --repo "$REPO" --state open --search "in:title \"$title\"" --json number,title \
+                    --jq ".[] | select(.title == \"$title\") | .number" | head -n1)
+          if [ -z "$issue" ]; then
+            url=$(gh issue create --repo "$REPO" --title "$title" --body "Chaque nouvelle version de Return to the Roots compilée et publiée automatiquement est annoncée ici, avec une mention qui déclenche une notification. Gardez cette issue ouverte.")
+            issue="${url##*/}"
+          fi
+          gh issue comment "$issue" --repo "$REPO" --body "@$OWNER 🔔 **Notification de test** ($(date -u '+%Y-%m-%d %H:%M UTC')). Si vous lisez ceci sur votre téléphone, les annonces de nouvelles versions vous parviendront."
+          echo "Test notification posted on issue #$issue" >> "$GITHUB_STEP_SUMMARY"
