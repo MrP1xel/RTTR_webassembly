@@ -87,6 +87,8 @@ utilisé tel quel (version testée : **7.0.1**).
 | Fichier | Contenu |
 |---|---|
 | `index.html` | Page de lancement (choix des fichiers S2, chargement, démarrage) |
+| `stats.html` | Tableau de bord de la partie (2ᵉ écran) |
+| `console.html`, `rttr-script.js` | Console de programmation (`/console`) et son langage |
 | `s25client.js`, `s25client.wasm` | Le moteur du jeu (~7 Mo) |
 | `data/manifest.json`, `data/part*.bin` | Données RTTR (cartes, musiques, traductions, ~100 Mo) compressées et découpées (~29 Mo) |
 | `VERSION.txt` | Commit de RTTR compilé |
@@ -205,6 +207,7 @@ Côté joueur :
     sur la pierre ;
   - **Stocks** par catégorie avec leur évolution, et **graphiques** sur 15 min, 1 h, 4 h ou toute la partie.
   L'historique des graphiques est gardé dans le navigateur : il survit à un rechargement de la page.
+- **Console de programmation** (`/console`) : voir ci-dessous.
 - **Affichage** : le jeu occupe tout l'espace de la page, et sa résolution s'adapte à la forme de l'écran
   (au minimum 800×600). Le bouton **⛶** en haut à droite passe en **plein écran**, et en paysage sur les
   téléphones qui le permettent. Safari sur iPhone n'autorise pas le plein écran d'une page : ajoutez-la à
@@ -224,6 +227,86 @@ Côté joueur :
   (voir « Comptes joueurs »). Sur un hébergement statique (GitHub Pages…), il n'y a pas de comptes : la page
   fonctionne comme avant.
 - Un **pack d'images** personnalisé peut remplacer des images du jeu : voir ci-dessous.
+
+### Console de programmation (`/console`)
+
+Une page pour **programmer la partie** : un petit langage, en français, pour placer des bâtiments, des drapeaux et
+des routes, avec des conditions, des boucles et des fonctions. Les commandes s'exécutent **en direct** dans la partie
+en cours, comme si le joueur cliquait.
+
+Pour l'ouvrir : le bouton **`>_`** en haut à droite pendant la partie, le lien « Console de programmation » de
+l'écran de lancement (« Aide et commandes »), ou directement `http://<serveur>:8080/console` (`console.html` sur un
+hébergement statique). Comme le tableau de bord, elle se relie à l'onglet du jeu ouvert dans le **même navigateur**
+(aucun serveur nécessaire) ; le voyant en haut passe au vert quand une partie est en cours.
+
+```
+# Deux bûcherons près des arbres, chacun relié au réseau de routes
+q = qg()
+posés = 0
+pour chaque p dans places("bûcheron", q, 12) faire
+  si posés < 2 et compter("arbres", p, 4) >= 4 alors
+    si construire("bûcheron", p) alors
+      relier(p)
+      posés = posés + 1
+    fin
+  fin
+fin
+
+tant que stock("planches") < 20 faire
+  attendre(5)
+fin
+afficher "Assez de planches :", stock("planches")
+```
+
+La page contient :
+
+- un **éditeur** avec coloration, numéros de ligne et indentation automatique. **Ctrl+Entrée** exécute, **Échap**
+  arrête. La ligne en cours d'exécution est surlignée (vitesse rapide, normale ou lente), une erreur est signalée
+  sur sa ligne avec un message en français ;
+- plusieurs **programmes**, gardés dans le navigateur, et des **exemples** prêts à lancer ;
+- la **sortie** du programme, et une ligne de commande pour exécuter une instruction tout de suite
+  (`construire "scierie", curseur()`), avec historique ;
+- une **mini-carte** de la partie : territoire, bâtiments, chantiers, drapeaux, routes, arbres, pierres, et en
+  option les emplacements libres (petit, moyen, grand, mine). Un clic insère ses coordonnées `x, y` dans le
+  programme, Maj+clic centre la vue du jeu dessus ;
+- l'**aide** complète du langage et de ses fonctions.
+
+Le langage :
+
+| | |
+|---|---|
+| Conditions | `si … alors … sinon si … sinon … fin` |
+| Boucles | `pour i de 1 à 10 (pas 2) faire … fin`, `pour chaque x dans liste faire … fin`, `tant que … faire … fin`, `répéter 3 fois … fin`, `arrêter`, `continuer` |
+| Fonctions | `fonction nom(a, b) … retourner … fin`, et sans nom : `fonction(p) retourner p.x fin` |
+| Valeurs | nombres, textes `"…"`, `vrai`, `faux`, `rien`, listes `[1, 2]` (numérotées à partir de 1), positions `pos(x, y)` (`p.x`, `p.y`), objets `{nom: "x"}` |
+| Opérateurs | `+ - * / %`, `== != < <= > >=` (dans une condition, `=` compare aussi), `et ou non` |
+
+Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if then else end`, `while`, `for`,
+`repeat`, `function`, `return`). Les **fonctions du jeu** :
+
+| Fonction | Rôle |
+|---|---|
+| `construire(type, x, y)` | Pose un chantier (`"scierie"`, `"bûcheron"`, `"baraque"`…) |
+| `drapeau(x, y)` | Pose un drapeau |
+| `route(x1, y1, x2, y2)` | Route entre deux points : le chemin est calculé par le jeu (comme celui de l'IA) ; un bâtiment compte pour son drapeau |
+| `relier(x, y)` | Relie un bâtiment ou un drapeau au drapeau le plus proche déjà sur le réseau |
+| `detruire(x, y)` | Démolit un bâtiment, un chantier ou un drapeau |
+| `production(x, y, vrai/faux)`, `geologue(x, y)`, `eclaireur(x, y)`, `attaquer(x, y, n)` | Comme les boutons du jeu |
+| `qg()`, `curseur()` | Position du quartier général, point sous la souris dans le jeu |
+| `info(x, y)`, `qualite(x, y)`, `peut_construire(type, x, y)` | Ce qu'il y a en un point, la place disponible |
+| `chercher_place(type, x, y, rayon)`, `places(…)` | La place libre la plus proche pour un bâtiment, ou toutes |
+| `compter("arbres", x, y, rayon)` | Arbres, pierres, eau, montagne ou places libres autour d'un point |
+| `batiments(type)`, `nombre(type)`, `chantiers(type)` | Vos bâtiments |
+| `stock("planches")`, `habitants("soldats")` | Marchandises et habitants des entrepôts |
+| `attendre(s)`, `attendre_construction(x, y)`, `attendre_stock(nom, n)` | Attentes |
+| `distance`, `voisin`, `drapeau_de`, `temps`, `carte`, `regarder`, `marquer` | Outils |
+
+Partout, une position s'écrit `x, y` ou avec une variable (`p`). Les actions renvoient `vrai` si le jeu les a faites
+et `faux` sinon, en affichant la raison (« pas assez de place à cet endroit », « ce point n'est pas dans votre
+territoire »…) : un programme peut donc essayer, puis faire autre chose.
+
+Ce sont des commandes normales du joueur : elles respectent les règles du jeu (territoire, place, pause) et les
+replays restent justes. La console ne voit que la partie explorée de la carte.
 
 ### Pack d'images personnalisé
 
@@ -490,6 +573,16 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   envoie la commande de démolition (comme l'option de jeu « démolir les bâtiments sans ressources », qui concerne
   aussi puits, carrières et pêcheurs), sauf pendant un replay. La mine est notée et `rttr_game_state_json()` les
   liste dans `demolishedMines` (`[bâtiment, x, y, gf]`).
+- **Console de programmation** (patch 0012) : `rttr_console("commande arguments…")` (exportée du `.wasm`,
+  `libs/s25main/WebConsole.cpp`) exécute une commande de `console.html` et répond en JSON. Lectures : point de la
+  carte (objet, propriétaire, place, terrain, bâtiment, productivité), places possibles pour un type de bâtiment
+  autour d'un point, arbres et pierres autour d'un point, bâtiments du joueur, inventaire, mini-carte (3 caractères
+  par point : contenu, propriétaire, place), point sous la souris. Actions du joueur local, par la
+  `GameCommandFactory` du `GameClient` comme les clics : chantier, drapeau, route (chemin calculé par le
+  `FreePathFinder`, comme l'IA : sur le territoire du joueur, en préférant un drapeau possible tous les deux pas),
+  raccordement au drapeau relié le plus proche, démolition, production, géologue, éclaireur, attaque, et
+  déplacement de la vue. Rien pendant un replay. La page du jeu relaie les commandes de la console par le
+  `BroadcastChannel` `rttr-console` ; le langage (`web/rttr-script.js`) est interprété dans la console.
 - **Couper le son** : Maj+M en partie. `AudioDriverWrapper` garde les volumes réglés et applique 0 pendant la
   coupure.
 
@@ -597,6 +690,8 @@ patches/libutil/       Patchs du sous-module external/libutil
 patches/BASE_COMMIT    Commit de RTTR sur lequel les patchs ont été testés
 web/index.html         Page de lancement
 web/stats.html         Tableau de bord de la partie (2ᵉ écran)
+web/console.html       Console de programmation (/console)
+web/rttr-script.js     Le langage de la console (interpréteur)
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation

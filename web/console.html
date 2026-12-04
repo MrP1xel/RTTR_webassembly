@@ -1,0 +1,1387 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Console RTTR</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23221c14'/%3E%3Ctext x='32' y='42' font-family='monospace' font-size='28' font-weight='bold' text-anchor='middle' fill='%23d9a441'%3E%3E_%3C/text%3E%3C/svg%3E">
+<style>
+/* VOICE work: a small programming workshop next to the running game
+   IDEA write a few lines, press Run, watch the settlement grow; the map answers "where?"
+   COLOUR the game's night wood, like the dashboard: dark brown, parchment ink, gold accent
+   TYPE monospace for code and output, system sans for the rest
+   LAYOUT desktop: editor | map + help, output under both; narrow: one column */
+:root{color-scheme:dark;--bg:#14110d;--panel:#1f1912;--panel2:#2a2219;--line:#4a3d2a;--ink:#efe6d4;--muted:#b3a688;--gold:#d9a441;
+  --ok:#7cc47f;--warn:#e8b04a;--bad:#ff8577;--info:#8fb8e8;--code:#17130e;--lh:21px;
+  --mono:ui-monospace,"Cascadia Mono","Fira Code",Menlo,Consolas,monospace}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+html,body{margin:0;height:100%}
+body{background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;display:flex;flex-direction:column}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+button:hover,select:hover{border-color:var(--gold)}
+button:disabled{opacity:.45;cursor:default;border-color:var(--line)}
+button.primary{background:#3a2d14;border-color:var(--gold);color:#ffe2a8;font-weight:600}
+button.stop{border-color:#8a3a33;color:var(--bad)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 14px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0 6px 0 0;font-size:18px;letter-spacing:-.01em;display:flex;align-items:center;gap:8px}
+h1 code{font-family:var(--mono);color:var(--gold);font-size:17px}
+.sep{width:1px;align-self:stretch;background:var(--line);margin:2px 2px}
+.live{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted);white-space:nowrap}
+.live i{width:9px;height:9px;border-radius:50%;background:#776a55;flex:none}
+.live.on i{background:var(--ok);box-shadow:0 0 0 3px #7cc47f33}
+.live.half i{background:var(--warn)}
+label.small{font-size:13px;color:var(--muted);display:inline-flex;align-items:center;gap:6px}
+main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
+  grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(150px,32%);
+  grid-template-areas:"edit side" "out side"}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);grid-template-rows:60vh 40vh 60vh;grid-template-areas:"edit" "out" "side"}body{height:auto}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.bar{display:flex;align-items:center;gap:6px;padding:6px 8px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.bar h2{font-size:13px;margin:0 6px 0 2px;color:var(--muted);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.bar .grow{flex:1}
+.bar button,.bar select{padding:3px 8px;font-size:13px}
+/* Editor: a transparent textarea over the highlighted copy of the code */
+.edit{grid-area:edit}
+.editor{position:relative;flex:1;display:flex;min-height:0;background:var(--code);font:14px/var(--lh) var(--mono)}
+.gutter{flex:none;width:3.4em;padding:8px 6px 8px 0;text-align:right;color:#6d6150;overflow:hidden;user-select:none;border-right:1px solid #2a2219;white-space:pre}
+.gutter span{display:block;height:var(--lh)}
+.gutter span.err{color:#fff;background:#8a3a33}
+.gutter span.run{color:#1b1508;background:var(--gold)}
+.code{position:relative;flex:1;min-width:0;overflow:hidden}
+.code pre,.code textarea{position:absolute;inset:0;margin:0;padding:8px 10px;font:inherit;white-space:pre;overflow:auto;tab-size:2;border:0;letter-spacing:0;word-spacing:0}
+.code pre{pointer-events:none;color:var(--ink)}
+.code textarea{background:transparent;color:transparent;caret-color:#ffe2a8;resize:none;outline:none}
+.code textarea::selection{background:#d9a44155;color:transparent}
+.mark{position:absolute;left:0;right:0;height:var(--lh);pointer-events:none}
+.mark.run{background:#d9a4412a;border-left:3px solid var(--gold)}
+.mark.err{background:#ff857722;border-left:3px solid var(--bad)}
+.hl-kw{color:#f0a868;font-weight:600}.hl-fn{color:#8fc6e8}.hl-str{color:#a8d48a}.hl-num{color:#d8a0e8}.hl-com{color:#7d7260;font-style:italic}.hl-op{color:#c9b9a0}.hl-bool{color:#d8a0e8;font-weight:600}
+/* Output */
+.out{grid-area:out}
+.log{flex:1;overflow:auto;padding:6px 10px;font:13px/1.5 var(--mono);background:var(--code);white-space:pre-wrap;word-break:break-word}
+.log div{padding:1px 0}
+.log .info{color:var(--muted)}.log .warn{color:var(--warn)}.log .error{color:var(--bad)}.log .ok{color:var(--ok)}.log .echo{color:#8fb8e8}
+.log .ln{color:#6d6150;margin-right:6px}
+.repl{display:flex;align-items:center;gap:6px;border-top:1px solid var(--line);padding:5px 8px;background:var(--panel)}
+.repl b{font-family:var(--mono);color:var(--gold)}
+.repl input{flex:1;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:5px 8px;font:13px var(--mono)}
+/* Side: map and help */
+.side{grid-area:side}
+.tabs{display:flex;gap:2px}
+.tabs button{border-radius:7px 7px 0 0;border-bottom:0;background:transparent;color:var(--muted)}
+.tabs button[aria-selected=true]{background:var(--panel2);color:var(--ink);border-color:var(--gold)}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.mapbox{position:relative;flex:1;min-height:0;background:#0d0b08;cursor:crosshair;touch-action:none}
+.mapbox canvas{position:absolute;inset:0;width:100%;height:100%}
+.maptip{position:absolute;left:8px;bottom:8px;background:#000c;border:1px solid var(--line);border-radius:6px;padding:3px 8px;font:12px var(--mono);pointer-events:none;max-width:calc(100% - 16px)}
+.mapempty{position:absolute;inset:0;display:grid;place-items:center;text-align:center;color:var(--muted);padding:20px}
+.legend{display:flex;flex-wrap:wrap;gap:4px 12px;padding:6px 10px;border-top:1px solid var(--line);font-size:12px;color:var(--muted)}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.help{flex:1;overflow:auto;padding:4px 14px 16px;font-size:14px}
+.help h3{font-size:15px;margin:16px 0 6px;color:var(--gold)}
+.help p{margin:6px 0}
+.help pre,.help code{font-family:var(--mono);font-size:13px}
+.help pre{background:var(--code);border:1px solid #2a2219;border-radius:6px;padding:6px 8px;margin:6px 0;white-space:pre-wrap;position:relative}
+.help pre button{position:absolute;top:4px;right:4px;font:12px system-ui;padding:1px 6px;opacity:.75}
+.help code{background:var(--code);padding:0 4px;border-radius:4px}
+.help table{border-collapse:collapse;width:100%;margin:4px 0}
+.help td{border-top:1px solid #2a2219;padding:4px 6px;vertical-align:top}
+.help td:first-child{font-family:var(--mono);font-size:12.5px;color:#8fc6e8;white-space:nowrap}
+.help .names{font-size:12.5px;color:var(--muted)}
+.help .names code{color:var(--ink)}
+.kbd{font:12px var(--mono);border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1><code>&gt;_</code> Console RTTR</h1>
+  <select id="scriptSel" aria-label="Programme"></select>
+  <button type="button" id="newBtn" title="Nouveau programme">Nouveau</button>
+  <button type="button" id="renameBtn" title="Renommer ce programme">Renommer</button>
+  <button type="button" id="delBtn" title="Supprimer ce programme">Supprimer</button>
+  <select id="exampleSel" aria-label="Exemples"><option value="">Exemples…</option></select>
+  <span class="sep"></span>
+  <button type="button" id="runBtn" class="primary" title="Exécuter (Ctrl+Entrée)">▶ Exécuter</button>
+  <button type="button" id="stopBtn" class="stop" disabled title="Arrêter (Échap)">■ Arrêter</button>
+  <label class="small">Vitesse
+    <select id="speedSel">
+      <option value="0">rapide</option>
+      <option value="150">normale</option>
+      <option value="600">lente</option>
+    </select>
+  </label>
+  <span class="live" id="live"><i></i><span id="liveText">Recherche du jeu…</span></span>
+</header>
+
+<main>
+  <section class="card edit" aria-label="Éditeur">
+    <div class="bar"><h2>Programme</h2><span class="grow"></span>
+      <span class="small" style="color:var(--muted);font-size:12px"><span class="kbd">Ctrl</span>+<span class="kbd">Entrée</span> exécuter · <span class="kbd">Tab</span> indenter</span>
+    </div>
+    <div class="editor">
+      <div class="gutter" id="gutter" aria-hidden="true"></div>
+      <div class="code">
+        <div class="mark" id="markRun" hidden></div>
+        <div class="mark err" id="markErr" hidden></div>
+        <pre id="hl" aria-hidden="true"></pre>
+        <textarea id="src" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Code du programme"></textarea>
+      </div>
+    </div>
+  </section>
+
+  <section class="card out" aria-label="Sortie">
+    <div class="bar"><h2>Sortie</h2><span class="grow"></span><button type="button" id="clearBtn">Effacer</button></div>
+    <div class="log" id="log" role="log" aria-live="polite"></div>
+    <form class="repl" id="replForm" autocomplete="off">
+      <b>&gt;</b><input id="repl" spellcheck="false" placeholder="Une commande, tout de suite : construire &quot;bûcheron&quot;, curseur()   (↑ ↓ historique)">
+    </form>
+  </section>
+
+  <section class="card side">
+    <div class="bar">
+      <div class="tabs" role="tablist">
+        <button type="button" role="tab" id="tabMap" aria-selected="true">Carte</button>
+        <button type="button" role="tab" id="tabHelp" aria-selected="false">Aide</button>
+      </div>
+      <span class="grow"></span>
+      <span id="mapTools">
+        <label class="small"><input type="checkbox" id="showBq"> emplacements</label>
+        <button type="button" id="fitBtn" title="Recentrer sur votre territoire">Recentrer</button>
+      </span>
+    </div>
+    <div class="pane" id="paneMap">
+      <div class="mapbox" id="mapbox">
+        <canvas id="map"></canvas>
+        <div class="mapempty" id="mapEmpty">La carte apparaît quand une partie est en cours dans un onglet du jeu.</div>
+        <div class="maptip" id="maptip" hidden></div>
+      </div>
+      <div class="legend">
+        <span><i style="background:#d9a441"></i>vos bâtiments</span><span><i style="background:#f3d98a"></i>chantiers</span>
+        <span><i style="background:#fff"></i>drapeaux</span><span><i style="background:#9b7442"></i>routes</span>
+        <span><i style="background:#2f8a3a"></i>arbres</span><span><i style="background:#b9b2a6"></i>pierres</span>
+        <span><i style="background:#ff6f61"></i>ennemis</span>
+        <span><i style="border:1px solid #cfe8ff;background:none"></i>emplacements (petit → grand) <i style="border:1px solid #c9a0e8;background:none"></i>mine</span>
+        <span>clic : insérer <code>x, y</code> · Maj+clic : centrer le jeu · molette : zoom</span>
+      </div>
+    </div>
+    <div class="pane" id="paneHelp" hidden>
+      <div class="help" id="help"></div>
+    </div>
+  </section>
+</main>
+
+<script src="rttr-script.js"></script>
+<script>
+'use strict';
+{
+  const $ = id => document.getElementById(id);
+  const R = window.RttrScript;
+  const norm = R.norm;
+  const key = s => norm(String(s)).replace(/[^a-z0-9]/g, '');
+
+  // ---- Names of the game ------------------------------------------------------------------------------------------------
+  // Building types: engine name (WebConsole.cpp) -> French names (first = shown), English names work too
+  const BUILDINGS = {
+    woodcutter: ['bûcheron', 'bucheron', 'cabane de bûcheron'], forester: ['forestier', 'garde forestier'],
+    quarry: ['carrière', 'tailleur de pierre'], fishery: ['pêcherie', 'pecheur', 'pêcheur'], hunter: ['chasseur'],
+    well: ['puits'], lookouttower: ['tour d\'observation', 'observatoire'],
+    sawmill: ['scierie'], slaughterhouse: ['abattoir', 'boucherie'], mill: ['moulin'], bakery: ['boulangerie'],
+    brewery: ['brasserie'], armory: ['armurerie', 'forge'], metalworks: ['atelier', 'outillerie', 'métallurgie'],
+    ironsmelter: ['fonderie'], pigfarm: ['porcherie', 'élevage de porcs'], mint: ['monnaie', 'hôtel des monnaies'],
+    charburner: ['charbonnier'], donkeybreeder: ['élevage d\'ânes', 'anier', 'ânerie'], storehouse: ['entrepôt'],
+    farm: ['ferme'], shipyard: ['chantier naval'], harborbuilding: ['port'],
+    barracks: ['baraque', 'caserne'], guardhouse: ['poste de garde', 'corps de garde'], watchtower: ['tour de guet', 'tour'],
+    fortress: ['forteresse', 'château'], catapult: ['catapulte'],
+    granitemine: ['mine de granite', 'mine de pierre', 'mine granite'], coalmine: ['mine de charbon', 'mine charbon'],
+    ironmine: ['mine de fer', 'mine fer'], goldmine: ['mine d\'or', 'mine or'],
+    skinner: ['équarrisseur'], tannery: ['tannerie'], leatherworks: ['maroquinerie'], vineyard: ['vignoble', 'vigne'],
+    winery: ['pressoir', 'cave'], temple: ['temple'], headquarters: ['quartier général', 'qg'],
+  };
+  const buildingByName = new Map();
+  for (const [k, names] of Object.entries(BUILDINGS)) {
+    buildingByName.set(k, k);
+    for (const n of names) buildingByName.set(key(n), k);
+  }
+  const frBuilding = k => (BUILDINGS[k] || [k])[0];
+  // Wares by index of GoodType; several entries can add up (shields of the 4 peoples)
+  const GOODS = ['bière', 'pince', 'marteau', 'hache', 'scie', 'pioche', 'pelle', 'creuset', 'canne à pêche', 'faux',
+    'seau', 'eau', 'couperet', 'rouleau', 'arc', 'bateau', 'épée', 'fer', 'farine', 'poisson', 'pain', 'bouclier',
+    'bois', 'planches', 'pierres', 'bouclier', 'bouclier', 'céréales', 'pièces', 'or', 'minerai de fer', 'charbon',
+    'viande', 'jambon', 'bouclier', 'raisin', 'vin', 'peaux', 'cuir', 'armure'];
+  const GOOD_ALIASES = {
+    pinces: 'pince', tenailles: 'pince', haches: 'hache', scies: 'scie', pioches: 'pioche', pelles: 'pelle',
+    planche: 'planches', pierre: 'pierres', granite: 'pierres', ble: 'céréales', cereale: 'céréales', grain: 'céréales',
+    piece: 'pièces', monnaie: 'pièces', minerai: 'minerai de fer', minerais: 'minerai de fer', cochon: 'jambon',
+    cochons: 'jambon', porc: 'jambon', boucliers: 'bouclier', epees: 'épée', biere: 'bière', poissons: 'poisson',
+    peau: 'peaux', armures: 'armure', bateaux: 'bateau', arcs: 'arc', marteaux: 'marteau', farine: 'farine',
+    wood: 'bois', boards: 'planches', stones: 'pierres', planks: 'planches', water: 'eau', iron: 'fer', coal: 'charbon',
+    gold: 'or', fish: 'poisson', bread: 'pain', meat: 'viande', flour: 'farine', beer: 'bière',
+  };
+  // People by index of Job
+  const PEOPLE = ['assistant', 'bûcheron', 'pêcheur', 'forestier', 'menuisier', 'tailleur de pierre', 'chasseur',
+    'fermier', 'meunier', 'boulanger', 'boucher', 'mineur', 'brasseur', 'éleveur de porcs', 'éleveur d\'ânes',
+    'fondeur', 'monnayeur', 'métallurgiste', 'armurier', 'bâtisseur', 'aplanisseur', 'soldat 1', 'soldat 2',
+    'soldat 3', 'soldat 4', 'soldat 5', 'géologue', 'charpentier de marine', 'éclaireur', 'âne', 'batelier',
+    'charbonnier', 'vigneron', 'vinificateur', 'servant du temple', 'équarrisseur', 'tanneur', 'maroquinier'];
+  const PEOPLE_GROUPS = {soldats: [21, 22, 23, 24, 25], soldat: [21, 22, 23, 24, 25], assistants: [0], porteurs: [0], anes: [29], aplanisseurs: [20], batisseurs: [19]};
+  const BQ = {nothing: 'rien', flag: 'drapeau', mine: 'mine', hut: 'petit', house: 'moyen', castle: 'grand', harbor: 'port'};
+  const OBJ = {nothing: 'rien', granite: 'pierre', tree: 'arbre', grainfield: 'champ', environment: 'décor',
+    object: 'obstacle', building: 'bâtiment', flag: 'drapeau', site: 'chantier', figure: 'personnage',
+    extension: 'bâtiment', fire: 'feu', fighting: 'combat', animal: 'animal', burned: 'ruine', ship: 'bateau',
+    pile: 'meule', grapefield: 'vigne', unknown: 'inconnu'};
+  const TERRAIN = {land: 'terre', water: 'eau', lava: 'lave', snow: 'neige', mountain: 'montagne'};
+  const COUNT_WHAT = {arbre: 'tree', arbres: 'tree', bois: 'tree', tree: 'tree', trees: 'tree', pierre: 'granite',
+    pierres: 'granite', rocher: 'granite', rochers: 'granite', granite: 'granite', stone: 'granite', stones: 'granite',
+    eau: 'water', water: 'water', montagne: 'mountain', montagnes: 'mountain', mountain: 'mountain', libre: 'free',
+    libres: 'free', place: 'free', places: 'free', free: 'free'};
+
+  const ERRORS = {
+    no_game: 'aucune partie en cours dans l\'onglet du jeu',
+    no_engine: 'ce jeu est une version sans console : rechargez la page du jeu pour avoir la dernière version',
+    replay: 'impossible pendant un replay',
+    bad_point: 'coordonnées en dehors de la carte',
+    unknown_building: 'type de bâtiment inconnu',
+    not_enabled: 'ce bâtiment n\'est pas disponible dans cette partie',
+    not_territory: 'ce point n\'est pas dans votre territoire',
+    no_space: 'pas assez de place à cet endroit',
+    military_near: 'trop près d\'un autre bâtiment militaire',
+    refused: 'commande refusée par le jeu (partie en pause ?)',
+    timeout: 'le jeu n\'a pas confirmé l\'action (partie en pause, ou la place a été prise entre-temps ?)',
+    no_start_flag: 'pas de drapeau à vous au point de départ',
+    bad_goal: 'impossible de terminer la route à cet endroit (il faut un drapeau ou la place pour en mettre un)',
+    no_path: 'aucun chemin libre trouvé pour la route',
+    same_point: 'le départ et l\'arrivée sont au même endroit',
+    not_yours: 'cet objet ne vous appartient pas',
+    headquarters: 'le quartier général ne peut pas être détruit',
+    nothing: 'il n\'y a rien à détruire ici',
+    no_building: 'pas de bâtiment de production à vous ici',
+    no_flag: 'pas de drapeau à vous ici',
+    no_target: 'pas de bâtiment ennemi ici',
+    no_view: 'la vue du jeu n\'est pas disponible',
+    unknown: 'valeur inconnue',
+    unknown_command: 'commande inconnue du moteur (version du jeu trop ancienne ?)',
+    exception: 'erreur dans le moteur du jeu',
+  };
+  const describeError = r => {
+    let msg = ERRORS[r.error] || r.error || 'erreur inconnue';
+    if (r.error === 'no_space' && r.bq) msg += ' (place ' + (BQ[r.bq] || r.bq) + ', il faut ' + (BQ[r.need] || r.need) + ')';
+    return msg;
+  };
+
+  // ---- Connection to the game tab (index.html, "rttr-console" channel) -------------------------------------------------
+  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rttr-console') : null;
+  const tabs = new Map();  // game tabs: id -> {running, engine, map, seen}
+  const pending = new Map();
+  let seq = 0;
+  const targetTab = () => {
+    let best = null;
+    for (const [id, t] of tabs) {
+      if (Date.now() - t.seen > 10000) { tabs.delete(id); continue; }
+      const score = (t.running ? 2 : 0) + (t.engine ? 1 : 0);
+      if (!best || score > best.score || (score === best.score && t.seen > best.t.seen)) best = {id, t, score};
+    }
+    return best;
+  };
+  function gameCmd(cmd) {
+    const target = targetTab();
+    if (!channel) return Promise.reject(new R.ScriptError('Ce navigateur ne permet pas de relier la console au jeu (navigateur trop ancien).'));
+    if (!target) return Promise.reject(new R.ScriptError('Jeu introuvable : ouvrez le jeu dans un onglet de ce navigateur et lancez une partie.'));
+    if (!target.t.running) return Promise.reject(new R.ScriptError('Aucune partie en cours : lancez une partie dans l\'onglet du jeu.'));
+    const id = ++seq;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new R.ScriptError('Le jeu ne répond pas (onglet fermé ou bloqué ?).'));
+      }, 8000);
+      pending.set(id, {resolve, timer});
+      channel.postMessage({type: 'cmd', id, tab: target.id, cmd});
+    });
+  }
+  // Errors that stop the program (the others make the action return faux)
+  const FATAL = ['no_game', 'no_engine', 'replay', 'unknown_command', 'exception'];
+  async function query(cmd) {
+    const r = await gameCmd(cmd);
+    if (!r.ok && FATAL.includes(r.error)) throw new R.ScriptError(describeError(r).replace(/^./, c => c.toUpperCase()) + '.');
+    return r;
+  }
+  if (channel) {
+    channel.onmessage = e => {
+      const m = e.data || {};
+      if (m.type === 'game') {
+        tabs.set(m.tab, {running: !!m.running, engine: !!m.engine, map: m.map, seen: Date.now()});
+        updateLive();
+      } else if (m.type === 'gone') {
+        tabs.delete(m.tab);
+        updateLive();
+      } else if (m.type === 'result' && pending.has(m.id)) {
+        const p = pending.get(m.id);
+        pending.delete(m.id);
+        clearTimeout(p.timer);
+        p.resolve(m.result || {ok: false, error: 'exception'});
+      }
+    };
+    channel.postMessage({type: 'hello'});
+    setInterval(() => channel.postMessage({type: 'hello'}), 4000);
+  }
+  function updateLive() {
+    const t = targetTab();
+    const live = $('live');
+    live.classList.toggle('on', !!(t && t.t.running && t.t.engine));
+    live.classList.toggle('half', !!(t && !(t.t.running && t.t.engine)));
+    $('liveText').textContent = !channel ? 'Navigateur trop ancien'
+      : !t ? 'Jeu introuvable : ouvrez-le dans un onglet de ce navigateur'
+      : !t.t.running ? 'Jeu ouvert, pas de partie en cours'
+      : !t.t.engine ? 'Version du jeu sans console : rechargez l\'onglet du jeu'
+      : 'Relié à la partie' + (t.t.map ? ' : ' + t.t.map : '');
+  }
+  setInterval(updateLive, 2000);
+  updateLive();
+
+  // ---- Game functions of the language --------------------------------------------------------------------------------
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  let lastError = null;
+  let currentRun = null;  // {stop: bool} of the running program or command
+  const stopRequested = () => !!(currentRun && currentRun.stop);
+  let world = null;  // {width, height, player, hq}
+  async function getWorld() {
+    if (!world || Date.now() - world.time > 5000) {
+      const r = await query('info');
+      world = {width: r.width, height: r.height, player: r.player, hq: r.hq, buildings: r.buildings, gf: r.gf, time: Date.now()};
+    }
+    return world;
+  }
+  /** A point from the arguments: (x, y) or (position); returns [point, next argument index] */
+  function argPoint(args, i, fname) {
+    const a = args[i];
+    if (R.isPos(a)) return [{x: Math.round(a.x), y: Math.round(a.y)}, i + 1];
+    if (typeof a === 'number' && typeof args[i + 1] === 'number') return [{x: Math.round(a), y: Math.round(args[i + 1])}, i + 2];
+    throw new R.ScriptError(fname + ' : il faut une position, par exemple ' + fname + '(12, 34) ou ' + fname + '(p)');
+  }
+  function argBuilding(v, fname) {
+    if (typeof v !== 'string') throw new R.ScriptError(fname + ' : il faut le nom d\'un bâtiment entre guillemets, par exemple "scierie"');
+    const k = buildingByName.get(key(v));
+    if (!k) {
+      const names = Object.values(BUILDINGS).map(n => n[0]);
+      throw new R.ScriptError('Bâtiment inconnu : « ' + v + ' ». Noms possibles : ' + names.join(', '));
+    }
+    return k;
+  }
+  /** An action refused by the game: the function returns faux and the reason is shown */
+  function refused(fname, r) {
+    lastError = describeError(r);
+    log('warn', fname + ' : ' + lastError, interp && interp.line);
+    return false;
+  }
+  async function waitFor(check, ms = 5000) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {
+      if (stopRequested()) throw new R.StopSignal();
+      if (await check()) return true;
+      await wait(150);
+    }
+    return false;
+  }
+  const at = async p => query('at ' + p.x + ' ' + p.y);
+  const pos = a => (a ? {x: a[0], y: a[1]} : null);
+
+  const GAME = {
+    'qg|hq|quartier_general': async () => pos((await getWorld()).hq),
+    'carte|map_size|taille_carte': async () => { const w = await getWorld(); return {largeur: w.width, hauteur: w.height}; },
+    'joueur|player': async () => (await getWorld()).player,
+    'temps|time|temps_de_jeu': async () => { const r = await query('info'); return Math.floor(r.gf * 50 / 1000); },
+    'curseur|cursor|souris': async () => { const r = await query('cursor'); return r.ok ? pos(r.pt) : null; },
+    'regarder|look|centrer': async args => {
+      const [p] = argPoint(args, 0, 'regarder');
+      const r = await query('look ' + p.x + ' ' + p.y);
+      return r.ok;
+    },
+    'info|case|lire': async args => {
+      const [p] = argPoint(args, 0, 'info');
+      const r = await at(p);
+      if (!r.ok) return null;
+      const o = {x: r.x, y: r.y, objet: OBJ[r.obj] || r.obj, a_moi: r.mine, proprietaire: r.owner >= 0 ? r.owner : null,
+        qualite: BQ[r.bq] || r.bq, terrain: TERRAIN[r.terrain] || r.terrain, visible: r.visible};
+      if (r.road !== undefined) o.route = r.road;
+      if (r.building) {
+        o.batiment = frBuilding(r.building);
+        o.chantier = r.obj === 'site';
+        o.joueur = r.player;
+        o.drapeau = pos(r.flag);
+        if (r.productivity !== undefined) { o.productivite = r.productivity; o.ouvrier = r.worker; o.arrete = r.stopped; }
+      }
+      if (r.obj === 'flag') { o.joueur = r.player; o.routes = r.roads; }
+      return o;
+    },
+    'qualite|place|emplacement': async args => {
+      const [p] = argPoint(args, 0, 'qualite');
+      const r = await at(p);
+      return r.ok ? (BQ[r.bq] || r.bq) : null;
+    },
+    'peut_construire|constructible|can_build': async args => {
+      const type = argBuilding(args[0], 'peut_construire');
+      const [p] = argPoint(args, 1, 'peut_construire');
+      const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' 0');
+      return !!(r.ok && r.places.length);
+    },
+    'construire|build|batir': async args => {
+      const type = argBuilding(args[0], 'construire');
+      let p;
+      if (args.length < 2) {
+        p = await GAME['curseur|cursor|souris']();
+        if (!p) throw new R.ScriptError('construire : position manquante');
+      } else [p] = argPoint(args, 1, 'construire');
+      const r = await query('build ' + p.x + ' ' + p.y + ' ' + type);
+      if (!r.ok) return refused('construire ' + frBuilding(type) + ' en (' + p.x + ', ' + p.y + ')', r);
+      const done = await waitFor(async () => { const n = await at(p); return n.obj === 'site' || n.obj === 'building'; });
+      if (!done) return refused('construire', {error: 'timeout'});
+      log('ok', '✔ ' + frBuilding(type) + ' en (' + p.x + ', ' + p.y + ')', interp && interp.line);
+      return true;
+    },
+    'drapeau|flag': async args => {
+      const [p] = argPoint(args, 0, 'drapeau');
+      const r = await query('flag ' + p.x + ' ' + p.y);
+      if (!r.ok) return refused('drapeau en (' + p.x + ', ' + p.y + ')', r);
+      if (r.already) return true;
+      const done = await waitFor(async () => (await at(p)).obj === 'flag');
+      return done || refused('drapeau', {error: 'timeout'});
+    },
+    'route|road|chemin': async args => {
+      const [a, i] = argPoint(args, 0, 'route');
+      const [b] = argPoint(args, i, 'route');
+      // A road starts at a flag: place one when the start is free
+      const start = await at(a);
+      if (start.ok && start.obj !== 'flag' && !start.building) {
+        const f = await query('flag ' + a.x + ' ' + a.y);
+        if (!f.ok) return refused('route : drapeau de départ en (' + a.x + ', ' + a.y + ')', f);
+        if (!await waitFor(async () => (await at(a)).obj === 'flag')) return refused('route', {error: 'timeout'});
+      }
+      const r = await query('road ' + a.x + ' ' + a.y + ' ' + b.x + ' ' + b.y);
+      if (!r.ok) return refused('route de (' + a.x + ', ' + a.y + ') à (' + b.x + ', ' + b.y + ')', r);
+      const via = pos(r.via);
+      const done = await waitFor(async () => (await at(via)).road);
+      if (!done) return refused('route', {error: 'timeout'});
+      log('ok', '✔ route de ' + r.length + ' cases (' + r.from.join(', ') + ') → (' + r.to.join(', ') + ')', interp && interp.line);
+      return true;
+    },
+    'relier|connecter|connect': async args => {
+      const [p, i] = argPoint(args, 0, 'relier');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 12;
+      const r = await query('connect ' + p.x + ' ' + p.y + ' ' + radius);
+      if (!r.ok) return refused('relier (' + p.x + ', ' + p.y + ')', r);
+      if (r.already) return true;
+      const via = pos(r.via);
+      const done = await waitFor(async () => (await at(via)).road);
+      if (!done) return refused('relier', {error: 'timeout'});
+      log('ok', '✔ relié au réseau : route de ' + r.length + ' cases vers (' + r.to.join(', ') + ')', interp && interp.line);
+      return true;
+    },
+    'detruire|demolir|destroy': async args => {
+      const [p] = argPoint(args, 0, 'detruire');
+      const r = await query('destroy ' + p.x + ' ' + p.y);
+      if (!r.ok) return refused('détruire (' + p.x + ', ' + p.y + ')', r);
+      return waitFor(async () => !['site', 'building', 'flag'].includes((await at(p)).obj));
+    },
+    'chercher_place|trouver_place|find_place': async args => {
+      const type = argBuilding(args[0], 'chercher_place');
+      const [p, i] = argPoint(args, 1, 'chercher_place');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok && r.places.length ? pos(r.places[0]) : null;
+    },
+    'places|emplacements|find_places': async args => {
+      const type = argBuilding(args[0], 'places');
+      const [p, i] = argPoint(args, 1, 'places');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? r.places.map(pos) : [];
+    },
+    'compter|count|autour': async args => {
+      const what = COUNT_WHAT[key(args[0])];
+      if (!what) throw new R.ScriptError('compter : quoi ? "arbres", "pierres", "eau", "montagne" ou "libre"');
+      const [p, i] = argPoint(args, 1, 'compter');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 6;
+      const r = await query('count ' + what + ' ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? r.count : 0;
+    },
+    'batiments|buildings|liste_batiments': async args => {
+      const r = await query('buildings');
+      let list = r.list.map(([k, x, y, site]) => ({type: frBuilding(k), x, y, chantier: !!site}));
+      if (args[0] !== undefined) { const k = argBuilding(args[0], 'batiments'); list = list.filter(b => b.type === frBuilding(k)); }
+      return list;
+    },
+    'nombre|combien|nombre_batiments': async args => {
+      const k = argBuilding(args[0], 'nombre');
+      const r = await query('buildings');
+      return r.list.filter(b => b[0] === k && !b[3]).length;
+    },
+    'chantiers|sites': async args => {
+      const r = await query('buildings');
+      const k = args[0] !== undefined ? argBuilding(args[0], 'chantiers') : null;
+      return r.list.filter(b => b[3] && (!k || b[0] === k)).length;
+    },
+    'stock|stocks|marchandise': async ([name]) => {
+      const r = await query('stock');
+      if (name === undefined) {
+        const o = {};
+        GOODS.forEach((g, i) => { if (r.goods[i]) o[g] = (o[g] || 0) + r.goods[i]; });
+        return o;
+      }
+      let n = key(name);
+      if (GOOD_ALIASES[n]) n = key(GOOD_ALIASES[n]);
+      let found = false, total = 0;
+      GOODS.forEach((g, i) => { if (key(g) === n) { found = true; total += r.goods[i] || 0; } });
+      if (!found) throw new R.ScriptError('Marchandise inconnue : « ' + name + ' ». Par exemple : ' + [...new Set(GOODS)].slice(0, 40).join(', '));
+      return total;
+    },
+    'habitants|ouvriers|people': async ([name]) => {
+      const r = await query('stock');
+      if (name === undefined) return r.people.reduce((a, b) => a + b, 0);
+      const n = key(name);
+      if (PEOPLE_GROUPS[n]) return PEOPLE_GROUPS[n].reduce((s, i) => s + (r.people[i] || 0), 0);
+      const i = PEOPLE.findIndex(p => key(p) === n || key(p) + 's' === n);
+      if (i < 0) throw new R.ScriptError('Métier inconnu : « ' + name + ' ». Par exemple : soldats, ' + PEOPLE.slice(0, 20).join(', '));
+      return r.people[i] || 0;
+    },
+    'production|produire': async args => {
+      const [p, i] = argPoint(args, 0, 'production');
+      const on = args[i] === undefined ? true : R.truthy(args[i]);
+      const r = await query('production ' + p.x + ' ' + p.y + ' ' + (on ? 1 : 0));
+      return r.ok || refused('production', r);
+    },
+    'geologue|geologist': async args => {
+      const [p] = argPoint(args, 0, 'geologue');
+      const r = await query('geologist ' + p.x + ' ' + p.y);
+      return r.ok || refused('géologue', r);
+    },
+    'eclaireur|scout': async args => {
+      const [p] = argPoint(args, 0, 'eclaireur');
+      const r = await query('scout ' + p.x + ' ' + p.y);
+      return r.ok || refused('éclaireur', r);
+    },
+    'attaquer|attack': async args => {
+      const [p, i] = argPoint(args, 0, 'attaquer');
+      const n = typeof args[i] === 'number' ? Math.round(args[i]) : 3;
+      const r = await query('attack ' + p.x + ' ' + p.y + ' ' + n);
+      return r.ok || refused('attaquer', r);
+    },
+    'attendre_construction|attendre_batiment|wait_built': async args => {
+      const [p, i] = argPoint(args, 0, 'attendre_construction');
+      const max = typeof args[i] === 'number' ? args[i] : 600;
+      const end = Date.now() + max * 1000;
+      while (Date.now() < end) {
+        const n = await at(p);
+        if (n.obj === 'building') return true;
+        if (n.obj !== 'site') return false;
+        for (let k = 0; k < 10; k++) { if (stopRequested()) throw new R.StopSignal(); await wait(100); }
+      }
+      return false;
+    },
+    'attendre_stock|wait_stock': async args => {
+      const name = args[0], n = typeof args[1] === 'number' ? args[1] : 1;
+      const max = typeof args[2] === 'number' ? args[2] : 600;
+      const end = Date.now() + max * 1000;
+      while (Date.now() < end) {
+        if (await GAME['stock|stocks|marchandise']([name]) >= n) return true;
+        for (let k = 0; k < 20; k++) { if (stopRequested()) throw new R.StopSignal(); await wait(100); }
+      }
+      return false;
+    },
+    'distance': async args => {
+      const [a, i] = argPoint(args, 0, 'distance');
+      const [b] = argPoint(args, i, 'distance');
+      const w = await getWorld();
+      return hexDistance(a, b, w);
+    },
+    'drapeau_de|flag_of': async args => {
+      const [p] = argPoint(args, 0, 'drapeau_de');
+      const w = await getWorld();
+      return {x: (p.x + (p.y & 1)) % w.width, y: (p.y + 1) % w.height};
+    },
+    'voisin|neighbour': async args => {
+      const [p, i] = argPoint(args, 0, 'voisin');
+      const dirs = {o: [-1, 0, -1, 0], ouest: [-1, 0, -1, 0], w: [-1, 0, -1, 0], e: [1, 0, 1, 0], est: [1, 0, 1, 0],
+        no: [-1, -1, 0, -1], nw: [-1, -1, 0, -1], ne: [0, -1, 1, -1], so: [-1, 1, 0, 1], sw: [-1, 1, 0, 1], se: [0, 1, 1, 1]};
+      const d = dirs[key(args[i] || '')];
+      if (!d) throw new R.ScriptError('voisin : direction "o", "e", "no", "ne", "so" ou "se"');
+      const w = await getWorld();
+      const odd = p.y & 1;
+      return {x: (p.x + (odd ? d[2] : d[0]) + w.width) % w.width, y: (p.y + (odd ? d[3] : d[1]) + w.height) % w.height};
+    },
+    'marquer|mark': async args => {
+      const [p, i] = argPoint(args, 0, 'marquer');
+      marks.push({x: p.x, y: p.y, color: typeof args[i] === 'string' ? args[i] : '#4ad8ff'});
+      drawMap();
+    },
+    'effacer_marques|clear_marks': async () => { marks.length = 0; drawMap(); },
+    'derniere_erreur|last_error': async () => lastError,
+  };
+  /** Distance in steps on the map (like the game: hexagonal grid, the map wraps around) */
+  function hexDistance(a, b, w) {
+    let dy = Math.abs(a.y - b.y);
+    if (w) dy = Math.min(dy, w.height - dy);
+    const ax = a.x + (a.y & 1) / 2, bx = b.x + (b.y & 1) / 2;
+    let dx = Math.abs(ax - bx);
+    if (w) dx = Math.min(dx, w.width - dx);
+    return Math.round(Math.max(dy, dx + dy / 2));
+  }
+
+  // ---- Output ---------------------------------------------------------------------------------------------------------
+  const logEl = $('log');
+  function log(cls, text, line) {
+    const stick = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 20;
+    const div = document.createElement('div');
+    div.className = cls;
+    if (line) {
+      const ln = document.createElement('span');
+      ln.className = 'ln';
+      ln.textContent = 'l.' + line;
+      div.append(ln);
+    }
+    div.append(text);
+    logEl.append(div);
+    while (logEl.childElementCount > 2000) logEl.firstChild.remove();
+    if (stick) logEl.scrollTop = logEl.scrollHeight;
+  }
+  $('clearBtn').addEventListener('click', () => { logEl.textContent = ''; });
+
+  // ---- Editor ---------------------------------------------------------------------------------------------------------
+  const src = $('src'), hl = $('hl'), gutter = $('gutter');
+  const KW = new Set(Object.keys(R.KEYWORDS).filter(k => !['vrai', 'faux', 'rien', 'true', 'false', 'nil', 'null'].includes(k))
+    .concat(['que', 'de', 'a', 'jusqua', 'pas', 'fois', 'to', 'from', 'step', 'times']));
+  const BOOL = new Set(['vrai', 'faux', 'rien', 'true', 'false', 'nil', 'null']);
+  const FN = new Set();
+  for (const name of Object.keys(Object.assign({}, R.CORE, GAME))) for (const a of name.split('|')) FN.add(norm(a));
+  const esc = s => s.replace(/[&<>]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[c]));
+  function highlight(text) {
+    const re = /(#[^\n]*|\/\/[^\n]*)|("(?:[^"\\\n]|\\.)*"?|'(?:[^'\\\n]|\\.)*'?|«[^»\n]*»?)|(\b\d+(?:\.\d+)?\b)|([\p{L}_][\p{L}\p{N}_]*(?:['’][\p{L}][\p{L}\p{N}_]*)?)|([=<>!+\-*/%]+)/gu;
+    let out = '', last = 0, m;
+    while ((m = re.exec(text))) {
+      out += esc(text.slice(last, m.index));
+      const t = m[0];
+      let cls = null;
+      if (m[1]) cls = 'com';
+      else if (m[2]) cls = 'str';
+      else if (m[3]) cls = 'num';
+      else if (m[4]) {
+        const n = norm(t).replace(/['’]/g, '');
+        cls = BOOL.has(n) ? 'bool' : KW.has(n) && !(n === 'a' && !/^à$/i.test(t) && !/\bde\b[^\n]*$/.test(text.slice(Math.max(0, m.index - 40), m.index))) ? 'kw' : FN.has(n) ? 'fn' : null;
+      } else if (m[5]) cls = 'op';
+      out += cls ? '<span class="hl-' + cls + '">' + esc(t) + '</span>' : esc(t);
+      last = m.index + t.length;
+    }
+    return out + esc(text.slice(last)) + '\n';
+  }
+  let errLine = 0, runLine = 0;
+  function renderEditor() {
+    hl.innerHTML = highlight(src.value);
+    const n = src.value.split('\n').length;
+    let g = '';
+    for (let i = 1; i <= n; i++) g += '<span' + (i === errLine ? ' class="err"' : i === runLine ? ' class="run"' : '') + '>' + i + '</span>';
+    gutter.innerHTML = g;
+    syncScroll();
+  }
+  function syncScroll() {
+    hl.scrollTop = src.scrollTop;
+    hl.scrollLeft = src.scrollLeft;
+    gutter.scrollTop = src.scrollTop;
+    placeMark($('markRun'), runLine);
+    placeMark($('markErr'), errLine);
+  }
+  const lineHeight = () => parseFloat(getComputedStyle(src).lineHeight) || 21;
+  function placeMark(el, line) {
+    el.hidden = !line;
+    if (line) el.style.top = (8 + (line - 1) * lineHeight() - src.scrollTop) + 'px';
+  }
+  function setRunLine(line) {
+    if (line === runLine) return;
+    const spans = gutter.children;
+    if (spans[runLine - 1]) spans[runLine - 1].classList.remove('run');
+    runLine = line;
+    if (spans[line - 1]) spans[line - 1].classList.add('run');
+    placeMark($('markRun'), runLine);
+    // Keep the running line in view
+    if (line) {
+      const top = (line - 1) * lineHeight();
+      if (top < src.scrollTop || top > src.scrollTop + src.clientHeight - 2 * lineHeight()) {
+        src.scrollTop = Math.max(0, top - src.clientHeight / 3);
+        syncScroll();
+      }
+    }
+  }
+  function setErrLine(line) {
+    errLine = line || 0;
+    renderEditor();
+  }
+  src.addEventListener('input', () => { if (errLine) errLine = 0; renderEditor(); scheduleSave(); });
+  src.addEventListener('scroll', syncScroll);
+  src.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); return; }
+    if (e.key === 'Escape' && currentRun) { e.preventDefault(); stop(); return; }
+    if (e.key === 'Tab') {
+      e.preventDefault();
+      const {selectionStart: a, selectionEnd: b, value: v} = src;
+      const lineStart = v.lastIndexOf('\n', a - 1) + 1;
+      if (a !== b && v.slice(a, b).includes('\n')) {
+        // Indent or unindent the selected lines
+        const block = v.slice(lineStart, b);
+        const changed = e.shiftKey ? block.replace(/^ {1,2}/gm, '') : block.replace(/^/gm, '  ');
+        src.setRangeText(changed, lineStart, b, 'select');
+      } else if (e.shiftKey) {
+        if (v.slice(lineStart, lineStart + 2) === '  ') { src.setRangeText('', lineStart, lineStart + 2, 'preserve'); }
+      } else src.setRangeText('  ', a, b, 'end');
+      src.dispatchEvent(new Event('input'));
+      return;
+    }
+    if (e.key === 'Enter' && !e.shiftKey) {
+      // Keep the indentation, one more level after a line that opens a block
+      e.preventDefault();
+      const {selectionStart: a, selectionEnd: b, value: v} = src;
+      const lineStart = v.lastIndexOf('\n', a - 1) + 1;
+      const line = v.slice(lineStart, a);
+      let indent = line.match(/^\s*/)[0];
+      const words = norm(line.replace(/(#|\/\/).*$/, '')).trim();
+      if (/^(si|if|tant|while|pour|for|repeter|repeat|fonction|function|sinon|else)\b/.test(words) && !/\b(fin|end)$/.test(words)) indent += '  ';
+      src.setRangeText('\n' + indent, a, b, 'end');
+      src.dispatchEvent(new Event('input'));
+    }
+  });
+  /** Inserts text at the cursor of the editor */
+  function insertAtCursor(text) {
+    const {selectionStart: a, selectionEnd: b} = src;
+    src.focus();
+    src.setRangeText(text, a, b, 'end');
+    src.dispatchEvent(new Event('input'));
+  }
+  window.addEventListener('resize', syncScroll);
+
+  // ---- Saved programs (in this browser) -------------------------------------------------------------------------------
+  const STORE = 'rttr-console-scripts';
+  let store = {current: null, scripts: {}};
+  try { const s = JSON.parse(localStorage.getItem(STORE) || 'null'); if (s && s.scripts) store = s; } catch (e) { /* no storage */ }
+  let saveTimer = 0;
+  function save() {
+    if (store.current) store.scripts[store.current] = src.value;
+    try { localStorage.setItem(STORE, JSON.stringify(store)); } catch (e) { /* full or blocked */ }
+  }
+  function scheduleSave() { clearTimeout(saveTimer); saveTimer = setTimeout(save, 400); }
+  function fillScripts() {
+    const sel = $('scriptSel');
+    sel.textContent = '';
+    for (const name of Object.keys(store.scripts).sort((a, b) => a.localeCompare(b))) sel.append(new Option(name, name, false, name === store.current));
+  }
+  function openScript(name) {
+    save();
+    store.current = name;
+    src.value = store.scripts[name] || '';
+    src.scrollTop = 0;
+    errLine = 0;
+    fillScripts();
+    renderEditor();
+    save();
+  }
+  function uniqueName(base) {
+    let name = base, i = 2;
+    while (store.scripts[name] !== undefined) name = base + ' ' + i++;
+    return name;
+  }
+  $('scriptSel').addEventListener('change', e => openScript(e.target.value));
+  $('newBtn').addEventListener('click', () => {
+    const asked = (prompt('Nom du nouveau programme :', uniqueName('Programme')) || '').trim();
+    if (!asked) return;
+    save();
+    const name = uniqueName(asked);
+    store.scripts[name] = '# ' + name + '\n';
+    openScript(name);
+  });
+  $('renameBtn').addEventListener('click', () => {
+    const name = (prompt('Nouveau nom :', store.current) || '').trim();
+    if (!name || name === store.current) return;
+    if (store.scripts[name] !== undefined) { alert('Un programme porte déjà ce nom.'); return; }
+    save();
+    store.scripts[name] = store.scripts[store.current];
+    delete store.scripts[store.current];
+    store.current = name;
+    fillScripts();
+    save();
+  });
+  $('delBtn').addEventListener('click', () => {
+    if (!confirm('Supprimer le programme « ' + store.current + ' » ?')) return;
+    delete store.scripts[store.current];
+    if (!Object.keys(store.scripts).length) store.scripts['Mon programme'] = '';
+    store.current = null;
+    openScript(Object.keys(store.scripts)[0]);
+  });
+
+  // ---- Examples -------------------------------------------------------------------------------------------------------
+  const EXAMPLES = {
+    'Premiers pas': `# Premiers pas : lire la partie
+q = qg()
+afficher "Mon quartier général est en", q
+afficher "La carte fait", carte().largeur, "x", carte().hauteur
+afficher "Planches :", stock("planches"), " Pierres :", stock("pierres")
+afficher "Soldats :", habitants("soldats")
+
+# Ce qu'il y a sous la souris dans le jeu
+p = curseur()
+afficher "Sous la souris :", info(p)
+`,
+    'Bûcherons et forestier': `# Deux bûcherons près des arbres, un forestier, le tout relié au réseau
+q = qg()
+candidats = places("bûcheron", q, 12)
+posés = 0
+pour chaque p dans candidats faire
+  si posés < 2 et compter("arbres", p, 4) >= 4 alors
+    si construire("bûcheron", p) alors
+      relier(p)
+      posés = posés + 1
+    fin
+  fin
+fin
+afficher posés, "bûcheron(s) construit(s)"
+
+p = chercher_place("forestier", q, 10)
+si p alors
+  construire("forestier", p)
+  relier(p)
+fin
+`,
+    'Économie de base': `# Bois, pierre et planches : un bâtiment de chaque, reliés au QG
+q = qg()
+fonction poser(type, rayon)
+  p = chercher_place(type, q, rayon)
+  si p == rien alors
+    afficher "Pas de place pour", type
+    retourner faux
+  fin
+  si construire(type, p) alors
+    relier(p)
+    retourner vrai
+  fin
+  retourner faux
+fin
+
+pour chaque b dans ["bûcheron", "carrière", "scierie", "forestier"] faire
+  si nombre(b) + chantiers(b) == 0 alors
+    poser(b, 10)
+  sinon
+    afficher "Déjà un(e)", b
+  fin
+fin
+`,
+    'Agrandir le territoire': `# Une baraque le plus loin possible du QG, vers l'extérieur
+q = qg()
+candidats = places("baraque", q, 16)
+si candidats alors
+  loin = trier(candidats, fonction(p) retourner -distance(p, q) fin)
+  p = loin[1]
+  afficher "Baraque en", p, "à", distance(p, q), "cases du QG"
+  si construire("baraque", p) alors relier(p) fin
+sinon
+  afficher "Aucune place pour une baraque"
+fin
+`,
+    'Surveiller les stocks': `# Toutes les 10 s : un bûcheron de plus quand le bois manque (5 au plus)
+q = qg()
+tant que vrai faire
+  bois = stock("bois")
+  afficher "Bois :", bois, " Planches :", stock("planches")
+  si bois < 10 et nombre("bûcheron") + chantiers("bûcheron") < 5 alors
+    p = chercher_place("bûcheron", q, 14)
+    si p alors
+      construire("bûcheron", p)
+      relier(p)
+    fin
+  fin
+  attendre(10)
+fin
+`,
+    'Bâtiments qui ne produisent pas': `# Productivité de chaque bâtiment de production
+fonction si_vrai(c, a, b)
+  si c alors retourner a fin
+  retourner b
+fin
+
+pour chaque b dans batiments() faire
+  si non b.chantier alors
+    i = info(b.x, b.y)
+    si i.productivite != rien et i.productivite < 50 alors
+      afficher b.type, "en", pos(b), ":", i.productivite, "%", si_vrai(i.ouvrier, "", "(sans ouvrier)")
+      marquer(b, "#ff8577")
+    fin
+  fin
+fin
+`,
+    'Route vers la souris': `# Placez la souris sur un point du jeu, puis exécutez :
+# une route du QG (son drapeau) jusqu'à ce point
+q = qg()
+p = curseur()
+afficher "Route de", q, "à", p
+route(q, p)
+`,
+    'Chemin de drapeaux': `# Une ligne de drapeaux vers l'est, tous les 2 pas, reliés entre eux
+q = drapeau_de(qg())
+précédent = q
+p = q
+répéter 4 fois
+  p = voisin(voisin(p, "e"), "e")
+  si drapeau(p) alors
+    route(précédent, p)
+    précédent = p
+  sinon
+    arrêter
+  fin
+fin
+`,
+  };
+  for (const name of Object.keys(EXAMPLES)) $('exampleSel').append(new Option(name, name));
+  $('exampleSel').addEventListener('change', e => {
+    const name = e.target.value;
+    e.target.value = '';
+    if (!name) return;
+    save();
+    const n = uniqueName(name);
+    store.scripts[n] = EXAMPLES[name];
+    openScript(n);
+  });
+
+  if (!Object.keys(store.scripts).length) {
+    store.scripts['Mon programme'] = EXAMPLES['Premiers pas'];
+    store.current = 'Mon programme';
+  }
+  if (store.scripts[store.current] === undefined) store.current = Object.keys(store.scripts)[0];
+  src.value = store.scripts[store.current];
+  fillScripts();
+  renderEditor();
+
+  // ---- Running ---------------------------------------------------------------------------------------------------------
+  let interp = null;
+  function makeInterpreter(runState, slow) {
+    return new R.Interpreter({
+      builtins: GAME,
+      print: text => log('', text),
+      shouldStop: () => runState.stop,
+      onLine: slow ? async line => { setRunLine(line); const d = +$('speedSel').value; if (d) await wait(d); }
+        : line => { if (runState.showLines) setRunLine(line); },
+    });
+  }
+  function reportError(e) {
+    if (e instanceof R.ScriptError) {
+      log('error', '✖ Erreur ligne ' + (e.line || '?') + ' : ' + e.message);
+      return e.line;
+    }
+    log('error', '✖ ' + (e && e.message ? e.message : e));
+    console.error(e);
+    return 0;
+  }
+  async function run() {
+    if (currentRun) return;
+    save();
+    setErrLine(0);
+    let program;
+    try {
+      program = R.parse(src.value);
+    } catch (e) {
+      setErrLine(reportError(e));
+      return;
+    }
+    const state = currentRun = {stop: false, showLines: true};
+    $('runBtn').disabled = true;
+    $('stopBtn').disabled = false;
+    log('info', '▶ ' + store.current + ' — ' + new Date().toLocaleTimeString());
+    world = null;
+    lastError = null;
+    const t0 = Date.now();
+    state.interp = interp = makeInterpreter(state, true);
+    try {
+      const r = await interp.run(program);
+      log('info', r === 'stopped' ? '■ Arrêté.' : '✔ Terminé en ' + ((Date.now() - t0) / 1000).toFixed(1).replace('.', ',') + ' s.');
+    } catch (e) {
+      setErrLine(reportError(e));
+    } finally {
+      currentRun = null;
+      setRunLine(0);
+      $('runBtn').disabled = false;
+      $('stopBtn').disabled = true;
+      drawMapSoon();
+    }
+  }
+  function stop() { if (currentRun) currentRun.stop = true; }
+  $('runBtn').addEventListener('click', run);
+  $('stopBtn').addEventListener('click', stop);
+  document.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && currentRun) stop();
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && document.activeElement !== src && document.activeElement !== $('repl')) { e.preventDefault(); run(); }
+  });
+
+  // Immediate commands: variables stay from one command to the next
+  const replState = {stop: false, showLines: false};
+  const replInterp = makeInterpreter(replState, false);
+  const history = JSON.parse(localStorage.getItem('rttr-console-history') || '[]');
+  let histPos = history.length;
+  $('replForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const input = $('repl');
+    const code = input.value.trim();
+    if (!code) return;
+    input.value = '';
+    if (history[history.length - 1] !== code) history.push(code);
+    while (history.length > 100) history.shift();
+    histPos = history.length;
+    try { localStorage.setItem('rttr-console-history', JSON.stringify(history)); } catch (err) { /* ignore */ }
+    log('echo', '> ' + code);
+    replState.stop = false;
+    const prev = currentRun;
+    if (!prev) currentRun = replState;
+    interp = replInterp;
+    try {
+      const program = R.parse(code);
+      const last = program.body[program.body.length - 1];
+      if (last && last.type === 'expr' && !(last.expr.type === 'call' && FN.has(last.expr.callee.name || '') && /^(afficher|print|ecrire|dire)$/.test(last.expr.callee.name))) {
+        await replInterp.run({type: 'program', body: program.body.slice(0, -1)});
+        const v = await replInterp.eval(last.expr, replInterp.globals);
+        if (v !== null) log('ok', R.show(v, true));
+      } else await replInterp.run(program);
+    } catch (err) {
+      reportError(err);
+    } finally {
+      if (!prev) currentRun = null;
+      drawMapSoon();
+    }
+  });
+  $('repl').addEventListener('keydown', e => {
+    if (e.key === 'ArrowUp' && histPos > 0) { e.preventDefault(); e.target.value = history[--histPos]; }
+    else if (e.key === 'ArrowDown') { e.preventDefault(); histPos = Math.min(history.length, histPos + 1); e.target.value = history[histPos] || ''; }
+    else if (e.key === 'Escape') replState.stop = true;
+  });
+
+  // ---- Mini map --------------------------------------------------------------------------------------------------------
+  const canvas = $('map'), box = $('mapbox');
+  const ctx = canvas.getContext('2d');
+  let mapData = null, view = null, marks = [], hover = null, mapTimer = 0, mapBusy = false;
+  const COLORS = {' ': '#0d0b08', '.': '#33402a', '~': '#24456e', '^': '#6b5f50', '*': '#d8d8d8', l: '#8a3a1a',
+    t: '#2f8a3a', s: '#b9b2a6', g: '#c9b45a', r: '#9b7442', B: '#d9a441', S: '#f3d98a', F: '#ffffff', E: '#ff6f61', f: '#ffb0a8'};
+  const OWNER_TINT = ['', '#d9a441', '#ff6f61', '#8fb8e8', '#c38fe8', '#7cc47f', '#e8e06a', '#e88fc6', '#6ae8d8', '#999'];
+  // Building places: the square grows with the size of building possible (mine and harbour in their own colour)
+  const BQ_MARK = [null, null, ['#c9a0e8', 0.5], ['#cfe8ff', 0.3], ['#cfe8ff', 0.55], ['#cfe8ff', 0.8], ['#8fb8e8', 0.8]];
+
+  async function refreshMap() {
+    if (mapBusy || $('paneMap').hidden || document.hidden) return;
+    const t = targetTab();
+    if (!t || !t.t.running || !t.t.engine) { mapData = null; drawMap(); return; }
+    mapBusy = true;
+    try {
+      const r = await gameCmd('map');
+      if (r.ok) {
+        const first = !mapData || mapData.width !== r.width || mapData.height !== r.height;
+        const info = await gameCmd('info');
+        mapData = r;
+        if (info.ok) mapData.player = info.player, mapData.hq = info.hq;
+        if (first || !view) fitView();
+      } else mapData = null;
+    } catch (e) { /* game gone */ }
+    mapBusy = false;
+    drawMap();
+  }
+  function drawMapSoon() { clearTimeout(mapTimer); mapTimer = setTimeout(refreshMap, 300); }
+  setInterval(refreshMap, 2500);
+  setTimeout(refreshMap, 500);
+
+  /** Shows the player's territory (and its surroundings) */
+  function fitView() {
+    if (!mapData) return;
+    const {width: w, height: h, o} = mapData;
+    const me = String.fromCharCode(48 + mapData.player + 1);
+    let x0 = w, x1 = -1, y0 = h, y1 = -1;
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      if (o[y * w + x] === me) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    }
+    if (x1 < 0) { view = {x: 0, y: 0, w, h}; return; }
+    const m = 8;
+    view = {x: x0 - m, y: y0 - m, w: x1 - x0 + 1 + 2 * m, h: y1 - y0 + 1 + 2 * m};
+    // Territories across the edge of the map: show everything
+    if (view.w > w * 0.8 || view.h > h * 0.8) view = {x: 0, y: 0, w, h};
+  }
+  function cellSize() {
+    const r = box.getBoundingClientRect();
+    return Math.max(1, Math.min(r.width / (view.w + 0.5), r.height / view.h));
+  }
+  function drawMap() {
+    const dpr = window.devicePixelRatio || 1;
+    const rect = box.getBoundingClientRect();
+    canvas.width = Math.max(1, Math.round(rect.width * dpr));
+    canvas.height = Math.max(1, Math.round(rect.height * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = '#0d0b08';
+    ctx.fillRect(0, 0, rect.width, rect.height);
+    $('mapEmpty').hidden = !!mapData;
+    if (!mapData || !view) { $('maptip').hidden = true; return; }
+    const {width: w, height: h, t, o, b} = mapData;
+    const c = cellSize();
+    const me = mapData.player + 1;
+    const showBq = $('showBq').checked;
+    for (let vy = Math.floor(view.y); vy < view.y + view.h + 1; vy++) {
+      const y = ((vy % h) + h) % h;
+      const sy = (vy - view.y) * c;
+      if (sy > rect.height) break;
+      for (let vx = Math.floor(view.x) - 1; vx < view.x + view.w + 1; vx++) {
+        const x = ((vx % w) + w) % w;
+        const i = y * w + x;
+        const sx = (vx - view.x + ((y & 1) ? 0.5 : 0)) * c;
+        if (sx + c < 0 || sx > rect.width) continue;
+        const ch = t[i];
+        const owner = o.charCodeAt(i) - 48;
+        // Ground, tinted by the owner of the land
+        let ground = COLORS[ch === ' ' ? ' ' : ['~', '^', '*', 'l'].includes(ch) ? ch : '.'];
+        ctx.fillStyle = ground;
+        ctx.fillRect(sx, sy, c + 0.6, c + 0.6);
+        if (owner && ch !== ' ') {
+          ctx.fillStyle = OWNER_TINT[owner === me ? 1 : 2 + ((owner - 1) % 7)] + (owner === me ? '30' : '38');
+          ctx.fillRect(sx, sy, c + 0.6, c + 0.6);
+        }
+        if (COLORS[ch] && !['.', ' ', '~', '^', '*', 'l'].includes(ch)) {
+          ctx.fillStyle = COLORS[ch];
+          if (ch === 'B' || ch === 'S' || ch === 'E') ctx.fillRect(sx - c * 0.2, sy - c * 0.2, c * 1.4, c * 1.4);
+          else if (ch === 'F' || ch === 'f') ctx.fillRect(sx + c * 0.2, sy + c * 0.1, c * 0.6, c * 0.8);
+          else if (ch === 'r') ctx.fillRect(sx + c * 0.25, sy + c * 0.25, c * 0.5, c * 0.5);
+          else { ctx.beginPath(); ctx.arc(sx + c / 2, sy + c / 2, Math.max(0.6, c * 0.38), 0, 7); ctx.fill(); }
+        }
+        if (showBq && owner === me && c >= 3) {
+          const q = b.charCodeAt(i) - 48;
+          if (BQ_MARK[q] && ch !== 'B' && ch !== 'S' && ch !== 'F') {
+            const [color, size] = BQ_MARK[q];
+            ctx.strokeStyle = color;
+            ctx.lineWidth = 1;
+            ctx.strokeRect(sx + c * (1 - size) / 2, sy + c * (1 - size) / 2, c * size, c * size);
+          }
+        }
+      }
+    }
+    // Headquarters, marks of the program, hovered node
+    const toScreen = (x, y) => {
+      let vx = x, vy = y;
+      while (vx < view.x - 1) vx += w; while (vx > view.x + view.w) vx -= w;
+      while (vy < view.y - 1) vy += h; while (vy > view.y + view.h) vy -= h;
+      return [(vx - view.x + ((y & 1) ? 0.5 : 0) + 0.5) * c, (vy - view.y + 0.5) * c];
+    };
+    if (mapData.hq) {
+      const [sx, sy] = toScreen(mapData.hq[0], mapData.hq[1]);
+      ctx.strokeStyle = '#ffe2a8';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx - c * 1.2, sy - c * 1.2, c * 2.4, c * 2.4);
+    }
+    for (const m of marks) {
+      const [sx, sy] = toScreen(m.x, m.y);
+      ctx.strokeStyle = m.color;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(sx, sy, Math.max(4, c * 1.2), 0, 7);
+      ctx.stroke();
+    }
+    if (hover) {
+      const [sx, sy] = toScreen(hover.x, hover.y);
+      ctx.strokeStyle = '#4ad8ff';
+      ctx.lineWidth = 1.5;
+      ctx.strokeRect(sx - c / 2 - 1, sy - c / 2 - 1, c + 2, c + 2);
+    }
+  }
+  function nodeAt(ev) {
+    if (!mapData || !view) return null;
+    const r = box.getBoundingClientRect();
+    const c = cellSize();
+    const vy = Math.floor((ev.clientY - r.top) / c + view.y);
+    const y = ((vy % mapData.height) + mapData.height) % mapData.height;
+    const vx = Math.floor((ev.clientX - r.left) / c + view.x - ((y & 1) ? 0.5 : 0));
+    const x = ((vx % mapData.width) + mapData.width) % mapData.width;
+    return {x, y};
+  }
+  const NODE_TEXT = {' ': 'inexploré', '.': 'terre', '~': 'eau', '^': 'montagne', '*': 'neige', l: 'lave', t: 'arbre',
+    s: 'pierre', g: 'champ', r: 'route', B: 'votre bâtiment', S: 'votre chantier', F: 'votre drapeau', E: 'bâtiment ennemi', f: 'drapeau ennemi'};
+  const BQ_TEXT = ['', 'drapeau', 'mine', 'petit', 'moyen', 'grand', 'port'];
+  let drag = null;
+  box.addEventListener('pointermove', ev => {
+    if (drag) {
+      const c = cellSize();
+      view.x = drag.vx - (ev.clientX - drag.x) / c;
+      view.y = drag.vy - (ev.clientY - drag.y) / c;
+      drag.moved = drag.moved || Math.abs(ev.clientX - drag.x) + Math.abs(ev.clientY - drag.y) > 4;
+      drawMap();
+      return;
+    }
+    hover = nodeAt(ev);
+    const tip = $('maptip');
+    if (!hover) { tip.hidden = true; return; }
+    const i = hover.y * mapData.width + hover.x;
+    const owner = mapData.o.charCodeAt(i) - 48;
+    const q = mapData.b.charCodeAt(i) - 48;
+    tip.hidden = false;
+    tip.textContent = hover.x + ', ' + hover.y + ' · ' + NODE_TEXT[mapData.t[i]]
+      + (owner === mapData.player + 1 ? ' · à vous' + (q ? ' · place : ' + BQ_TEXT[q] : '') : owner ? ' · joueur ' + (owner - 1) : '');
+    drawMap();
+  });
+  box.addEventListener('pointerleave', () => { hover = null; $('maptip').hidden = true; drawMap(); });
+  box.addEventListener('pointerdown', ev => {
+    if (!view) return;
+    box.setPointerCapture(ev.pointerId);
+    drag = {x: ev.clientX, y: ev.clientY, vx: view.x, vy: view.y, moved: false};
+  });
+  box.addEventListener('pointerup', ev => {
+    const d = drag;
+    drag = null;
+    if (!d || d.moved) return;
+    const p = nodeAt(ev);
+    if (!p) return;
+    if (ev.shiftKey) gameCmd('look ' + p.x + ' ' + p.y).catch(() => {});
+    else insertAtCursor(p.x + ', ' + p.y);
+  });
+  box.addEventListener('wheel', ev => {
+    if (!view) return;
+    ev.preventDefault();
+    const r = box.getBoundingClientRect();
+    const c = cellSize();
+    const mx = (ev.clientX - r.left) / c + view.x, my = (ev.clientY - r.top) / c + view.y;
+    const f = ev.deltaY > 0 ? 1.2 : 1 / 1.2;
+    const nw = Math.max(8, Math.min(mapData.width * 1.2, view.w * f));
+    const k = nw / view.w;
+    view = {x: mx - (mx - view.x) * k, y: my - (my - view.y) * k, w: nw, h: view.h * k};
+    drawMap();
+  }, {passive: false});
+  $('fitBtn').addEventListener('click', () => { fitView(); drawMap(); });
+  $('showBq').addEventListener('change', drawMap);
+  new ResizeObserver(drawMap).observe(box);
+
+  // ---- Tabs and help ---------------------------------------------------------------------------------------------------
+  function showTab(map) {
+    $('tabMap').setAttribute('aria-selected', map);
+    $('tabHelp').setAttribute('aria-selected', !map);
+    $('paneMap').hidden = !map;
+    $('paneHelp').hidden = map;
+    $('mapTools').hidden = !map;
+    if (map) refreshMap();
+  }
+  $('tabMap').addEventListener('click', () => showTab(true));
+  $('tabHelp').addEventListener('click', () => showTab(false));
+
+  const H = (name, desc) => '<tr><td>' + esc(name) + '</td><td>' + desc + '</td></tr>';
+  const ex = code => '<pre>' + esc(code) + '<button type="button" class="ins">insérer</button></pre>';
+  $('help').innerHTML = `
+<h3>Comment ça marche</h3>
+<p>Ouvrez le jeu dans un autre onglet de ce navigateur et lancez une partie : le voyant en haut passe au vert.
+Écrivez un programme à gauche, puis <b>▶ Exécuter</b> (<span class="kbd">Ctrl</span>+<span class="kbd">Entrée</span>).
+Chaque commande est donnée au jeu comme si vous cliquiez : vous voyez les chantiers apparaître en direct.</p>
+<p>Les positions sont des coordonnées <code>x, y</code> de la carte. Pour les trouver : cliquez sur la carte de cet onglet
+(elle insère <code>x, y</code> dans le programme), ou utilisez <code>curseur()</code>, le point sous la souris dans le jeu.
+La ligne <b>&gt;</b> sous la sortie exécute une commande tout de suite.</p>
+${ex('q = qg()\np = chercher_place("bûcheron", q, 10)\nconstruire("bûcheron", p)\nrelier(p)')}
+
+<h3>Le langage</h3>
+${ex(`# un commentaire
+x = 5                      # variable
+nom = "scierie"            # texte
+l = [1, 2, 3]              # liste (l[1] est le premier)
+p = pos(10, 20)            # position : p.x, p.y
+
+si x > 3 alors
+  afficher "grand"
+sinon si x == 3 alors
+  afficher "égal"
+sinon
+  afficher "petit"
+fin
+
+pour i de 1 à 10 faire     # (pas 2) pour compter de 2 en 2
+  afficher i
+fin
+pour chaque b dans batiments() faire
+  afficher b.type, b.x, b.y
+fin
+tant que stock("planches") < 20 faire
+  attendre(5)
+fin
+répéter 3 fois
+  afficher "hop"
+fin
+
+fonction carre(n)
+  retourner n * n
+fin`)}
+<p>Opérateurs : <code>+ - * / %</code>, comparaisons <code>== != &lt; &lt;= &gt; &gt;=</code> (dans une condition,
+<code>=</code> compare aussi), <code>et ou non</code>, valeurs <code>vrai faux rien</code>. Dans une boucle : <code>arrêter</code>,
+<code>continuer</code>. Majuscules et accents sont ignorés dans les noms ; les mots anglais marchent aussi
+(<code>if then else end, while, for, repeat, function, return</code>). Une fonction s'appelle avec ou sans parenthèses en début de
+ligne : <code>afficher "x =", x</code>.</p>
+
+<h3>Construire</h3>
+<p>Les actions renvoient <code>vrai</code> si le jeu les a faites, <code>faux</code> sinon (la raison s'affiche en orange) :
+<code>si construire("scierie", p) alors relier(p) fin</code>. Une position s'écrit <code>(x, y)</code> ou avec une variable <code>p</code>.</p>
+<table>
+${H('construire(type, x, y)', 'Pose un chantier. Sans position : sous la souris dans le jeu.')}
+${H('drapeau(x, y)', 'Pose un drapeau.')}
+${H('route(x1, y1, x2, y2)', 'Route du premier point au second : le chemin est trouvé tout seul. Un bâtiment compte pour son drapeau ; un drapeau est posé au départ et à l\'arrivée si besoin.')}
+${H('relier(x, y, rayon)', 'Relie un bâtiment ou un drapeau au drapeau le plus proche déjà sur le réseau (rayon 12 par défaut).')}
+${H('detruire(x, y)', 'Démolit un bâtiment, un chantier ou un drapeau (et ses routes).')}
+${H('production(x, y, vrai/faux)', 'Arrête ou reprend la production d\'un bâtiment.')}
+${H('geologue(x, y)', 'Envoie un géologue au drapeau (ou au drapeau du bâtiment).')}
+${H('eclaireur(x, y)', 'Envoie un éclaireur.')}
+${H('attaquer(x, y, soldats)', 'Attaque le bâtiment ennemi (3 soldats par défaut).')}
+</table>
+
+<h3>Observer</h3>
+<table>
+${H('qg()', 'Position du quartier général.')}
+${H('curseur()', 'Point sous la souris dans le jeu (la dernière position).')}
+${H('info(x, y)', 'Ce qu\'il y a en un point : <code>.objet .batiment .chantier .a_moi .qualite .terrain .drapeau .productivite .ouvrier</code>…')}
+${H('qualite(x, y)', 'Place disponible : "rien", "drapeau", "petit", "moyen", "grand", "mine", "port".')}
+${H('peut_construire(type, x, y)', 'vrai si ce bâtiment peut être construit là.')}
+${H('chercher_place(type, x, y, rayon)', 'La place la plus proche pour ce bâtiment (ou rien). Rayon : 10 par défaut.')}
+${H('places(type, x, y, rayon)', 'Toutes les places (30 au plus), les plus proches d\'abord.')}
+${H('compter(quoi, x, y, rayon)', '"arbres", "pierres", "eau", "montagne" ou "libre" autour d\'un point (rayon 6).')}
+${H('batiments(type)', 'Vos bâtiments et chantiers : liste de <code>{type, x, y, chantier}</code> (type facultatif).')}
+${H('nombre(type)', 'Nombre de bâtiments terminés de ce type.')}
+${H('chantiers(type)', 'Nombre de chantiers (de ce type, ou tous).')}
+${H('stock(marchandise)', 'Quantité en entrepôt : "bois", "planches", "pierres", "poisson", "pain"… Sans nom : tout le stock.')}
+${H('habitants(métier)', '"soldats", "assistants", "bûcheron", "géologue"… Sans nom : tout le monde.')}
+${H('temps()', 'Temps de jeu écoulé, en secondes.')}
+${H('carte()', '<code>.largeur</code> et <code>.hauteur</code> de la carte.')}
+${H('distance(p1, p2)', 'Distance en pas entre deux points.')}
+${H('voisin(p, dir)', 'Point voisin : "o", "e", "no", "ne", "so", "se".')}
+${H('drapeau_de(p)', 'Où se trouve (ou se trouvera) le drapeau d\'un bâtiment en p.')}
+${H('attendre_construction(x, y)', 'Attend la fin du chantier ; vrai s\'il est terminé.')}
+${H('attendre_stock(nom, n)', 'Attend d\'avoir au moins n de cette marchandise.')}
+${H('regarder(x, y)', 'Centre la vue du jeu sur ce point.')}
+${H('marquer(x, y, couleur)', 'Entoure un point sur la carte de la console. <code>effacer_marques()</code> les enlève.')}
+${H('derniere_erreur()', 'Pourquoi la dernière action a échoué.')}
+</table>
+
+<h3>Outils</h3>
+<table>
+${H('afficher(a, b, …)', 'Écrit dans la sortie.')}
+${H('attendre(secondes)', 'Fait une pause.')}
+${H('pos(x, y)', 'Une position.')}
+${H('longueur(l)', 'Nombre d\'éléments d\'une liste ou d\'un texte.')}
+${H('ajouter(l, v), retirer(l, n)', 'Ajoute à la fin, retire l\'élément n (le dernier par défaut).')}
+${H('contient(l, v)', 'vrai si la liste contient v.')}
+${H('trier(l, clé)', 'Liste triée ; <code>clé</code> : une fonction, par exemple <code>fonction(p) retourner distance(p, q) fin</code>.')}
+${H('intervalle(a, b), liste(n, v)', 'Listes de nombres, ou de n fois v.')}
+${H('aleatoire(a, b)', 'Nombre au hasard entre a et b, ou élément au hasard d\'une liste.')}
+${H('min, max, somme, abs, arrondi, plancher, racine', 'Calcul.')}
+${H('texte(v), en_nombre(t), type(v)', 'Conversions.')}
+</table>
+
+<h3>Noms</h3>
+<p class="names">Bâtiments : ${Object.keys(BUILDINGS).filter(k => k !== 'headquarters').map(k => '<code>' + esc(BUILDINGS[k][0]) + '</code>').join(', ')}.</p>
+<p class="names">Marchandises : ${[...new Set(GOODS)].map(g => '<code>' + esc(g) + '</code>').join(', ')}.</p>
+`;
+  $('help').addEventListener('click', e => {
+    if (!e.target.classList.contains('ins')) return;
+    const code = e.target.parentElement.firstChild.textContent;
+    const {selectionStart: a, value: v} = src;
+    const prefix = a > 0 && v[a - 1] !== '\n' ? '\n' : '';
+    insertAtCursor(prefix + code + '\n');
+  });
+}
+</script>
+</body>
+</html>

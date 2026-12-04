@@ -1,0 +1,825 @@
+From 46ccc614ac0b921697ae29a70674a6f08b8f7740 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 4 Dec 2026 08:34:22 +0000
+Subject: [PATCH] Web build: commands of the programming console
+
+rttr_console("command args...") is called by the web page for the programming console (console.html):
+queries of the running game (node at a point, places to build, buildings, stock, mini map) and actions of the
+local player (build, flag, road with path finding, connect to the road network, destroy, production, geologist,
+scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
+---
+ libs/s25client/CMakeLists.txt |   3 +-
+ libs/s25main/WebConsole.cpp   | 787 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 789 insertions(+), 1 deletion(-)
+ create mode 100644 libs/s25main/WebConsole.cpp
+
+diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
+index c0aac1b5..ad50c68d 100644
+--- a/libs/s25client/CMakeLists.txt
++++ b/libs/s25client/CMakeLists.txt
+@@ -54,7 +54,8 @@ if(EMSCRIPTEN)
+         -sEXIT_RUNTIME=0
+         "-sEXPORTED_RUNTIME_METHODS=['FS','ENV','callMain','IDBFS','ccall']"
+         # rttr_game_state_json: state of the running game for the web page (libs/s25main/WebGameState.cpp)
+-        "-sEXPORTED_FUNCTIONS=['_main','_rttr_game_state_json']"
++        # rttr_console: commands of the programming console (libs/s25main/WebConsole.cpp)
++        "-sEXPORTED_FUNCTIONS=['_main','_rttr_game_state_json','_rttr_console']"
+         -lidbfs.js
+         --preload-file "${rttrDataBuildDir}@/rttr/${RTTR_DATADIR}/RTTR"
+         --shell-file "${RTTR_WEB_SHELL}"
+diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
+new file mode 100644
+index 00000000..3dbef420
+--- /dev/null
++++ b/libs/s25main/WebConsole.cpp
+@@ -0,0 +1,787 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++// Web build only: commands of the programming console (console.html), sent by the web page with
++// rttr_console("command arguments..."). Queries read the running game; actions are normal commands of the local
++// player (like clicks in the game), so every client and the replays stay in sync.
++
++#ifdef __EMSCRIPTEN__
++
++#    include "Game.h"
++#    include "GamePlayer.h"
++#    include "WindowManager.h"
++#    include "buildings/noBaseBuilding.h"
++#    include "buildings/nobUsual.h"
++#    include "desktops/dskGameInterface.h"
++#    include "network/GameClient.h"
++#    include "pathfinding/FreePathFinder.h"
++#    include "pathfinding/PathConditionRoad.h"
++#    include "world/GameWorld.h"
++#    include "world/GameWorldView.h"
++#    include "nodeObjs/noFlag.h"
++#    include "nodeObjs/noTree.h"
++#    include "gameTypes/BuildingQuality.h"
++#    include "gameTypes/JobTypes.h"
++#    include "gameData/BuildingConsts.h"
++#    include "gameData/BuildingProperties.h"
++#    include "gameData/TerrainDesc.h"
++#    include "helpers/EnumRange.h"
++#    include "RttrForeachPt.h"
++#    include <emscripten.h>
++#    include <algorithm>
++#    include <cstdlib>
++#    include <sstream>
++#    include <string>
++#    include <vector>
++
++namespace {
++
++/// Names of the building types used by the console (index = BuildingType)
++const char* const BUILDING_KEYS[] = {
++  "headquarters", "barracks",   "guardhouse",     "skinner",      "watchtower",  "vineyard",   "winery",
++  "temple",       "tannery",    "fortress",       "granitemine",  "coalmine",    "ironmine",   "goldmine",
++  "lookouttower", "leatherworks", "catapult",     "woodcutter",   "fishery",     "quarry",     "forester",
++  "slaughterhouse", "hunter",   "brewery",        "armory",       "metalworks",  "ironsmelter", "charburner",
++  "pigfarm",      "storehouse", "",               "mill",         "bakery",      "sawmill",    "mint",
++  "well",         "shipyard",   "farm",           "donkeybreeder", "harborbuilding",
++};
++static_assert(sizeof(BUILDING_KEYS) / sizeof(BUILDING_KEYS[0]) == helpers::NumEnumValues_v<BuildingType>,
++              "One name per building type");
++
++const char* bqKey(BuildingQuality bq)
++{
++    switch(bq)
++    {
++        case BuildingQuality::Nothing: return "nothing";
++        case BuildingQuality::Flag: return "flag";
++        case BuildingQuality::Mine: return "mine";
++        case BuildingQuality::Hut: return "hut";
++        case BuildingQuality::House: return "house";
++        case BuildingQuality::Castle: return "castle";
++        case BuildingQuality::Harbor: return "harbor";
++    }
++    return "nothing";
++}
++
++const char* objKey(NodalObjectType type)
++{
++    switch(type)
++    {
++        case NodalObjectType::Nothing: return "nothing";
++        case NodalObjectType::Granite: return "granite";
++        case NodalObjectType::Tree: return "tree";
++        case NodalObjectType::Grainfield: return "grainfield";
++        case NodalObjectType::Environment: return "environment";
++        case NodalObjectType::Object: return "object";
++        case NodalObjectType::Building: return "building";
++        case NodalObjectType::Flag: return "flag";
++        case NodalObjectType::Buildingsite: return "site";
++        case NodalObjectType::Figure: return "figure";
++        case NodalObjectType::Extension: return "extension";
++        case NodalObjectType::Fire: return "fire";
++        case NodalObjectType::Fighting: return "fighting";
++        case NodalObjectType::Animal: return "animal";
++        case NodalObjectType::BurnedWarehouse: return "burned";
++        case NodalObjectType::Ship: return "ship";
++        case NodalObjectType::CharburnerPile: return "pile";
++        case NodalObjectType::Grapefield: return "grapefield";
++    }
++    return "nothing";
++}
++
++const char* terrainKey(TerrainKind kind)
++{
++    switch(kind)
++    {
++        case TerrainKind::Land: return "land";
++        case TerrainKind::Water: return "water";
++        case TerrainKind::Lava: return "lava";
++        case TerrainKind::Snow: return "snow";
++        case TerrainKind::Mountain: return "mountain";
++    }
++    return "land";
++}
++
++std::string error(const std::string& message)
++{
++    std::string out = "{\"ok\":false,\"error\":\"";
++    for(const char c : message)
++    {
++        if(c == '"' || c == '\\')
++            out += '\\';
++        out += c;
++    }
++    return out + "\"}";
++}
++
++std::string point(MapPoint pt)
++{
++    return '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ']';
++}
++
++/// Everything a command needs: the game, its world and the local player
++struct Context
++{
++    GameClient& client;
++    const GameWorld& world;
++    unsigned player;
++    std::istringstream& args;
++
++    /// Reads a point of the map, false if missing or outside the map
++    bool readPoint(MapPoint& pt)
++    {
++        int x, y;
++        if(!(args >> x >> y) || x < 0 || y < 0 || x >= world.getWidth() || y >= world.getHeight())
++            return false;
++        pt = MapPoint(x, y);
++        return true;
++    }
++
++    int readInt(int def)
++    {
++        int v;
++        return (args >> v) ? v : def;
++    }
++
++    bool isVisible(MapPoint pt) const { return world.getNode(pt).fow[player].visibility != Visibility::Invisible; }
++    bool isMine(MapPoint pt) const { return world.getNode(pt).owner == player + 1; }
++
++    const noFlag* myFlag(MapPoint pt) const
++    {
++        const auto* flag = world.getSpecObj<noFlag>(pt);
++        return (flag && flag->getPlayer() == player) ? flag : nullptr;
++    }
++
++    /// The flag of the building at pt, or pt itself
++    MapPoint flagOf(MapPoint pt) const
++    {
++        const auto type = world.getNO(pt)->getType();
++        if(type == NodalObjectType::Building || type == NodalObjectType::Buildingsite)
++            return world.getNeighbour(pt, Direction::SouthEast);
++        return pt;
++    }
++
++    bool hasRoad(MapPoint pt) const
++    {
++        for(const auto dir : helpers::EnumRange<Direction>{})
++            if(world.getPointRoad(pt, dir) != PointRoad::None)
++                return true;
++        return false;
++    }
++
++    /// Points of the map at a distance of at most radius from center, nearest first
++    std::vector<MapPoint> pointsAround(MapPoint center, int radius) const
++    {
++        std::vector<std::pair<unsigned, MapPoint>> pts;
++        radius = std::max(0, std::min(radius, 40));
++        for(int dy = -radius; dy <= radius; ++dy)
++            for(int dx = -radius; dx <= radius; ++dx)
++            {
++                const MapPoint pt = world.makeMapPoint(Position(center.x + dx, center.y + dy));
++                const unsigned d = world.calcDistance(center, pt);
++                if(d <= static_cast<unsigned>(radius))
++                    pts.emplace_back(d, pt);
++            }
++        std::sort(pts.begin(), pts.end(), [](const auto& a, const auto& b) {
++            return a.first != b.first ? a.first < b.first : (a.second.y != b.second.y ? a.second.y < b.second.y : a.second.x < b.second.x);
++        });
++        std::vector<MapPoint> result;
++        result.reserve(pts.size());
++        for(const auto& p : pts)
++        {
++            if(std::find(result.begin(), result.end(), p.second) == result.end())
++                result.push_back(p.second);
++        }
++        return result;
++    }
++
++    bool canBuild(MapPoint pt, BuildingType type) const
++    {
++        if(!world.getPlayer(player).isBuildingEnabled(type))
++            return false;
++        if(!canUseBq(world.getBQ(pt, player), BUILDING_SIZE[type]))
++            return false;
++        if(BuildingProperties::isMilitary(type) && world.isMilitaryBuildingNearNode(pt, player))
++            return false;
++        return true;
++    }
++};
++
++bool parseBuilding(const std::string& name, BuildingType& type)
++{
++    for(const auto bt : helpers::enumRange<BuildingType>())
++    {
++        if(name == BUILDING_KEYS[static_cast<unsigned>(bt)] && bt != BuildingType::Headquarters
++           && bt != BuildingType::Nothing9)
++        {
++            type = bt;
++            return true;
++        }
++    }
++    return false;
++}
++
++// Road path finding (as the AI does): nodes of the player's territory where a road can go
++struct RoadParam
++{
++    unsigned char owner;
++};
++
++bool isNodeOkForRoad(const GameWorldBase& gwb, const MapPoint pt, const Direction, const void* param)
++{
++    const auto* p = static_cast<const RoadParam*>(param);
++    return gwb.getNode(pt).owner == p->owner && makePathConditionRoad(gwb, false).isNodeOk(pt);
++}
++
++/// Every second node must allow a flag (the road can then be split by flags, like the comfort road mode)
++bool isNodeOkForRoadEven(const GameWorldBase& gwb, const MapPoint pt, const Direction dir, const void* param)
++{
++    if(!isNodeOkForRoad(gwb, pt, dir, param))
++        return false;
++    return gwb.getBQ(pt, gwb.getNode(pt).owner - 1) != BuildingQuality::Nothing;
++}
++
++bool findRoad(const GameWorld& world, unsigned player, MapPoint start, MapPoint goal, std::vector<Direction>& route)
++{
++    RoadParam param{static_cast<unsigned char>(player + 1)};
++    route.clear();
++    if(world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
++                                                               isNodeOkForRoad, isNodeOkForRoadEven, nullptr, &param))
++        return true;
++    route.clear();
++    return world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
++                                                                   isNodeOkForRoad, isNodeOkForRoad, nullptr, &param);
++}
++
++/// The end of the road must be a flag of the player, or a node where a flag can be placed
++bool isRoadGoalOk(const Context& c, MapPoint goal)
++{
++    if(c.myFlag(goal))
++        return true;
++    return c.isMine(goal) && c.world.getBQ(goal, c.player) != BuildingQuality::Nothing && !c.world.isFlagAround(goal);
++}
++
++std::string buildRoad(Context& c, MapPoint start, MapPoint goal)
++{
++    if(!c.myFlag(start))
++        return error("no_start_flag");
++    if(start == goal)
++        return error("same_point");
++    if(!isRoadGoalOk(c, goal))
++        return error("bad_goal");
++    std::vector<Direction> route;
++    if(!findRoad(c.world, c.player, start, goal, route) || route.size() < 2)
++        return error("no_path");
++    if(!c.client.BuildRoad(start, false, route))
++        return error("refused");
++    const MapPoint second = c.world.getNeighbour(start, route[0]);
++    return "{\"ok\":true,\"length\":" + std::to_string(route.size()) + ",\"from\":" + point(start)
++           + ",\"to\":" + point(goal) + ",\"via\":" + point(second) + '}';
++}
++
++// ---- Commands --------------------------------------------------------------------------------------------------------
++
++std::string cmdInfo(Context& c)
++{
++    const GamePlayer& me = c.world.getPlayer(c.player);
++    std::string out = "{\"ok\":true,\"player\":" + std::to_string(c.player) + ",\"gf\":"
++                      + std::to_string(c.client.getGFNumber()) + ",\"width\":" + std::to_string(c.world.getWidth())
++                      + ",\"height\":" + std::to_string(c.world.getHeight()) + ",\"hq\":";
++    const MapPoint hq = me.getHQPos();
++    out += hq.isValid() ? point(hq) : "null";
++    out += ",\"defeated\":";
++    out += me.isDefeated() ? "true" : "false";
++    out += ",\"buildings\":[";
++    bool first = true;
++    for(const auto bt : helpers::enumRange<BuildingType>())
++    {
++        if(bt == BuildingType::Headquarters || bt == BuildingType::Nothing9 || !me.isBuildingEnabled(bt))
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += '"';
++        out += BUILDING_KEYS[static_cast<unsigned>(bt)];
++        out += "\",\"";
++        out += bqKey(BUILDING_SIZE[bt]);
++        out += '"';
++    }
++    return out + "]}";
++}
++
++std::string cmdAt(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const MapNode& node = c.world.getNode(pt);
++    const bool visible = c.isVisible(pt);
++    std::string out = "{\"ok\":true,\"x\":" + std::to_string(pt.x) + ",\"y\":" + std::to_string(pt.y)
++                      + ",\"visible\":" + (visible ? "true" : "false")
++                      + ",\"owner\":" + std::to_string(static_cast<int>(node.owner) - 1) + ",\"mine\":"
++                      + (c.isMine(pt) ? "true" : "false") + ",\"bq\":\"" + bqKey(c.world.getBQ(pt, c.player))
++                      + "\",\"terrain\":\"" + terrainKey(c.world.getDescription().get(node.t1).kind) + '"';
++    if(!visible)
++        return out + ",\"obj\":\"unknown\"}";
++    const noBase* obj = c.world.getNO(pt);
++    const NodalObjectType type = obj->getType();
++    out += ",\"obj\":\"";
++    out += objKey(type);
++    out += '"';
++    out += ",\"road\":";
++    out += c.hasRoad(pt) ? "true" : "false";
++    if(type == NodalObjectType::Building || type == NodalObjectType::Buildingsite)
++    {
++        const auto* bld = static_cast<const noBaseBuilding*>(obj);
++        out += ",\"building\":\"";
++        out += BUILDING_KEYS[static_cast<unsigned>(bld->getBuildingType())];
++        out += "\",\"player\":" + std::to_string(bld->getPlayer()) + ",\"flag\":" + point(bld->getFlagPos());
++        if(const auto* usual = dynamic_cast<const nobUsual*>(bld))
++        {
++            out += ",\"productivity\":" + std::to_string(usual->getProductivity()) + ",\"worker\":"
++                   + (usual->hasWorker() ? "true" : "false")
++                   + ",\"stopped\":" + (usual->isProductionDisabled() ? "true" : "false");
++        }
++    } else if(type == NodalObjectType::Flag)
++    {
++        const auto* flag = static_cast<const noFlag*>(obj);
++        unsigned roads = 0;
++        for(const auto* route : flag->getRoutes())
++            if(route)
++                ++roads;
++        out += ",\"player\":" + std::to_string(flag->getPlayer()) + ",\"roads\":" + std::to_string(roads);
++    }
++    return out + '}';
++}
++
++std::string cmdBuild(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    std::string name;
++    c.args >> name;
++    BuildingType type;
++    if(!parseBuilding(name, type))
++        return error("unknown_building");
++    if(!c.world.getPlayer(c.player).isBuildingEnabled(type))
++        return error("not_enabled");
++    if(!c.isMine(pt))
++        return error("not_territory");
++    if(!canUseBq(c.world.getBQ(pt, c.player), BUILDING_SIZE[type]))
++        return std::string("{\"ok\":false,\"error\":\"no_space\",\"bq\":\"") + bqKey(c.world.getBQ(pt, c.player))
++               + "\",\"need\":\"" + bqKey(BUILDING_SIZE[type]) + "\"}";
++    if(BuildingProperties::isMilitary(type) && c.world.isMilitaryBuildingNearNode(pt, c.player))
++        return error("military_near");
++    if(!c.client.SetBuildingSite(pt, type))
++        return error("refused");
++    return "{\"ok\":true,\"flag\":" + point(c.world.getNeighbour(pt, Direction::SouthEast)) + '}';
++}
++
++std::string cmdFlag(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    if(c.myFlag(pt))
++        return "{\"ok\":true,\"already\":true}";
++    if(!c.isMine(pt))
++        return error("not_territory");
++    if(c.world.getBQ(pt, c.player) == BuildingQuality::Nothing || c.world.isFlagAround(pt))
++        return error("no_space");
++    if(!c.client.SetFlag(pt))
++        return error("refused");
++    return "{\"ok\":true}";
++}
++
++std::string cmdRoad(Context& c)
++{
++    MapPoint a, b;
++    if(!c.readPoint(a) || !c.readPoint(b))
++        return error("bad_point");
++    return buildRoad(c, c.flagOf(a), c.flagOf(b));
++}
++
++/// Road from a flag (or building) to the nearest flag of the player that already has roads
++std::string cmdConnect(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const int radius = c.readInt(12);
++    const MapPoint start = c.flagOf(pt);
++    const noFlag* startFlag = c.myFlag(start);
++    if(!startFlag)
++        return error("no_start_flag");
++    for(const auto* route : startFlag->getRoutes())
++        if(route)
++            return "{\"ok\":true,\"already\":true}";
++
++    MapPoint best;
++    std::vector<Direction> bestRoute, route;
++    unsigned tried = 0;
++    for(const MapPoint target : c.pointsAround(start, radius))
++    {
++        if(target == start)
++            continue;
++        const noFlag* flag = c.myFlag(target);
++        if(!flag)
++            continue;
++        bool connected = false;
++        for(const auto* r : flag->getRoutes())
++            connected |= r != nullptr;
++        // The flag of a warehouse (headquarters...) is connected even without roads
++        const auto* bld = c.world.getSpecObj<noBaseBuilding>(c.world.getNeighbour(target, Direction::NorthWest));
++        if(!connected && bld && BuildingProperties::isWareHouse(bld->getBuildingType())
++           && c.world.getNO(bld->getPos())->getType() == NodalObjectType::Building)
++            connected = true;
++        if(!connected)
++            continue;
++        if(findRoad(c.world, c.player, start, target, route) && route.size() >= 2
++           && (bestRoute.empty() || route.size() < bestRoute.size()))
++        {
++            bestRoute = route;
++            best = target;
++        }
++        if(++tried >= 8)
++            break;
++    }
++    if(bestRoute.empty())
++        return error("no_path");
++    if(!c.client.BuildRoad(start, false, bestRoute))
++        return error("refused");
++    return "{\"ok\":true,\"length\":" + std::to_string(bestRoute.size()) + ",\"from\":" + point(start)
++           + ",\"to\":" + point(best) + ",\"via\":" + point(c.world.getNeighbour(start, bestRoute[0])) + '}';
++}
++
++std::string cmdDestroy(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const noBase* obj = c.world.getNO(pt);
++    switch(obj->getType())
++    {
++        case NodalObjectType::Building:
++        case NodalObjectType::Buildingsite:
++            if(static_cast<const noBaseBuilding*>(obj)->getPlayer() != c.player)
++                return error("not_yours");
++            if(static_cast<const noBaseBuilding*>(obj)->getBuildingType() == BuildingType::Headquarters)
++                return error("headquarters");
++            return c.client.DestroyBuilding(pt) ? "{\"ok\":true}" : error("refused");
++        case NodalObjectType::Flag:
++            if(!c.myFlag(pt))
++                return error("not_yours");
++            return c.client.DestroyFlag(pt) ? "{\"ok\":true}" : error("refused");
++        default: return error("nothing");
++    }
++}
++
++/// Where a building of the given type can be built around a point, nearest first (at most 30 places)
++std::string cmdFind(Context& c)
++{
++    std::string name;
++    c.args >> name;
++    BuildingType type;
++    if(!parseBuilding(name, type))
++        return error("unknown_building");
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(10);
++    std::string out = "{\"ok\":true,\"places\":[";
++    unsigned n = 0;
++    for(const MapPoint pt : c.pointsAround(center, radius))
++    {
++        if(!c.isMine(pt) || !c.canBuild(pt, type))
++            continue;
++        if(n++)
++            out += ',';
++        out += point(pt);
++        if(n >= 30)
++            break;
++    }
++    return out + "]}";
++}
++
++/// Trees, stones... around a point (in the explored area)
++std::string cmdCount(Context& c)
++{
++    std::string what;
++    c.args >> what;
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(6);
++    unsigned n = 0;
++    for(const MapPoint pt : c.pointsAround(center, radius))
++    {
++        if(!c.isVisible(pt))
++            continue;
++        const noBase* obj = c.world.getNO(pt);
++        const NodalObjectType type = obj->getType();
++        if(what == "tree")
++            n += type == NodalObjectType::Tree && static_cast<const noTree*>(obj)->producesWood();
++        else if(what == "granite")
++            n += type == NodalObjectType::Granite;
++        else if(what == "water")
++            n += c.world.getDescription().get(c.world.getNode(pt).t1).kind == TerrainKind::Water;
++        else if(what == "mountain")
++            n += c.world.getDescription().get(c.world.getNode(pt).t1).kind == TerrainKind::Mountain;
++        else if(what == "free")
++            n += c.isMine(pt) && c.world.getBQ(pt, c.player) >= BuildingQuality::Hut;
++        else
++            return error("unknown");
++    }
++    return "{\"ok\":true,\"count\":" + std::to_string(n) + '}';
++}
++
++/// Buildings and construction sites of the player: [[name, x, y, site]]
++std::string cmdBuildings(Context& c)
++{
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        const noBase* obj = c.world.getNO(pt);
++        const NodalObjectType type = obj->getType();
++        if(type != NodalObjectType::Building && type != NodalObjectType::Buildingsite)
++            continue;
++        const auto* bld = static_cast<const noBaseBuilding*>(obj);
++        if(bld->getPlayer() != c.player)
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += "[\"";
++        out += BUILDING_KEYS[static_cast<unsigned>(bld->getBuildingType())];
++        out += "\"," + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ','
++               + (type == NodalObjectType::Buildingsite ? '1' : '0') + ']';
++    }
++    return out + "]}";
++}
++
++/// Wares and people in the warehouses, by index of GoodType and Job
++std::string cmdStock(Context& c)
++{
++    const Inventory& inventory = c.world.getPlayer(c.player).getInventory();
++    std::string out = "{\"ok\":true,\"goods\":[";
++    bool first = true;
++    for(const auto g : helpers::enumRange<GoodType>())
++    {
++        if(!first)
++            out += ',';
++        first = false;
++        out += std::to_string(inventory[g]);
++    }
++    out += "],\"people\":[";
++    first = true;
++    for(const auto j : helpers::enumRange<Job>())
++    {
++        if(!first)
++            out += ',';
++        first = false;
++        out += std::to_string(inventory[j]);
++    }
++    return out + "]}";
++}
++
++std::string cmdProduction(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const int on = c.readInt(1);
++    const auto* bld = c.world.getSpecObj<nobUsual>(pt);
++    if(!bld || bld->getPlayer() != c.player)
++        return error("no_building");
++    return c.client.SetProductionEnabled(pt, on != 0) ? "{\"ok\":true}" : error("refused");
++}
++
++std::string cmdSpecialist(Context& c, Job job)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    pt = c.flagOf(pt);
++    const noFlag* flag = c.myFlag(pt);
++    if(!flag)
++        return error("no_flag");
++    return c.client.CallSpecialist(pt, job) ? "{\"ok\":true}" : error("refused");
++}
++
++std::string cmdAttack(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const int soldiers = c.readInt(1);
++    const auto* bld = c.world.getSpecObj<noBaseBuilding>(pt);
++    if(!bld || bld->getPlayer() == c.player)
++        return error("no_target");
++    return c.client.Attack(pt, std::max(1, soldiers), true) ? "{\"ok\":true}" : error("refused");
++}
++
++dskGameInterface* gameInterface()
++{
++    return dynamic_cast<dskGameInterface*>(WINDOWMANAGER.getCurrentDesktop());
++}
++
++/// The node under the mouse in the game window (last position)
++std::string cmdCursor(Context&)
++{
++    const dskGameInterface* gi = gameInterface();
++    if(!gi)
++        return error("no_view");
++    return "{\"ok\":true,\"pt\":" + point(gi->getView().getSelectedPt()) + '}';
++}
++
++/// Centres the game view on a point
++std::string cmdLook(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    dskGameInterface* gi = gameInterface();
++    if(!gi)
++        return error("no_view");
++    const_cast<GameWorldView&>(gi->getView()).moveToMapPt(pt);
++    return "{\"ok\":true}";
++}
++
++/// The map for the console's mini map: one character per node in 3 strings
++/// t: what is there (' ' unexplored, B/S/F own building/site/flag, E/f other player's building/flag, r road, t tree,
++///    s stone, g field, ~ water, ^ mountain, * snow, l lava, . land), o: owner (0 nobody, 1-8 player + 1),
++///    b: building quality for the local player (0-6, see BuildingQuality)
++std::string cmdMap(Context& c)
++{
++    const auto size = c.world.getSize();
++    std::string t, o, b;
++    const size_t n = static_cast<size_t>(size.x) * size.y;
++    t.reserve(n);
++    o.reserve(n);
++    b.reserve(n);
++    RTTR_FOREACH_PT(MapPoint, size)
++    {
++        const MapNode& node = c.world.getNode(pt);
++        if(!c.isVisible(pt))
++        {
++            t += ' ';
++            o += '0';
++            b += '0';
++            continue;
++        }
++        o += static_cast<char>('0' + std::min<int>(node.owner, 9));
++        b += static_cast<char>('0' + static_cast<int>(c.world.getBQ(pt, c.player)));
++        const noBase* obj = node.obj;
++        const NodalObjectType type = obj ? obj->getType() : NodalObjectType::Nothing;
++        char ch;
++        switch(type)
++        {
++            case NodalObjectType::Building:
++            case NodalObjectType::Buildingsite:
++            {
++                const bool mine = static_cast<const noBaseBuilding*>(obj)->getPlayer() == c.player;
++                ch = mine ? (type == NodalObjectType::Building ? 'B' : 'S') : 'E';
++                break;
++            }
++            case NodalObjectType::Extension: ch = node.owner == c.player + 1 ? 'B' : 'E'; break;
++            case NodalObjectType::Flag: ch = static_cast<const noFlag*>(obj)->getPlayer() == c.player ? 'F' : 'f'; break;
++            case NodalObjectType::Tree: ch = 't'; break;
++            case NodalObjectType::Granite: ch = 's'; break;
++            case NodalObjectType::Grainfield:
++            case NodalObjectType::Grapefield: ch = 'g'; break;
++            default:
++                if(c.hasRoad(pt))
++                    ch = 'r';
++                else
++                {
++                    switch(c.world.getDescription().get(node.t1).kind)
++                    {
++                        case TerrainKind::Water: ch = '~'; break;
++                        case TerrainKind::Mountain: ch = '^'; break;
++                        case TerrainKind::Snow: ch = '*'; break;
++                        case TerrainKind::Lava: ch = 'l'; break;
++                        default: ch = '.';
++                    }
++                }
++        }
++        t += ch;
++    }
++    return "{\"ok\":true,\"width\":" + std::to_string(size.x) + ",\"height\":" + std::to_string(size.y) + ",\"t\":\""
++           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
++}
++
++std::string run(const std::string& line)
++{
++    std::istringstream args(line);
++    std::string cmd;
++    args >> cmd;
++    GameClient& client = GAMECLIENT;
++    const std::shared_ptr<const Game> game = client.getGameForWeb();
++    if(client.getState() != ClientState::Game || !game)
++        return error("no_game");
++    if(client.isReplayModeOn())
++        return error("replay");
++    Context c{client, game->world_, client.getPlayerId(), args};
++
++    if(cmd == "info")
++        return cmdInfo(c);
++    if(cmd == "at")
++        return cmdAt(c);
++    if(cmd == "find")
++        return cmdFind(c);
++    if(cmd == "count")
++        return cmdCount(c);
++    if(cmd == "buildings")
++        return cmdBuildings(c);
++    if(cmd == "stock")
++        return cmdStock(c);
++    if(cmd == "map")
++        return cmdMap(c);
++    if(cmd == "cursor")
++        return cmdCursor(c);
++    if(cmd == "look")
++        return cmdLook(c);
++
++    // Actions: refused while the game is paused or the player is defeated (GameClient::addGC)
++    if(cmd == "build")
++        return cmdBuild(c);
++    if(cmd == "flag")
++        return cmdFlag(c);
++    if(cmd == "road")
++        return cmdRoad(c);
++    if(cmd == "connect")
++        return cmdConnect(c);
++    if(cmd == "destroy")
++        return cmdDestroy(c);
++    if(cmd == "production")
++        return cmdProduction(c);
++    if(cmd == "geologist")
++        return cmdSpecialist(c, Job::Geologist);
++    if(cmd == "scout")
++        return cmdSpecialist(c, Job::Scout);
++    if(cmd == "attack")
++        return cmdAttack(c);
++    return error("unknown_command");
++}
++
++} // namespace
++
++/// Called by the web page (Module.ccall): runs a command of the programming console, returns JSON.
++/// The string stays valid until the next call.
++extern "C" EMSCRIPTEN_KEEPALIVE const char* rttr_console(const char* command)
++{
++    static std::string result;
++    try
++    {
++        result = run(command ? command : "");
++    } catch(const std::exception& e)
++    {
++        result = error(e.what());
++    }
++    return result.c_str();
++}
++
++#endif
+-- 
+2.43.0
+

@@ -683,12 +683,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_GET(self):
         if self._api_path() is not None:
             return self._api('GET')
+        if self._console_redirect():
+            return
         page = urllib.parse.urlsplit(self.path).path.rstrip('/')
         if page.endswith('/admin'):
             return self._admin_page('admin.html')
         if page.endswith('/graphs'):
             return self._admin_page('graphs.html')
         return super().do_GET()
+
+    def _console_redirect(self):
+        """Programming console: /console -> console.html of the site (next to the game, it talks to its tab)"""
+        page = urllib.parse.urlsplit(self.path).path.rstrip('/')
+        if not page.endswith('/console'):
+            return False
+        self.send_response(302)
+        self.send_header('Location', page + '.html')
+        self.send_header('Content-Length', '0')
+        http.server.BaseHTTPRequestHandler.end_headers(self)
+        return True
 
     def _admin_page(self, name):
         """Server statistics pages (web/admin.html and web/graphs.html of this repository; the data needs a
@@ -707,6 +720,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_HEAD(self):
         if self._api_path() is not None:
             return self.send_error(405)
+        if self._console_redirect():
+            return
         return super().do_HEAD()
 
     def do_POST(self):

@@ -3,6 +3,18 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console de programmation
+
+- Nouvelle page **Console de programmation** (`/console`, ou le bouton **`>_`** pendant la partie) : un petit
+  langage en français pour **programmer la partie**. Placer des bâtiments, des drapeaux et des routes (le chemin est
+  trouvé tout seul), relier un bâtiment au réseau, démolir, lire les stocks et les bâtiments, chercher la place libre
+  la plus proche… avec des conditions (`si … alors … fin`), des boucles (`pour`, `tant que`, `répéter`) et des
+  fonctions. Tout s'exécute en direct dans la partie, comme si vous cliquiez.
+- Éditeur avec coloration et numéros de ligne, ligne en cours surlignée, erreurs expliquées en français, programmes
+  gardés dans le navigateur, exemples prêts à lancer, et une ligne de commande pour agir tout de suite.
+- **Mini-carte** de la partie dans la console : un clic insère les coordonnées du point dans le programme, Maj+clic
+  centre la vue du jeu dessus ; `curseur()` donne le point sous la souris dans le jeu.
+
 ## 2 décembre 2026 — bâtiments inoccupés, pas de conseils sur la pierre sans pierre
 
 - Nouvelle carte **Bâtiments inoccupés** (tableau de bord) : pour chaque bâtiment sans ouvrier, la raison et la

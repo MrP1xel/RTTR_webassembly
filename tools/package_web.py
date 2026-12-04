@@ -57,7 +57,8 @@ def main():
         if not os.path.isfile(os.path.join(args.bin, f)):
             sys.exit('Missing %s in %s' % (f, args.bin))
     os.makedirs(args.out, exist_ok=True)
-    for page in ('index.html', 'stats.html'):  # stats.html: dashboard of the running game (second screen)
+    # stats.html: dashboard of the running game (second screen); console.html + rttr-script.js: programming console
+    for page in ('index.html', 'stats.html', 'console.html', 'rttr-script.js'):
         shutil.copy(os.path.join(HERE, '..', 'web', page), os.path.join(args.out, page))
     # Shown by the launcher ("Nouveautés" button)
     shutil.copy(os.path.join(HERE, '..', 'CHANGELOG.md'), os.path.join(args.out, 'CHANGELOG.md'))

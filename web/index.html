@@ -21,6 +21,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-app
 .fs-btn{position:fixed;top:calc(8px + env(safe-area-inset-top,0px));right:calc(8px + env(safe-area-inset-right,0px));z-index:5;width:44px;height:44px;padding:0;justify-content:center;font-size:22px;line-height:1;background:#000a!important;border-color:#fff4!important;opacity:.55}
 .fs-btn:hover,.fs-btn:focus-visible{opacity:1}
 .stats-btn{right:calc(60px + env(safe-area-inset-right,0px));font-size:20px}
+.console-btn{right:calc(112px + env(safe-area-inset-right,0px));font-size:18px;font-family:ui-monospace,monospace;font-weight:bold}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:6;max-width:min(92vw,520px);background:#000d;color:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px}
 #overlay{position:fixed;inset:0;display:flex;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
 .panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
@@ -92,6 +93,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <canvas id="canvas" tabindex="-1" oncontextmenu="event.preventDefault()"></canvas>
 <button type="button" id="fs" class="fs-btn" hidden aria-label="Plein écran" title="Plein écran">⛶</button>
 <button type="button" id="statsBtn" class="fs-btn stats-btn" hidden aria-label="Tableau de bord de la partie (2e écran)" title="Tableau de bord de la partie (2e écran)">📊</button>
+<button type="button" id="consoleBtn" class="fs-btn console-btn" hidden aria-label="Console de programmation" title="Console de programmation : programmer la partie">&gt;_</button>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="changelog" aria-labelledby="changelog-title">
   <header><h2 id="changelog-title">Nouveautés</h2><button type="button" id="changelogClose">Fermer</button></header>
@@ -180,6 +182,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
           <li>La partie continue quand l'onglet est en arrière-plan. Pas de multijoueur réseau.</li>
           <li><a href="stats.html" target="_blank" rel="noopener">Tableau de bord de la partie</a> pour un 2ᵉ écran
             (bouton 📊 pendant la partie) : stocks, chaînes, alertes, priorités.</li>
+          <li><a href="console.html" target="_blank" rel="noopener">Console de programmation</a> (bouton
+            <code>&gt;_</code> pendant la partie) : un petit langage pour placer bâtiments, drapeaux et routes, avec
+            conditions et boucles, exécuté en direct dans la partie.</li>
         </ul>
       </details>
     </div>
@@ -923,6 +928,44 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     canvas.focus();
   });
 
+  // ---- Programming console (console.html in the same browser) -------------------------------------------------------
+  // The console sends {type:'cmd', id, tab, cmd} on the "rttr-console" channel; the game tab it chose runs the command
+  // in the engine (rttr_console, patch 0012) and answers {type:'result', id, tab, result}. Every game tab announces
+  // itself with {type:'game', tab, running, map} so the console knows where to send its commands.
+  const consoleChannel = 'BroadcastChannel' in window ? new BroadcastChannel('rttr-console') : null;
+  const consoleTab = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  const announceGame = () => {
+    if (!consoleChannel) return;
+    let map = null;
+    if (gameRunning && statsCurrent) map = statsCurrent.game.map;
+    consoleChannel.postMessage({type: 'game', tab: consoleTab, running: gameRunning, engine: !!Module._rttr_console, map});
+  };
+  const runConsoleCommand = cmd => {
+    if (!gameRunning) return {ok: false, error: 'no_game'};
+    if (!Module._rttr_console) return {ok: false, error: 'no_engine'};
+    try {
+      return JSON.parse(Module.ccall('rttr_console', 'string', ['string'], [String(cmd)]));
+    } catch (e) {
+      console.warn('Commande de la console impossible', cmd, e);
+      return {ok: false, error: 'exception'};
+    }
+  };
+  if (consoleChannel) {
+    consoleChannel.onmessage = e => {
+      const m = e.data || {};
+      if (m.type === 'hello') announceGame();
+      else if (m.type === 'cmd' && m.tab === consoleTab)
+        consoleChannel.postMessage({type: 'result', id: m.id, tab: consoleTab, result: runConsoleCommand(m.cmd)});
+    };
+    setInterval(announceGame, 3000);
+    window.addEventListener('pagehide', () => consoleChannel.postMessage({type: 'gone', tab: consoleTab}));
+  }
+  $('consoleBtn').addEventListener('click', () => {
+    const w = window.open('console.html', 'rttr-console', 'popup,width=1280,height=860');
+    if (!w) toast('Le navigateur a bloqué la fenêtre : utilisez le lien « Console de programmation » de l\'écran de lancement.');
+    canvas.focus();
+  });
+
   // Browsers stop the main loop of a hidden tab: keep the game running with ticks from a worker
   // (worker timers are not slowed down like the page's), or a normal timer if workers are not allowed.
   let backgroundStarted = false;
@@ -964,6 +1007,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     gameRunning = true;
     $('fs').hidden = false;
     $('statsBtn').hidden = !statsChannel;
+    $('consoleBtn').hidden = !consoleChannel;
+    announceGame();
     fitGame();
     startBackgroundTicks();
     setInterval(persist, mode === 'user' ? 10000 : 15000);
@@ -1035,6 +1080,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       gameRunning = false;
       $('fs').hidden = true;
       $('statsBtn').hidden = true;
+      $('consoleBtn').hidden = true;
+      announceGame();
       if (statsChannel) { saveStatsHistory(); statsChannel.postMessage({type: 'ended'}); }
       if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch(() => {});
       ping(false);
