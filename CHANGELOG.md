@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : `relier` corrigé
+
+- `relier(x, y)` construit maintenant bien la route : un bâtiment neuf était pris pour « déjà relié » (le jeu le
+  joint à son drapeau par un petit bout de route). La console vérifie désormais que le drapeau rejoint un entrepôt
+  par les routes, et relie au drapeau le plus proche qui y est relié.
+- `info(x, y)` d'un drapeau indique `.relie` : vrai s'il est relié à un entrepôt.
+
 ## 4 décembre 2026 — console de programmation
 
 - Nouvelle page **Console de programmation** (`/console`, ou le bouton **`>_`** pendant la partie) : un petit

@@ -1,4 +1,4 @@
-From 46ccc614ac0b921697ae29a70674a6f08b8f7740 Mon Sep 17 00:00:00 2001
+From 7b9c246ccbdb2af151d5d820109ef875d5b3880f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,8 +9,8 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt |   3 +-
- libs/s25main/WebConsole.cpp   | 787 ++++++++++++++++++++++++++++++++++
- 2 files changed, 789 insertions(+), 1 deletion(-)
+ libs/s25main/WebConsole.cpp   | 809 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 811 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -29,10 +29,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..3dbef420
+index 00000000..257a5a96
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,787 @@
+@@ -0,0 +1,809 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -52,6 +52,8 @@ index 00000000..3dbef420
 +#    include "network/GameClient.h"
 +#    include "pathfinding/FreePathFinder.h"
 +#    include "pathfinding/PathConditionRoad.h"
++#    include "pathfinding/RoadPathFinder.h"
++#    include "buildings/nobBaseWarehouse.h"
 +#    include "world/GameWorld.h"
 +#    include "world/GameWorldView.h"
 +#    include "nodeObjs/noFlag.h"
@@ -195,6 +197,37 @@ index 00000000..3dbef420
 +        if(type == NodalObjectType::Building || type == NodalObjectType::Buildingsite)
 +            return world.getNeighbour(pt, Direction::SouthEast);
 +        return pt;
++    }
++
++    /// Roads leaving a flag, without the link to its building (every building is joined to its flag by a short
++    /// road segment towards the north-west)
++    unsigned numRoads(const noFlag& flag) const
++    {
++        unsigned n = 0;
++        for(const auto dir : helpers::EnumRange<Direction>{})
++        {
++            if(!flag.getRoute(dir))
++                continue;
++            if(dir == Direction::NorthWest
++               && world.getSpecObj<noBaseBuilding>(world.getNeighbour(flag.getPos(), Direction::NorthWest)))
++                continue;
++            ++n;
++        }
++        return n;
++    }
++
++    /// Whether wares can reach this flag from a warehouse (headquarters, storehouse, harbour) of the player
++    bool isConnectedToWarehouse(const noFlag& flag) const
++    {
++        for(const nobBaseWarehouse* wh : world.getPlayer(player).getBuildingRegister().getStorehouses())
++        {
++            const noFlag* whFlag = wh->getFlag();
++            if(!whFlag)
++                continue;
++            if(whFlag == &flag || world.getRoadPathFinder().pathExists(flag, *whFlag, false))
++                return true;
++        }
++        return false;
 +    }
 +
 +    bool hasRoad(MapPoint pt) const
@@ -381,11 +414,9 @@ index 00000000..3dbef420
 +    } else if(type == NodalObjectType::Flag)
 +    {
 +        const auto* flag = static_cast<const noFlag*>(obj);
-+        unsigned roads = 0;
-+        for(const auto* route : flag->getRoutes())
-+            if(route)
-+                ++roads;
-+        out += ",\"player\":" + std::to_string(flag->getPlayer()) + ",\"roads\":" + std::to_string(roads);
++        out += ",\"player\":" + std::to_string(flag->getPlayer()) + ",\"roads\":" + std::to_string(c.numRoads(*flag));
++        if(flag->getPlayer() == c.player)
++            out += std::string(",\"connected\":") + (c.isConnectedToWarehouse(*flag) ? "true" : "false");
 +    }
 +    return out + '}';
 +}
@@ -438,7 +469,7 @@ index 00000000..3dbef420
 +    return buildRoad(c, c.flagOf(a), c.flagOf(b));
 +}
 +
-+/// Road from a flag (or building) to the nearest flag of the player that already has roads
++/// Road from a flag (or building) to the nearest flag of the player that is connected to a warehouse
 +std::string cmdConnect(Context& c)
 +{
 +    MapPoint pt;
@@ -449,9 +480,8 @@ index 00000000..3dbef420
 +    const noFlag* startFlag = c.myFlag(start);
 +    if(!startFlag)
 +        return error("no_start_flag");
-+    for(const auto* route : startFlag->getRoutes())
-+        if(route)
-+            return "{\"ok\":true,\"already\":true}";
++    if(c.isConnectedToWarehouse(*startFlag))
++        return "{\"ok\":true,\"already\":true}";
 +
 +    MapPoint best;
 +    std::vector<Direction> bestRoute, route;
@@ -463,15 +493,7 @@ index 00000000..3dbef420
 +        const noFlag* flag = c.myFlag(target);
 +        if(!flag)
 +            continue;
-+        bool connected = false;
-+        for(const auto* r : flag->getRoutes())
-+            connected |= r != nullptr;
-+        // The flag of a warehouse (headquarters...) is connected even without roads
-+        const auto* bld = c.world.getSpecObj<noBaseBuilding>(c.world.getNeighbour(target, Direction::NorthWest));
-+        if(!connected && bld && BuildingProperties::isWareHouse(bld->getBuildingType())
-+           && c.world.getNO(bld->getPos())->getType() == NodalObjectType::Building)
-+            connected = true;
-+        if(!connected)
++        if(!c.isConnectedToWarehouse(*flag))
 +            continue;
 +        if(findRoad(c.world, c.player, start, target, route) && route.size() >= 2
 +           && (bestRoute.empty() || route.size() < bestRoute.size()))

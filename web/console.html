@@ -412,7 +412,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
         o.drapeau = pos(r.flag);
         if (r.productivity !== undefined) { o.productivite = r.productivity; o.ouvrier = r.worker; o.arrete = r.stopped; }
       }
-      if (r.obj === 'flag') { o.joueur = r.player; o.routes = r.roads; }
+      if (r.obj === 'flag') { o.joueur = r.player; o.routes = r.roads; if (r.connected !== undefined) o.relie = r.connected; }
       return o;
     },
     'qualite|place|emplacement': async args => {
@@ -471,7 +471,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 12;
       const r = await query('connect ' + p.x + ' ' + p.y + ' ' + radius);
       if (!r.ok) return refused('relier (' + p.x + ', ' + p.y + ')', r);
-      if (r.already) return true;
+      if (r.already) { log('info', 'relier (' + p.x + ', ' + p.y + ') : déjà relié à un entrepôt', interp && interp.line); return true; }
       const via = pos(r.via);
       const done = await waitFor(async () => (await at(via)).road);
       if (!done) return refused('relier', {error: 'timeout'});
@@ -1320,7 +1320,7 @@ ligne : <code>afficher "x =", x</code>.</p>
 ${H('construire(type, x, y)', 'Pose un chantier. Sans position : sous la souris dans le jeu.')}
 ${H('drapeau(x, y)', 'Pose un drapeau.')}
 ${H('route(x1, y1, x2, y2)', 'Route du premier point au second : le chemin est trouvé tout seul. Un bâtiment compte pour son drapeau ; un drapeau est posé au départ et à l\'arrivée si besoin.')}
-${H('relier(x, y, rayon)', 'Relie un bâtiment ou un drapeau au drapeau le plus proche déjà sur le réseau (rayon 12 par défaut).')}
+${H('relier(x, y, rayon)', 'Relie un bâtiment ou un drapeau au drapeau le plus proche déjà relié à un entrepôt (QG…) par les routes (rayon 12 par défaut). Rien à faire s\'il l\'est déjà.')}
 ${H('detruire(x, y)', 'Démolit un bâtiment, un chantier ou un drapeau (et ses routes).')}
 ${H('production(x, y, vrai/faux)', 'Arrête ou reprend la production d\'un bâtiment.')}
 ${H('geologue(x, y)', 'Envoie un géologue au drapeau (ou au drapeau du bâtiment).')}
