@@ -1,4 +1,4 @@
-From 0647e8a50bc5bd11a2b338eaf3cde1af44ca4993 Mon Sep 17 00:00:00 2001
+From 56e2588972eb4cd687692e4a81187160769f5daf Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -8,9 +8,10 @@ queries of the running game (node at a point, places to build, buildings, stock,
 local player (build, flag, road with path finding, connect to the road network, destroy, production, geologist,
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
- libs/s25client/CMakeLists.txt |   3 +-
- libs/s25main/WebConsole.cpp   | 990 ++++++++++++++++++++++++++++++++++
- 2 files changed, 992 insertions(+), 1 deletion(-)
+ libs/s25client/CMakeLists.txt     |    3 +-
+ libs/s25main/WebConsole.cpp       | 1075 +++++++++++++++++++++++++++++
+ libs/s25main/buildings/nobUsual.h |    2 +
+ 3 files changed, 1079 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -29,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..b916c7ae
+index 00000000..f2093f95
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,990 @@
+@@ -0,0 +1,1075 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -49,7 +50,12 @@ index 00000000..b916c7ae
 +#    include "WindowManager.h"
 +#    include "buildings/noBaseBuilding.h"
 +#    include "buildings/nobUsual.h"
++#    include "figures/nofFarmhand.h"
++#    include "controls/ctrlButton.h"
++#    include "controls/ctrlMultiline.h"
 +#    include "desktops/dskGameInterface.h"
++#    include "ingameWindows/iwMissionStatement.h"
++#    include "ingameWindows/iwMsgbox.h"
 +#    include "network/GameClient.h"
 +#    include "pathfinding/FreePathFinder.h"
 +#    include "pathfinding/PathConditionRoad.h"
@@ -426,7 +432,12 @@ index 00000000..b916c7ae
 +        {
 +            out += ",\"productivity\":" + std::to_string(usual->getProductivity()) + ",\"worker\":"
 +                   + (usual->hasWorker() ? "true" : "false")
-+                   + ",\"stopped\":" + (usual->isProductionDisabled() ? "true" : "false");
++                   + ",\"stopped\":" + (usual->isProductionDisabled() ? "true" : "false")
++                   + ",\"exhausted\":" + (usual->isOutOfResources() ? "true" : "false");
++            // Reach of the workers who walk around the building
++            const Job job = BLD_WORK_DESC[bld->getBuildingType()].job.valueOr(Job::Helper);
++            if(job == Job::Stonemason || job == Job::Woodcutter || job == Job::Forester || job == Job::Fisher)
++                out += ",\"reach\":" + std::to_string(nofFarmhand::getWorkRadius(c.world.getGGS(), job));
 +        }
 +    } else if(const auto* sign = dynamic_cast<const noSign*>(obj))
 +    {
@@ -713,13 +724,26 @@ index 00000000..b916c7ae
 +/// Signs of geologists around a point (explored area): [[x, y, resource, amount]]
 +std::string cmdSigns(Context& c)
 +{
-+    MapPoint center;
-+    if(!c.readPoint(center))
-+        return error("bad_point");
-+    const int radius = c.readInt(10);
++    // "signs all": every sign in the player's territory, else the signs around a point
++    std::vector<MapPoint> pts;
++    c.args >> std::ws;
++    if(c.args.peek() == 'a')
++    {
++        RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++        {
++            if(c.isMine(pt))
++                pts.push_back(pt);
++        }
++    } else
++    {
++        MapPoint center;
++        if(!c.readPoint(center))
++            return error("bad_point");
++        pts = c.pointsAround(center, c.readInt(10));
++    }
 +    std::string out = "{\"ok\":true,\"list\":[";
 +    bool first = true;
-+    for(const MapPoint pt : c.pointsAround(center, radius))
++    for(const MapPoint pt : pts)
 +    {
 +        if(!c.isVisible(pt))
 +            continue;
@@ -943,6 +967,66 @@ index 00000000..b916c7ae
 +           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
 +}
 +
++/// A string as a JSON string literal
++std::string jsonString(const std::string& str)
++{
++    std::string out = "\"";
++    for(const char ch : str)
++    {
++        switch(ch)
++        {
++            case '"': out += "\\\""; break;
++            case '\\': out += "\\\\"; break;
++            case '\n': out += "\\n"; break;
++            case '\r':
++            case '\t': out += ' '; break;
++            default:
++                if(static_cast<unsigned char>(ch) >= 0x20)
++                    out += ch;
++        }
++    }
++    return out + '"';
++}
++
++/// Information window on top of the game: the mission statements of the campaigns (which pause the game) and the
++/// message boxes with only an OK button. Windows asking a question are left alone.
++/// "dialog" tells if one is open, "dialog close" clicks its button (like the player would).
++std::string cmdDialog(Context& c)
++{
++    std::string what;
++    c.args >> what;
++    IngameWindow* wnd = WINDOWMANAGER.getTopMostWindow();
++    if(!wnd || wnd->shouldBeClosed())
++        return "{\"ok\":true,\"open\":false}";
++    const char* kind = nullptr;
++    unsigned button = 0;
++    if(dynamic_cast<iwMissionStatement*>(wnd))
++    {
++        kind = "mission";
++        button = 1;
++    } else if(dynamic_cast<iwMsgbox*>(wnd))
++    {
++        // Ids of iwMsgbox: icon, text, then the buttons from 2
++        const auto buttons = wnd->getCtrls<ctrlButton>();
++        if(buttons.size() == 1)
++        {
++            kind = "message";
++            button = buttons.front()->getID();
++        }
++    }
++    if(!kind)
++        return "{\"ok\":true,\"open\":false,\"other\":" + jsonString(wnd->getTitle()) + '}';
++    std::string text;
++    for(const ctrlMultiline* ml : wnd->getCtrls<ctrlMultiline>())
++        for(unsigned i = 0; i < ml->getNumLines(); i++)
++            text += (text.empty() ? "" : " ") + ml->getLine(i);
++    const bool close = what == "close";
++    if(close)
++        wnd->msgButtonClick(button);
++    return std::string("{\"ok\":true,\"open\":true,\"kind\":\"") + kind + "\",\"title\":" + jsonString(wnd->getTitle())
++           + ",\"text\":" + jsonString(text) + ",\"closed\":" + (close ? "true" : "false") + '}';
++}
++
 +std::string run(const std::string& line)
 +{
 +    std::istringstream args(line);
@@ -980,6 +1064,8 @@ index 00000000..b916c7ae
 +        return cmdCursor(c);
 +    if(cmd == "look")
 +        return cmdLook(c);
++    if(cmd == "dialog")
++        return cmdDialog(c);
 +
 +    // Actions: refused while the game is paused or the player is defeated (GameClient::addGC)
 +    if(cmd == "build")
@@ -1023,6 +1109,19 @@ index 00000000..b916c7ae
 +}
 +
 +#endif
+diff --git a/libs/s25main/buildings/nobUsual.h b/libs/s25main/buildings/nobUsual.h
+index c0155a99..dc03d833 100644
+--- a/libs/s25main/buildings/nobUsual.h
++++ b/libs/s25main/buildings/nobUsual.h
+@@ -110,6 +110,8 @@ public:
+     bool isProductionDisabledVirtual() const { return disableProductionVirtual; }
+     /// Fragt ab, ob Produktion ausgeschaltet ist (real)
+     bool isProductionDisabled() const { return disableProduction; }
++    /// True once the worker found no more resources (and the player was told)
++    bool isOutOfResources() const { return outOfRessourcesMsgSent; }
+     /// Called when there are no more resources
+     void onOutOfResources();
+     /// Fängt an NICHT zu arbeiten (wird gemessen fürs Ausrechnen der Produktivität)
 -- 
 2.43.0
 

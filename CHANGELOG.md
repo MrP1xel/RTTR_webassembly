@@ -3,6 +3,17 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : fenêtres d'information, toutes les mines, carrières vides
+
+- Case **« fermer les fenêtres d'info »** (cochée par défaut) : les messages de mission des campagnes (qui mettent le
+  jeu en pause) et les boîtes « OK » sont fermés tout seuls ; leur texte est recopié dans la sortie de la console.
+  Les fenêtres qui posent une question ne sont jamais fermées. Fonctions `fenetre()` et `fermer_fenetre()`.
+- `panneaux()` sans position : tous les panneaux des géologues de votre territoire.
+- Nouvelle fonction `carrieres_vides()` : carrières terminées qui n'ont plus de pierres à portée. `info(x, y)` donne
+  aussi `epuise` et `portee`.
+- « Partie automatique » construit une mine du bon type sur chaque gisement découvert (pas seulement deux par tour),
+  démolit les carrières vides et ferme les fenêtres d'information.
+
 ## 4 décembre 2026 — console : partie automatique, montagnes et mines
 
 - Nouvel exemple **« Partie automatique »** : scierie à côté du QG, 2 bûcherons là où il y a le plus d'arbres,
