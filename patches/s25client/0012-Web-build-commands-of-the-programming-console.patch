@@ -1,4 +1,4 @@
-From e1069f59f3ccd4468729cfa95c1f0d129a88e7b4 Mon Sep 17 00:00:00 2001
+From 0bfc4646f00b3c0ddf57b2063573f8c0962753c5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1441 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1540 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1445 insertions(+), 1 deletion(-)
+ 3 files changed, 1544 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..c0979914
+index 00000000..63c4a973
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1441 @@
+@@ -0,0 +1,1540 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -50,6 +50,8 @@ index 00000000..c0979914
 +#    include "WindowManager.h"
 +#    include "buildings/noBaseBuilding.h"
 +#    include "buildings/nobUsual.h"
++#    include "buildings/nobMilitary.h"
++#    include "gameData/SettingTypeConv.h"
 +#    include "figures/nofFarmhand.h"
 +#    include "controls/ctrlButton.h"
 +#    include "controls/ctrlMultiline.h"
@@ -971,6 +973,97 @@ index 00000000..c0979914
 +           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
 +}
 +
++/// Military settings of the player (the game's military window): "military" lists the 8 values with their maximum;
++/// "military set <index> <value>": 0 recruiting, 1 rank of the soldiers sent, 2 defenders, 3 attackers,
++/// 4 occupation of the buildings far inside, 5 in the middle, 6 near the border, 7 near harbours
++std::string cmdMilitary(Context& c)
++{
++    std::string what;
++    c.args >> what;
++    MilitarySettings values = GAMECLIENT.visual_settings.military_settings;
++    if(what == "set")
++    {
++        const int idx = c.readInt(-1);
++        if(idx < 0 || idx >= static_cast<int>(values.size()))
++            return error("bad_setting");
++        values[idx] =
++          static_cast<uint8_t>(std::max(0, std::min<int>(MILITARY_SETTINGS_SCALE[idx], c.readInt(values[idx]))));
++        if(!c.client.ChangeMilitary(values))
++            return error("refused");
++        GAMECLIENT.visual_settings.military_settings = values;
++        return "{\"ok\":true,\"value\":" + std::to_string(values[idx]) + '}';
++    }
++    std::string out = "{\"ok\":true,\"list\":[";
++    for(size_t i = 0; i < values.size(); i++)
++        out += std::string(i ? "," : "") + '[' + std::to_string(values[i]) + ','
++               + std::to_string(MILITARY_SETTINGS_SCALE[i]) + ']';
++    return out + "]}";
++}
++
++/// Other players seen on the map: explored nodes they own and their military buildings
++std::string cmdEnemies(Context& c)
++{
++    unsigned land = 0, military = 0;
++    MapPoint nearest;
++    unsigned nearestDist = 0xFFFFFFFF;
++    const MapPoint hq = c.world.getPlayer(c.player).getHQPos();
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        const auto owner = c.world.getNode(pt).owner;
++        if(owner == 0 || owner == c.player + 1 || !c.isVisible(pt))
++            continue;
++        land++;
++        if(const auto* bld = c.world.getSpecObj<nobMilitary>(pt))
++        {
++            if(bld->getPlayer() == c.player)
++                continue;
++            military++;
++            if(hq.isValid())
++            {
++                const unsigned d = c.world.calcDistance(hq, pt);
++                if(d < nearestDist)
++                {
++                    nearestDist = d;
++                    nearest = pt;
++                }
++            }
++        }
++    }
++    std::string out = "{\"ok\":true,\"land\":" + std::to_string(land) + ",\"military\":" + std::to_string(military);
++    if(nearestDist != 0xFFFFFFFF)
++        out += ",\"nearest\":" + point(nearest);
++    return out + '}';
++}
++
++/// Direct road between two flags (or buildings) when the way through the roads is at least ratio% longer:
++/// "link x1 y1 x2 y2 [ratio=150]"
++std::string cmdLink(Context& c)
++{
++    MapPoint a, b;
++    if(!c.readPoint(a) || !c.readPoint(b))
++        return error("bad_point");
++    const int ratio = c.readInt(150);
++    const MapPoint start = c.flagOf(a), goal = c.flagOf(b);
++    const noFlag* startFlag = c.myFlag(start);
++    const noFlag* goalFlag = c.myFlag(goal);
++    if(!startFlag || !goalFlag)
++        return error("no_start_flag");
++    if(start == goal)
++        return error("same_point");
++    std::vector<Direction> route;
++    if(!findRoad(c.world, c.player, start, goal, route) || route.size() < 2)
++        return error("no_path");
++    unsigned network = 0;
++    const bool connected = c.world.getRoadPathFinder().findPath(*startFlag, *goalFlag, false, 5000, nullptr, &network);
++    if(connected && network * 100 < route.size() * static_cast<unsigned>(ratio))
++        return error("no_gain");
++    if(!c.client.BuildRoad(start, false, route))
++        return error("refused");
++    return "{\"ok\":true,\"length\":" + std::to_string(route.size()) + ",\"before\":"
++           + (connected ? std::to_string(network) : std::string("null")) + ",\"from\":" + point(start)
++           + ",\"to\":" + point(goal) + ",\"via\":" + point(c.world.getNeighbour(start, route[0])) + '}';
++}
++
 +/// Distribution of wares between the buildings that need them (the game's distribution window):
 +/// "distribution" lists [[GoodType index, building, value 0-10], ...];
 +/// "distribution set <GoodType index> <building> <value>" changes one of them
@@ -1418,6 +1511,8 @@ index 00000000..c0979914
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "enemies")
++        return cmdEnemies(c);
 +    if(cmd == "forests")
 +        return cmdForests(c);
 +    if(cmd == "noworker")
@@ -1446,6 +1541,10 @@ index 00000000..c0979914
 +        return cmdTools(c);
 +    if(cmd == "distribution")
 +        return cmdDistribution(c);
++    if(cmd == "military")
++        return cmdMilitary(c);
++    if(cmd == "link")
++        return cmdLink(c);
 +    if(cmd == "production")
 +        return cmdProduction(c);
 +    if(cmd == "geologist")

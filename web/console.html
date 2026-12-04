@@ -187,6 +187,8 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
 
   // ---- Names of the game ------------------------------------------------------------------------------------------------
   // Building types: engine name (WebConsole.cpp) -> French names (first = shown), English names work too
+  // Military settings of the game, by index
+  const MILITARY_NAMES = ['recrutement', 'grade', 'defenseurs', 'attaquants', 'interieur', 'milieu', 'frontiere', 'ports'];
   const BUILDINGS = {
     woodcutter: ['bûcheron', 'bucheron', 'cabane de bûcheron'], forester: ['forestier', 'garde forestier'],
     quarry: ['carrière', 'tailleur de pierre'], fishery: ['pêcherie', 'pecheur', 'pêcheur'], hunter: ['chasseur'],
@@ -257,6 +259,8 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     no_start_flag: 'pas de drapeau à vous au point de départ',
     bad_goal: 'impossible de terminer la route à cet endroit (il faut un drapeau ou la place pour en mettre un)',
     no_path: 'aucun chemin libre trouvé pour la route',
+    no_gain: 'le chemin actuel est déjà assez court',
+    bad_setting: 'réglage militaire inconnu',
     not_distributed: 'cette marchandise n\'est pas répartie vers ce bâtiment (voir repartition())',
     not_a_tool: 'ce n\'est pas un outil',
     no_shortcut: 'pas de raccourci utile à proximité',
@@ -617,6 +621,40 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const v = typeof args[2] === 'number' ? Math.round(args[2]) : 5;
       const r = await query('distribution set ' + idx + ' ' + bld + ' ' + v);
       if (!r.ok) return refused('repartir', r);
+      return true;
+    },
+    'ennemis|enemies': async () => {
+      const r = await query('enemies');
+      return r.ok ? {terres: r.land, militaires: r.military, plus_proche: r.nearest ? pos(r.nearest) : null} : null;
+    },
+    'militaire|military_settings': async () => {
+      const r = await query('military');
+      if (!r.ok) return null;
+      const o = {};
+      MILITARY_NAMES.forEach((n, i) => { o[n] = r.list[i][0]; });
+      return o;
+    },
+    'regler_militaire|set_military': async ([name, value]) => {
+      const i = typeof name === 'number' ? name : MILITARY_NAMES.indexOf(key(name === undefined ? '' : name));
+      if (i < 0 || i > 7) throw new R.ScriptError('regler_militaire : quel réglage ? ' + MILITARY_NAMES.map(n => '"' + n + '"').join(', '));
+      if (typeof value !== 'number') throw new R.ScriptError('regler_militaire : il faut une valeur, par exemple regler_militaire("recrutement", 10)');
+      const r = await query('military set ' + i + ' ' + Math.round(value));
+      if (!r.ok) return refused('regler_militaire', r);
+      return r.value;
+    },
+    'relier_directement|route_directe|link': async args => {
+      const [a, i] = argPoint(args, 0, 'relier_directement');
+      const [b, j] = argPoint(args, i, 'relier_directement');
+      const ratio = typeof args[j] === 'number' ? Math.round(args[j]) : 150;
+      const r = await query('link ' + a.x + ' ' + a.y + ' ' + b.x + ' ' + b.y + ' ' + ratio);
+      if (!r.ok) {
+        lastError = describeError(r);
+        if (r.error !== 'no_gain') log('info', 'relier_directement : ' + lastError, interp && interp.line);
+        return false;
+      }
+      const done = await waitFor(async () => (await at(pos(r.via))).road);
+      if (!done) return refused('relier_directement', {error: 'timeout'});
+      log('ok', '✔ route directe de (' + r.from.join(', ') + ') à (' + r.to.join(', ') + ') : ' + r.length + ' cases' + (r.before === null ? ' (pas relié avant)' : ' au lieu de ' + r.before), interp && interp.line);
       return true;
     },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
@@ -1477,7 +1515,10 @@ route(q, p)
 #        qui vaut le plus le coup (terre, arbres, pierres, montagnes),
 #        jamais dans une impasse (eau, bord de carte, ennemi)
 #      - géologues dans toutes les montagnes, une mine sur chaque
-#        gisement découvert, autant que la place le permet
+#        gisement découvert, autant que la place le permet ; drapeaux des
+#        géologues retirés ensuite pour laisser la place aux mines ; quand
+#        toutes les mines d'une montagne sont épuisées, nouveaux géologues
+#      - nourriture des mines répartie selon la matière qui manque
 #      - démolir les carrières qui n'ont plus de pierres
 #      - des bûcherons dans toutes les forêts ; démolir ceux qui restent
 #        à 0 % (plus d'arbres à leur portée)
@@ -1487,6 +1528,10 @@ route(q, p)
 #      - répartition des marchandises réglée en temps réel selon ce qui
 #        manque (blé, eau, fer, planches, charbon, nourriture des mines)
 #      - sécuriser les frontières face à l'ennemi : forteresses, catapultes
+#      - des forteresses aussi au milieu du territoire
+#      - dès qu'on voit des ennemis : recrutement au maximum, plus de
+#        soldats dans les bâtiments, deux armureries, brasseries, fonderies
+#      - relier vite les points d'un grand territoire par des routes directes
 #      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
 #      - optimiser le réseau de routes en temps réel : routes de secours
 #        autour des drapeaux encombrés, raccourcis là où le chemin fait un
@@ -1860,6 +1905,12 @@ fin
 #   pièces d'or pour faire monter les soldats en grade : monnaie
 fonction eco_soldats()
   ble = stock("blé")
+  # en guerre : deux armureries, deux brasseries, deux fonderies
+  si en_guerre alors
+    si total("fonderie") > 0 et ajouter_batiment("armurerie", pres_de("armurerie"), 2, "ennemis en vue : plus d'armes") alors retourner vrai fin
+    si total("brasserie") > 0 et ajouter_batiment("brasserie", pres_de("brasserie"), 2, "ennemis en vue : plus de bière") alors retourner vrai fin
+    si total("mine de fer") > 0 et ajouter_batiment("fonderie", pres_de("fonderie"), 2, "ennemis en vue : plus de fer") alors retourner vrai fin
+  fin
   minerai = stock("minerai de fer")
   fer = stock("fer")
   charbon = stock("charbon")
@@ -2053,25 +2104,82 @@ fonction agrandir()
 fin
 
 # ---------------------------------------------------------------- 3. montagnes et mines
-prospectes = []
+# Chaque montagne explorée : où, quand les géologues y sont allés, leur
+# drapeau (rien une fois retiré), et si elle a déjà eu des mines
+zones = []
 
-# Un drapeau dans une montagne pas encore explorée, relié, et un géologue dessus
+# Un drapeau sert-il à un bâtiment ? (le drapeau d'une mine, par exemple)
+fonction drapeau_utilise(f)
+  pour chaque b dans batiments() faire
+    si distance(b, f) <= 1 alors
+      i = info(b)
+      si i.drapeau != rien et distance(i.drapeau, f) == 0 alors retourner vrai fin
+    fin
+  fin
+  retourner faux
+fin
+
+# Un drapeau relié en p et deux géologues dessus
+fonction envoyer_geologues(p)
+  si drapeau(p) et relier(p, 20) alors
+    geologue(p)
+    geologue(p)
+    retourner vrai
+  fin
+  retourner faux
+fin
+
+# Géologues dans une montagne pas encore explorée
 fonction prospecter()
   pour chaque m dans montagnes(q, 40) faire
     deja = faux
-    pour chaque d dans prospectes faire
-      si distance(m, d) < 6 alors deja = vrai fin
+    pour chaque z dans zones faire
+      si distance(m, z.lieu) < 6 alors deja = vrai fin
     fin
     si non deja alors
-      ajouter(prospectes, m)
-      si drapeau(m) et relier(m, 20) alors
-        geologue(m)
-        afficher "Géologue envoyé dans la montagne en", m
+      z = {lieu: m, tour_geo: tour, drapeau: rien, avait_mines: faux}
+      ajouter(zones, z)
+      si envoyer_geologues(m) alors
+        z.drapeau = m
+        afficher "Géologues envoyés dans la montagne en", m
         retourner vrai
       fin
     fin
   fin
   retourner faux
+fin
+
+# Suivi des montagnes :
+#  - 2 minutes après les géologues, leur drapeau est retiré pour laisser
+#    la place aux mines (sauf s'il sert déjà de drapeau à une mine)
+#  - quand toutes les mines d'une montagne ont été détruites (épuisées),
+#    on y renvoie des géologues pour trouver d'autres filons
+fonction suivre_montagnes()
+  pour chaque z dans zones faire
+    mines_ici = 0
+    pour chaque m dans MINES_TYPES faire
+      pour chaque b dans batiments(m) faire
+        si distance(b, z.lieu) <= 8 alors mines_ici = mines_ici + 1 fin
+      fin
+    fin
+    si mines_ici > 0 alors z.avait_mines = vrai fin
+    si z.drapeau != rien et tour - z.tour_geo >= 8 alors
+      si drapeau_utilise(z.drapeau) alors
+        z.drapeau = rien
+      sinon si detruire(z.drapeau) alors
+        afficher "Drapeau des géologues retiré en", z.drapeau, "pour laisser la place aux mines"
+        z.drapeau = rien
+      fin
+    fin
+    si z.avait_mines et mines_ici == 0 et tour - z.tour_geo >= 8 alors
+      afficher "Montagne en", z.lieu, ": toutes les mines sont épuisées, on y renvoie des géologues"
+      z.avait_mines = faux
+      z.tour_geo = tour
+      pour chaque p dans montagnes(z.lieu, 6) faire
+        si z.drapeau == rien et envoyer_geologues(p) alors z.drapeau = p fin
+      fin
+    fin
+  fin
 fin
 
 # Quelle mine pour quel panneau
@@ -2155,6 +2263,16 @@ fonction regler(marchandise, batiment, valeur, raison)
   fin
 fin
 
+# Nourriture d'un type de mine : de 2 (le stock voulu est atteint) à 10
+# (il n'y a plus rien en stock)
+fonction nourrir_mine(mine, produit, voulu)
+  si total(mine) == 0 alors retourner rien fin
+  en_stock = stock(produit)
+  manque = max(0, voulu - en_stock)
+  valeur = 2 + arrondi(8 * manque / voulu)
+  regler("poisson", mine, valeur, produit + " : " + texte(en_stock) + " en stock pour " + texte(voulu) + " voulus")
+fin
+
 fonction repartir_selon_demande()
   repart_actuelle = repartition()
   farine = stock("farine")
@@ -2181,7 +2299,7 @@ fonction repartir_selon_demande()
   regler("céréales", "moulin", v, raison)
   v = 4
   raison = "normal"
-  si biere < 3 alors
+  si biere < 3 ou en_guerre alors
     v = 8
     raison = "il manque de la bière pour les soldats"
   sinon si biere > 20 alors
@@ -2233,10 +2351,17 @@ fonction repartir_selon_demande()
     regler("charbon", "armurerie", 8, "normal")
   fin
 
-  # nourriture des mines : celle dont le produit manque le plus
-  si charbon < 5 alors regler("poisson", "mine de charbon", 10, "il manque du charbon") sinon si charbon > 20 alors regler("poisson", "mine de charbon", 3, "assez de charbon") sinon regler("poisson", "mine de charbon", 6, "normal") fin
-  si minerai < 5 alors regler("poisson", "mine de fer", 10, "il manque du minerai de fer") sinon si minerai > 20 alors regler("poisson", "mine de fer", 3, "assez de minerai") sinon regler("poisson", "mine de fer", 7, "normal") fin
-  si stock("pierres") < 10 alors regler("poisson", "mine de granite", 8, "il manque des pierres") sinon regler("poisson", "mine de granite", 3, "normal") fin
+  # nourriture des mines : chaque mine reçoit d'autant plus de nourriture
+  # que ce qu'elle produit manque dans l'économie (stock comparé à un
+  # stock voulu) ; l'or seulement s'il y a un hôtel des monnaies
+  nourrir_mine("mine de charbon", "charbon", 20)
+  nourrir_mine("mine de fer", "minerai de fer", 15)
+  nourrir_mine("mine de granite", "pierres", 30)
+  si total("monnaie") > 0 alors
+    nourrir_mine("mine d'or", "or", 10)
+  sinon
+    regler("poisson", "mine d'or", 1, "pas encore d'hôtel des monnaies pour l'or")
+  fin
 fin
 
 # ---------------------------------------------------------------- 3. frontières
@@ -2299,6 +2424,78 @@ fonction securiser()
   retourner rien
 fin
 
+# Forteresses jusqu'au milieu du territoire : la place la plus éloignée de
+# toute forteresse (et du QG), si elle en est à 14 cases ou plus
+fonction forteresses_interieures()
+  si stock("planches") < 25 ou stock("pierres") < 20 alors retourner rien fin
+  genre = "forteresse"
+  si non disponible(genre) alors genre = "tour de guet" fin
+  si non disponible(genre) ou chantiers(genre) > 0 alors retourner rien fin
+  gardes = [q]
+  pour chaque f dans batiments(genre) faire ajouter(gardes, f) fin
+  meilleur = rien
+  plus_loin = 13
+  pour chaque p dans places(genre, q, 40, 300) faire
+    proche = 1000
+    pour chaque g dans gardes faire proche = min(proche, distance(p, g)) fin
+    si proche > plus_loin alors
+      meilleur = p
+      plus_loin = proche
+    fin
+  fin
+  si meilleur == rien alors retourner rien fin
+  r = poser(genre, meilleur)
+  si r alors afficher "Sécurité :", genre, "en", r, "à l'intérieur du territoire (", plus_loin, "cases de la plus proche )" fin
+  retourner r
+fin
+
+# ---------------------------------------------------------------- 3. armée
+# Dès qu'on voit des ennemis : recrutement au maximum, plus de soldats dans
+# les bâtiments, et l'économie des soldats passe en priorité (en_guerre)
+en_guerre = faux
+fonction armee()
+  e = ennemis()
+  si e == rien ou e.terres == 0 alors retourner rien fin
+  si non en_guerre alors
+    afficher "Ennemis repérés (", e.militaires, "bâtiments militaires vus ) : on recrute plus de soldats"
+    en_guerre = vrai
+  fin
+  reglages = militaire()
+  pour chaque r dans [["recrutement", 10], ["frontiere", 8], ["milieu", 6], ["interieur", 3]] faire
+    si reglages[r[1]] < r[2] alors
+      regler_militaire(r[1], r[2])
+      afficher "Armée :", r[1], "réglé à", r[2]
+    fin
+  fin
+fin
+
+# ---------------------------------------------------------------- 3. routes du territoire
+# Relier vite les points importants d'un grand territoire (bâtiments
+# militaires, entrepôts, QG) par des routes directes, quand le chemin
+# actuel fait un grand détour ou qu'ils ne sont pas reliés
+prochain_point = 1
+fonction relier_territoire()
+  points = [q]
+  pour chaque b dans batiments() faire
+    si non b.chantier et (contient(MILITAIRES, b.type) ou b.type == "entrepôt") alors ajouter(points, b) fin
+  fin
+  si longueur(points) < 2 alors retourner rien fin
+  essais = 0
+  repeter 3 fois
+    si prochain_point > longueur(points) alors prochain_point = 1 fin
+    a = points[prochain_point]
+    prochain_point = prochain_point + 1
+    pour chaque b dans points faire
+      d = distance(a, b)
+      si essais < 4 et d > 6 et d <= 22 alors
+        essais = essais + 1
+        si relier_directement(a, b, 170) alors retourner vrai fin
+      fin
+    fin
+  fin
+  retourner faux
+fin
+
 # ---------------------------------------------------------------- 3. entrepôts
 # Entrepôts aux points stratégiques : quand au moins 5 bâtiments sont à
 # plus de 14 cases de tout entrepôt (QG compris), un entrepôt au milieu
@@ -2347,6 +2544,7 @@ tant que vrai faire
   economie()
   si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
   si prospecter() alors prospecter() fin
+  si tour % 2 == 0 alors suivre_montagnes() fin
   construire_mines()
   carrieres(2)
   nettoyer_carrieres()
@@ -2355,9 +2553,12 @@ tant que vrai faire
   si tour % 2 == 1 alors repartir_selon_demande() fin
   si tour % 4 == 2 alors securiser() fin
   si tour % 6 == 3 alors entrepots() fin
+  si tour % 4 == 0 alors forteresses_interieures() fin
+  si tour % 2 == 0 alors armee() fin
+  relier_territoire()
   optimiser_reseau()
   si tour % 4 == 0 alors drapeaux_route() fin
-  si tour % 5 == 0 alors relier_tout() fin
+  si tour % 2 == 0 alors relier_tout() fin
   si tour % 10 == 0 alors
     afficher "Tour", tour, ": planches", stock("planches"), "pierres", stock("pierres"), "| blé", stock("blé"), "farine", stock("farine"), "pain", stock("pain"), "eau", stock("eau"), "poisson", stock("poisson"), "viande", stock("viande")
     afficher "   bière", stock("bière"), "minerai", stock("minerai de fer"), "fer", stock("fer"), "charbon", stock("charbon"), "épées", stock("épée"), "boucliers", stock("bouclier"), "| soldats", habitants("soldats")
@@ -2814,6 +3015,9 @@ ${H('commander_outil(nom, n), outils_commandes()', 'Commande n outils à l\'atel
 ${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il y a la mer à moins de 4 cases (une étendue d\'eau d\'au moins 400 cases, un lac est plus petit) ; <code>etendue_eau</code> : <code>{taille, ouverte}</code> de la plus grande étendue d\'eau proche.')}
 ${H('forets(n)', 'Les forêts de votre territoire (au moins n arbres, 4 par défaut, dans un carré de 8 cases) : <code>{x, y, arbres}</code>, les plus grandes d\'abord.')}
 ${H('repartition(), repartir(marchandise, bâtiment, valeur)', 'La répartition des marchandises du jeu (<code>{marchandise, batiment, valeur}</code>, valeur de 0 à 10) et la régler : <code>repartir("blé", "moulin", 8)</code>. La nourriture des mines se règle avec "poisson".')}
+${H('ennemis()', 'Les autres joueurs vus sur la carte : <code>{terres, militaires, plus_proche}</code> (cases de leur territoire, leurs bâtiments militaires, le plus proche de votre QG).')}
+${H('militaire(), regler_militaire(nom, valeur)', 'Les réglages militaires du jeu (<code>recrutement</code> 0-10, <code>grade</code>, <code>defenseurs</code>, <code>attaquants</code> 0-5, occupation des bâtiments <code>interieur</code>, <code>milieu</code>, <code>frontiere</code>, <code>ports</code> 0-8) et en changer un.')}
+${H('relier_directement(a, b, ratio)', 'Une route directe entre deux drapeaux ou bâtiments si le chemin par les routes est au moins ratio % plus long (150 par défaut) ou s\'ils ne sont pas reliés.')}
 ${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}

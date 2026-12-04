@@ -308,6 +308,8 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `mer(x, y)` | Vrai au bord de la mer (pas d'un lac) |
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
+| `ennemis()`, `militaire()`, `regler_militaire(nom, valeur)` | Ennemis vus sur la carte ; réglages militaires du jeu (recrutement, occupation des bâtiments…) |
+| `relier_directement(a, b)` | Route directe entre deux points quand le chemin actuel fait un grand détour |
 | `carrieres_vides()` | Carrières terminées sans plus de pierres à portée (à démolir avec `detruire`) |
 | `fenetre()`, `fermer_fenetre()` | Fenêtre d'information ouverte dans le jeu, et la fermer (la case « fermer les fenêtres d'info » le fait toute seule) |
 | `montagnes(x, y, rayon)`, `panneaux(x, y, rayon)` | Coins de montagne où poser un drapeau pour un géologue ; panneaux posés par les géologues (`ressource` : charbon, fer, or, granite, eau ; `quantite`) ; `panneaux()` : tout le territoire |

@@ -3,6 +3,18 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : armée, forteresses intérieures, routes du territoire, montagnes épuisées
+
+- « Partie automatique » : dès qu'on voit des ennemis, recrutement au maximum, plus de soldats dans les bâtiments
+  (réglages militaires du jeu), deux armureries, brasseries et fonderies, plus de blé vers la bière.
+- Des forteresses aussi au milieu du territoire (là où il n'y en a pas à moins de 14 cases).
+- Les points importants d'un grand territoire (bâtiments militaires, entrepôts, QG) sont reliés par des routes
+  directes quand le chemin fait un grand détour ou qu'ils ne sont pas reliés.
+- Nourriture des mines répartie selon la matière qui manque (stock comparé à un stock voulu).
+- Drapeaux des géologues retirés après leur passage pour laisser la place aux mines ; quand toutes les mines d'une
+  montagne sont épuisées, de nouveaux géologues y retournent.
+- Nouvelles fonctions `ennemis()`, `militaire()`, `regler_militaire(nom, valeur)`, `relier_directement(a, b)`.
+
 ## 4 décembre 2026 — console : répartition des marchandises en temps réel, viande, forestiers loin des fermes
 
 - « Partie automatique » règle en temps réel la répartition des marchandises (comme la fenêtre Répartition du jeu)
