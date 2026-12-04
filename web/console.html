@@ -354,11 +354,25 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     return world;
   }
   /** A point from the arguments: (x, y) or (position); returns [point, next argument index] */
+  // How to call the functions that take a position (for the error messages)
+  const USAGE = {
+    construire: 'construire("scierie", 12, 34) ou construire("scierie", p)', peut_construire: 'peut_construire("scierie", 12, 34)',
+    chercher_place: 'chercher_place("scierie", qg(), 10)', places: 'places("scierie", qg(), 10)',
+    compter: 'compter("arbres", 12, 34, 6)', route: 'route(12, 34, 20, 21) ou route(p, qg())', distance: 'distance(p, qg())',
+    voisin: 'voisin(p, "e")', production: 'production(12, 34, faux)', attaquer: 'attaquer(12, 34, 3)',
+  };
+  /** A position given as rien: most often chercher_place() found no place */
+  class NoPosition extends R.ScriptError {}
   function argPoint(args, i, fname) {
     const a = args[i];
     if (R.isPos(a)) return [{x: Math.round(a.x), y: Math.round(a.y)}, i + 1];
     if (typeof a === 'number' && typeof args[i + 1] === 'number') return [{x: Math.round(a), y: Math.round(args[i + 1])}, i + 2];
-    throw new R.ScriptError(fname + ' : il faut une position, par exemple ' + fname + '(12, 34) ou ' + fname + '(p)');
+    const usage = USAGE[fname] || fname + '(12, 34) ou ' + fname + '(p)';
+    if (a === null)
+      throw new NoPosition(fname + ' : la position vaut « rien » (souvent : chercher_place n\'a trouvé aucune place ; '
+        + 'vérifiez avec « si p alors … fin »)');
+    if (a === undefined) throw new R.ScriptError(fname + ' : position manquante. Exemple : ' + usage);
+    throw new R.ScriptError(fname + ' : il faut une position, pas ' + R.show(a, true) + '. Exemple : ' + usage);
   }
   function argBuilding(v, fname) {
     if (typeof v !== 'string') throw new R.ScriptError(fname + ' : il faut le nom d\'un bâtiment entre guillemets, par exemple "scierie"');
@@ -489,7 +503,10 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const [p, i] = argPoint(args, 1, 'chercher_place');
       const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
       const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
-      return r.ok && r.places.length ? pos(r.places[0]) : null;
+      if (r.ok && r.places.length) return pos(r.places[0]);
+      log('info', 'chercher_place : aucune place pour ' + frBuilding(type) + ' à moins de ' + radius + ' cases de ('
+        + p.x + ', ' + p.y + ') : essayez un rayon plus grand', interp && interp.line);
+      return null;
     },
     'places|emplacements|find_places': async args => {
       const type = argBuilding(args[0], 'places');
@@ -618,6 +635,24 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     'effacer_marques|clear_marks': async () => { marks.length = 0; drawMap(); },
     'derniere_erreur|last_error': async () => lastError,
   };
+  // Actions given rien as position do nothing and return faux (like any refused action), so that
+  // « construire("forestier", chercher_place(...)) » does not stop the program when there is no place
+  for (const name of Object.keys(GAME)) {
+    const first = name.split('|')[0];
+    if (!['construire', 'drapeau', 'route', 'relier', 'detruire', 'production', 'geologue', 'eclaireur', 'attaquer'].includes(first)) continue;
+    const fn = GAME[name];
+    GAME[name] = async (args, it, line) => {
+      try {
+        return await fn(args, it, line);
+      } catch (e) {
+        if (!(e instanceof NoPosition)) throw e;
+        lastError = e.message;
+        log('warn', e.message, it && it.line);
+        return false;
+      }
+    };
+  }
+
   /** Distance in steps on the map (like the game: hexagonal grid, the map wraps around) */
   function hexDistance(a, b, w) {
     let dy = Math.abs(a.y - b.y);

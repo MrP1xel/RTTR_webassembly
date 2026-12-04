@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : messages plus clairs quand il n'y a pas de place
+
+- `construire`, `drapeau`, `route`, `relier`… avec une position qui vaut `rien` (le plus souvent : `chercher_place`
+  n'a trouvé aucune place) ne font plus s'arrêter le programme : elles renvoient `faux` et expliquent pourquoi.
+- `chercher_place` signale quand elle ne trouve aucune place dans le rayon demandé.
+- Les messages d'erreur sur les positions donnent le bon exemple d'appel (`construire("scierie", 12, 34)`).
+
 ## 4 décembre 2026 — console : `relier` corrigé
 
 - `relier(x, y)` construit maintenant bien la route : un bâtiment neuf était pris pour « déjà relié » (le jeu le
