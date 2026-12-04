@@ -3,6 +3,12 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : routes coupées reliées automatiquement
+
+- « Partie automatique » relie automatiquement les routes qui ne rejoignent plus aucun entrepôt (après une
+  démolition, par exemple), d'abord celles qui portent des marchandises.
+- Nouvelle fonction `drapeaux_isoles()` ; `liste_drapeaux()` donne aussi `relie`.
+
 ## 4 décembre 2026 — console : armée, forteresses intérieures, routes du territoire, montagnes épuisées
 
 - « Partie automatique » : dès qu'on voit des ennemis, recrutement au maximum, plus de soldats dans les bâtiments

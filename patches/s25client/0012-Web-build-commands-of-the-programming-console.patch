@@ -1,4 +1,4 @@
-From 0bfc4646f00b3c0ddf57b2063573f8c0962753c5 Mon Sep 17 00:00:00 2001
+From 11da6b8bec3b7863383553ddd01a0eb854d61f70 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -30,7 +30,7 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..63c4a973
+index 00000000..839ccbbf
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
 @@ -0,0 +1,1540 @@
@@ -1329,7 +1329,7 @@ index 00000000..63c4a973
 +    return "{\"ok\":true,\"size\":" + std::to_string(best) + ",\"open\":" + (reachesUnknown ? "true" : "false") + '}';
 +}
 +
-+/// All flags of the player: [[x, y, wares waiting, roads], ...]
++/// All flags of the player: [[x, y, wares waiting, roads, joined to a warehouse (0/1)], ...]
 +std::string cmdFlags(Context& c)
 +{
 +    std::string out = "{\"ok\":true,\"list\":[";
@@ -1343,7 +1343,7 @@ index 00000000..63c4a973
 +            out += ',';
 +        first = false;
 +        out += '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(flag->getNumWares())
-+               + ',' + std::to_string(c.numRoads(*flag)) + ']';
++               + ',' + std::to_string(c.numRoads(*flag)) + ',' + (c.isConnectedToWarehouse(*flag) ? "1" : "0") + ']';
 +    }
 +    return out + "]}";
 +}

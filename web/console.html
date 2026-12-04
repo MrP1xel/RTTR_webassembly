@@ -659,7 +659,11 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
       const r = await query('flags');
-      return r.ok ? r.list.map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads})) : [];
+      return r.ok ? r.list.map(([x, y, n, roads, ok]) => ({x, y, marchandises: n, routes: roads, relie: !!ok})) : [];
+    },
+    'drapeaux_isoles|isolated_flags': async () => {
+      const r = await query('flags');
+      return r.ok ? r.list.filter(f => !f[4]).map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads})) : [];
     },
     'bouchons|embouteillages|jams': async args => {
       const min = typeof args[0] === 'number' ? args[0] : 4;
@@ -1532,6 +1536,7 @@ route(q, p)
 #      - dès qu'on voit des ennemis : recrutement au maximum, plus de
 #        soldats dans les bâtiments, deux armureries, brasseries, fonderies
 #      - relier vite les points d'un grand territoire par des routes directes
+#      - relier automatiquement les routes qui ne sont plus connectées
 #      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
 #      - optimiser le réseau de routes en temps réel : routes de secours
 #        autour des drapeaux encombrés, raccourcis là où le chemin fait un
@@ -2496,6 +2501,27 @@ fonction relier_territoire()
   retourner faux
 fin
 
+# Routes coupées : des drapeaux (et leurs routes) qui ne rejoignent plus
+# aucun entrepôt, par exemple après une démolition. On en relie un par
+# morceau de réseau coupé (3 essais par tour, d'abord ceux qui portent
+# des marchandises ou des routes)
+fonction relier_routes()
+  isoles = drapeaux_isoles()
+  si longueur(isoles) == 0 alors retourner rien fin
+  isoles = trier(isoles, fonction(f) retourner -(f.marchandises * 10 + f.routes) fin)
+  essais = 0
+  pour chaque f dans isoles faire
+    si essais < 3 alors
+      essais = essais + 1
+      si relier(f, 20) alors
+        afficher "Route coupée reliée en", pos(f), "(", longueur(isoles), "drapeau(x) n'étaient plus reliés )"
+        retourner vrai
+      fin
+    fin
+  fin
+  retourner faux
+fin
+
 # ---------------------------------------------------------------- 3. entrepôts
 # Entrepôts aux points stratégiques : quand au moins 5 bâtiments sont à
 # plus de 14 cases de tout entrepôt (QG compris), un entrepôt au milieu
@@ -2556,6 +2582,7 @@ tant que vrai faire
   si tour % 4 == 0 alors forteresses_interieures() fin
   si tour % 2 == 0 alors armee() fin
   relier_territoire()
+  relier_routes()
   optimiser_reseau()
   si tour % 4 == 0 alors drapeaux_route() fin
   si tour % 2 == 0 alors relier_tout() fin
@@ -3018,7 +3045,8 @@ ${H('repartition(), repartir(marchandise, bâtiment, valeur)', 'La répartition 
 ${H('ennemis()', 'Les autres joueurs vus sur la carte : <code>{terres, militaires, plus_proche}</code> (cases de leur territoire, leurs bâtiments militaires, le plus proche de votre QG).')}
 ${H('militaire(), regler_militaire(nom, valeur)', 'Les réglages militaires du jeu (<code>recrutement</code> 0-10, <code>grade</code>, <code>defenseurs</code>, <code>attaquants</code> 0-5, occupation des bâtiments <code>interieur</code>, <code>milieu</code>, <code>frontiere</code>, <code>ports</code> 0-8) et en changer un.')}
 ${H('relier_directement(a, b, ratio)', 'Une route directe entre deux drapeaux ou bâtiments si le chemin par les routes est au moins ratio % plus long (150 par défaut) ou s\'ils ne sont pas reliés.')}
-${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
+${H('drapeaux_isoles()', 'Vos drapeaux (et les routes qui en partent) qui ne rejoignent plus aucun entrepôt : <code>{x, y, marchandises, routes}</code>.')}
+${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes, relie}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}
 ${H('fenetre(), fermer_fenetre()', 'La fenêtre d\'information ouverte dans le jeu (<code>{type, titre, texte}</code> ou <code>rien</code>), et la fermer comme avec son bouton. La case « fermer les fenêtres d\'info » en haut le fait toute seule.')}
