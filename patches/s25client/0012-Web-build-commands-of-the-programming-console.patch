@@ -1,4 +1,4 @@
-From 2a4867e1858dbc3d62095d6dec490172274fb2f3 Mon Sep 17 00:00:00 2001
+From a3f0864bdf05f8465cf0fd8f663293923d1024f5 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1343 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1401 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1347 insertions(+), 1 deletion(-)
+ 3 files changed, 1405 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..979d5656
+index 00000000..9145357f
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1343 @@
+@@ -0,0 +1,1401 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -970,6 +970,62 @@ index 00000000..979d5656
 +           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
 +}
 +
++/// Forests of the player's territory, to place woodcutters: the map is cut in squares of 8x8 nodes, each square with
++/// at least "min" trees that give wood is a forest: [[x, y, trees], ...] (x, y: the tree closest to the middle of its
++/// trees), the biggest first. "forests [min=4]"
++std::string cmdForests(Context& c)
++{
++    const int minTrees = c.readInt(4);
++    constexpr int cell = 8;
++    const auto size = c.world.getSize();
++    const int cw = (size.x + cell - 1) / cell, ch = (size.y + cell - 1) / cell;
++    struct Cell
++    {
++        unsigned n = 0;
++        long sx = 0, sy = 0;
++        std::vector<MapPoint> pts;
++    };
++    std::vector<Cell> cells(static_cast<size_t>(cw) * ch);
++    RTTR_FOREACH_PT(MapPoint, size)
++    {
++        if(!c.isMine(pt) || !c.isVisible(pt))
++            continue;
++        const auto* tree = c.world.getSpecObj<noTree>(pt);
++        if(!tree || !tree->producesWood())
++            continue;
++        Cell& cl = cells[(pt.y / cell) * cw + pt.x / cell];
++        cl.n++;
++        cl.sx += pt.x;
++        cl.sy += pt.y;
++        cl.pts.push_back(pt);
++    }
++    std::vector<std::pair<unsigned, MapPoint>> found;
++    for(const Cell& cl : cells)
++    {
++        if(cl.n < static_cast<unsigned>(std::max(1, minTrees)))
++            continue;
++        const double mx = double(cl.sx) / cl.n, my = double(cl.sy) / cl.n;
++        MapPoint best = cl.pts.front();
++        double bestD = 1e9;
++        for(const MapPoint pt : cl.pts)
++        {
++            const double d = (pt.x - mx) * (pt.x - mx) + (pt.y - my) * (pt.y - my);
++            if(d < bestD)
++            {
++                bestD = d;
++                best = pt;
++            }
++        }
++        found.emplace_back(cl.n, best);
++    }
++    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
++    std::string out = "{\"ok\":true,\"list\":[";
++    for(size_t i = 0; i < found.size(); i++)
++        out += std::string(i ? "," : "") + '[' + std::to_string(found[i].second.x) + ','
++               + std::to_string(found[i].second.y) + ',' + std::to_string(found[i].first) + ']';
++    return out + "]}";
++}
++
 +/// Granite piles that were explored: [[x, y, size, owner (-1 nobody)], ...]
 +std::string cmdStones(Context& c)
 +{
@@ -1324,6 +1380,8 @@ index 00000000..979d5656
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "forests")
++        return cmdForests(c);
 +    if(cmd == "noworker")
 +        return cmdNoWorker(c);
 +    if(cmd == "water")

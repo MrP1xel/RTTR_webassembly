@@ -596,6 +596,11 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       if (!r.ok) return refused('commander_outil', r);
       return r.ordered;
     },
+    'forets|forests': async args => {
+      const min = typeof args[0] === 'number' ? Math.round(args[0]) : 4;
+      const r = await query('forests ' + min);
+      return r.ok ? r.list.map(([x, y, n]) => ({x, y, arbres: n})) : [];
+    },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
       const r = await query('flags');
       return r.ok ? r.list.map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads})) : [];
@@ -1455,6 +1460,11 @@ route(q, p)
 #      - géologues dans toutes les montagnes, une mine sur chaque
 #        gisement découvert, autant que la place le permet
 #      - démolir les carrières qui n'ont plus de pierres
+#      - des bûcherons dans toutes les forêts ; démolir ceux qui restent
+#        à 0 % (plus d'arbres à leur portée)
+#      - hôtel des monnaies dès qu'on a de l'or
+#      - sécuriser les frontières face à l'ennemi : forteresses, catapultes
+#      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
 #      - optimiser le réseau de routes en temps réel : routes de secours
 #        autour des drapeaux encombrés, raccourcis là où le chemin fait un
 #        grand détour, drapeaux sur les routes (plus de porteurs)
@@ -1660,15 +1670,67 @@ fonction poser_peche()
   retourner rien
 fin
 
+# Bûcherons : dans chaque forêt du territoire, 1 bûcheron, 2 si elle
+# a 20 arbres ou plus. Au plus "maxi" nouveaux par appel.
+fonction bucherons_forets(maxi)
+  faites = 0
+  si non disponible("bûcheron") alors retourner 0 fin
+  pour chaque f dans forets(4) faire
+    voulu = 1
+    si f.arbres >= 20 alors voulu = 2 fin
+    deja = 0
+    pour chaque b dans batiments("bûcheron") faire
+      si distance(b, f) <= 6 alors deja = deja + 1 fin
+    fin
+    si deja < voulu et faites < maxi alors
+      endroits = places("bûcheron", f, 4)
+      si longueur(endroits) > 0 alors
+        p = poser("bûcheron", endroits[1])
+        si p alors
+          afficher "Bûcheron en", p, ": forêt de", f.arbres, "arbres,", deja + 1, "sur", voulu
+          faites = faites + 1
+        fin
+      fin
+    fin
+  fin
+  retourner faites
+fin
+
+# Bûcherons à 0 % : démolis s'il n'y a plus d'arbre à leur portée, ou
+# s'ils sont restés à 0 % pendant 3 minutes (12 tours)
+zeros_bucherons = []
+fonction nettoyer_bucherons()
+  nouveaux = []
+  pour chaque b dans batiments("bûcheron") faire
+    si non b.chantier alors
+      i = info(b)
+      si i.ouvrier et i.productivite == 0 alors
+        depuis = tour
+        pour chaque e dans zeros_bucherons faire
+          si distance(e.lieu, b) == 0 alors depuis = e.tour fin
+        fin
+        portee = 6
+        si i.portee != rien alors portee = i.portee fin
+        arbres = compter("arbres", b, portee)
+        si arbres == 0 ou tour - depuis >= 12 alors
+          si detruire(b) alors afficher "Bûcheron à 0 % démoli en", pos(b), "(", arbres, "arbres à sa portée )" fin
+        sinon
+          ajouter(nouveaux, {lieu: pos(b), tour: depuis})
+        fin
+      fin
+    fin
+  fin
+  zeros_bucherons = nouveaux
+fin
+
 # Bois et pierre
 fonction eco_bois()
   planches = stock("planches")
   bois = stock("bois")
-  si total("bûcheron") < 4 et bois < 10 et planches < 30 et chantiers("bûcheron") == 0 alors
-    p = poser_riche("bûcheron", "arbres", q, 20)
-    si p alors retourner p fin
-  fin
-  si total("forestier") * 2 < total("bûcheron") alors
+  # des bûcherons dans toutes les forêts, pour couper tous les arbres
+  si bucherons_forets(1) > 0 alors retourner vrai fin
+  # 2 forestiers au plus : une réserve de bois qui repousse près de la scierie
+  si total("forestier") < 2 et total("forestier") * 2 < total("bûcheron") alors
     liste_b = batiments("bûcheron")
     p = poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
     si p alors retourner p fin
@@ -1733,7 +1795,6 @@ fonction eco_soldats()
   # charbon sans mine de charbon : charbonnier
   si total("fonderie") > 0 et charbon < 3 et total("mine de charbon") == 0 et ble >= 10 et ajouter_batiment("charbonnier", q, 1, "il manque du charbon et il n'y a pas de mine de charbon") alors retourner vrai fin
   # or
-  si stock("or") >= 3 et ajouter_batiment("monnaie", pres_de("fonderie"), 1, "des pièces pour les promotions des soldats") alors retourner vrai fin
   retourner rien
 fin
 
@@ -1748,6 +1809,14 @@ fonction eco_industrie()
   ajouter_batiment("fonderie", centre, 1, "industrie : le minerai de fer devient du fer")
   ajouter_batiment("armurerie", pres_de("fonderie"), 1, "industrie : forge des épées et des boucliers")
   ajouter_batiment("atelier", pres_de("fonderie"), 1, "industrie : fabrique les outils")
+fin
+
+# Hôtel des monnaies dès qu'on a de l'or (ou une mine d'or) : les pièces
+# font monter les soldats en grade
+fonction eco_monnaie()
+  si stock("or") > 0 ou total("mine d'or") > 0 alors
+    ajouter_batiment("monnaie", pres_de("fonderie"), 1, "il y a de l'or : des pièces pour les promotions des soldats")
+  fin
 fin
 
 # Outils : en priorité, ceux qui manquent pour former les ouvriers des
@@ -1784,6 +1853,7 @@ fonction economie()
   # d'abord les outils qui manquent et l'industrie, sans limite
   eco_outils()
   eco_industrie()
+  eco_monnaie()
   pour chaque partie dans [eco_bois, eco_aliments, eco_soldats] faire
     si chantiers_eco() < 4 alors partie() fin
   fin
@@ -1991,6 +2061,105 @@ fonction optimiser_reseau()
   fin
 fin
 
+# ---------------------------------------------------------------- 3. frontières
+# Sécuriser les frontières face à l'ennemi : une forteresse (ou une tour
+# de guet) au bord du territoire là où l'ennemi est proche, puis une
+# catapulte à côté de chaque forteresse qui voit l'ennemi
+fonction securiser()
+  si stock("planches") < 25 ou stock("pierres") < 20 alors retourner rien fin
+  genre = "forteresse"
+  si non disponible(genre) alors genre = "tour de guet" fin
+  si disponible(genre) et chantiers(genre) == 0 alors
+    forts = batiments(genre)
+    menaces = []
+    vus = 0
+    pour chaque p dans places_bord(genre) faire
+      si vus < 15 alors
+        vus = vus + 1
+        deja = faux
+        pour chaque f dans forts faire
+          si distance(f, p) < 12 alors deja = vrai fin
+        fin
+        si non deja alors
+          z = sonder(p, 12)
+          si z != rien et z.ennemi > 0 alors ajouter(menaces, {lieu: p, ennemi: z.ennemi}) fin
+        fin
+      fin
+    fin
+    # là où il y a le plus d'ennemis d'abord
+    pour chaque m dans trier(menaces, fonction(m) retourner -m.ennemi fin) faire
+      r = poser(genre, m.lieu)
+      si r alors
+        afficher "Frontière :", genre, "en", r, "face à l'ennemi (", m.ennemi, "cases ennemies autour )"
+        arrêter
+      fin
+    fin
+  fin
+  si disponible("catapulte") et chantiers("catapulte") == 0 alors
+    pour chaque f dans batiments("forteresse") faire
+      si non f.chantier alors
+        deja = faux
+        pour chaque c dans batiments("catapulte") faire
+          si distance(c, f) < 10 alors deja = vrai fin
+        fin
+        si non deja alors
+          z = sonder(f, 14)
+          si z != rien et z.ennemi > 0 alors
+            endroits = places("catapulte", f, 6)
+            si longueur(endroits) > 0 alors
+              r = poser("catapulte", endroits[1])
+              si r alors
+                afficher "Frontière : catapulte en", r, "à côté de la forteresse en", pos(f)
+                retourner r
+              fin
+            fin
+          fin
+        fin
+      fin
+    fin
+  fin
+  retourner rien
+fin
+
+# ---------------------------------------------------------------- 3. entrepôts
+# Entrepôts aux points stratégiques : quand au moins 5 bâtiments sont à
+# plus de 14 cases de tout entrepôt (QG compris), un entrepôt au milieu
+# d'eux, pour que les marchandises fassent moins de chemin
+fonction entrepots()
+  si trop_tot("entrepôt") ou chantiers("entrepôt") > 0 ou non disponible("entrepôt") alors retourner rien fin
+  si stock("planches") < 20 ou stock("pierres") < 15 alors retourner rien fin
+  depots = [q]
+  pour chaque e dans batiments("entrepôt") faire ajouter(depots, e) fin
+  pour chaque e dans batiments("port") faire ajouter(depots, e) fin
+  loin = []
+  sx = 0
+  sy = 0
+  pour chaque b dans batiments() faire
+    si non b.chantier et non contient(MILITAIRES, b.type) alors
+      proche = 1000
+      pour chaque d dans depots faire proche = min(proche, distance(b, d)) fin
+      si proche > 14 alors
+        ajouter(loin, b)
+        sx = sx + b.x
+        sy = sy + b.y
+      fin
+    fin
+  fin
+  si longueur(loin) < 5 alors retourner rien fin
+  # le bâtiment éloigné le plus proche du milieu du groupe
+  milieu = pos(sx / longueur(loin), sy / longueur(loin))
+  centre = loin[1]
+  pour chaque b dans loin faire
+    si distance(b, milieu) < distance(centre, milieu) alors centre = b fin
+  fin
+  ajouter(derniers, {quoi: "entrepôt", tour: tour})
+  endroits = places("entrepôt", centre, 8)
+  si longueur(endroits) == 0 alors retourner rien fin
+  r = poser("entrepôt", endroits[1])
+  si r alors afficher "Entrepôt en", r, ":", longueur(loin), "bâtiments étaient à plus de 14 cases d'un entrepôt" fin
+  retourner r
+fin
+
 # ---------------------------------------------------------------- boucle
 afficher "=== 3. Économie, agrandissement, mines et routes (■ Arrêter pour finir) ==="
 tour = 0
@@ -2003,6 +2172,9 @@ tant que vrai faire
   construire_mines()
   carrieres(2)
   nettoyer_carrieres()
+  si tour % 2 == 0 alors nettoyer_bucherons() fin
+  si tour % 4 == 2 alors securiser() fin
+  si tour % 6 == 3 alors entrepots() fin
   optimiser_reseau()
   si tour % 4 == 0 alors drapeaux_route() fin
   si tour % 5 == 0 alors relier_tout() fin
@@ -2460,6 +2632,7 @@ ${H('gisements_pierres()', 'Les gisements de pierres découverts (tas à 3 cases
 ${H('sans_ouvrier()', 'Vos bâtiments terminés qui n\'ont pas d\'ouvrier : <code>{type, x, y, outil}</code> (l\'outil qu\'il faut pour former l\'ouvrier, ou <code>rien</code>).')}
 ${H('commander_outil(nom, n), outils_commandes()', 'Commande n outils à l\'atelier (ils sont fabriqués en priorité, comme dans la fenêtre Outils du jeu ; n négatif : annule), et les outils commandés en attente.')}
 ${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il y a la mer à moins de 4 cases (une étendue d\'eau d\'au moins 400 cases, un lac est plus petit) ; <code>etendue_eau</code> : <code>{taille, ouverte}</code> de la plus grande étendue d\'eau proche.')}
+${H('forets(n)', 'Les forêts de votre territoire (au moins n arbres, 4 par défaut, dans un carré de 8 cases) : <code>{x, y, arbres}</code>, les plus grandes d\'abord.')}
 ${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}

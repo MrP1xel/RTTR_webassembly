@@ -3,6 +3,17 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : forêts, frontières, entrepôts, monnaie
+
+- « Partie automatique » met des bûcherons dans toutes les forêts du territoire (2 dans les grandes) et démolit
+  ceux qui restent à 0 % (plus d'arbres à portée, ou 3 minutes à 0 %).
+- Hôtel des monnaies dès qu'il y a de l'or.
+- Frontières sécurisées face à l'ennemi : forteresse (ou tour de guet) là où l'ennemi est le plus proche, puis une
+  catapulte à côté de chaque forteresse qui voit l'ennemi.
+- Entrepôts aux points stratégiques : un entrepôt au milieu des bâtiments qui sont à plus de 14 cases de tout
+  entrepôt.
+- Nouvelle fonction `forets(n)`.
+
 ## 4 décembre 2026 — console : outils en priorité, industrie, pêcheries au bord de la mer
 
 - « Partie automatique » commande en priorité à l'atelier les outils qui manquent pour former les ouvriers des
