@@ -353,6 +353,20 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     }
     return world;
   }
+  /** Buildings the player may build in this game (maps and campaigns can lock some of them) */
+  async function isAvailable(type) {
+    const w = await getWorld();
+    const list = w.buildings || [];
+    for (let i = 0; i < list.length; i += 2) if (list[i] === type) return true;
+    return false;
+  }
+  async function checkAvailable(type, fname) {
+    if (await isAvailable(type)) return true;
+    lastError = frBuilding(type) + ' n\'est pas encore disponible dans cette partie';
+    log('info', fname + ' : ' + lastError, interp && interp.line);
+    return false;
+  }
+
   /** A point from the arguments: (x, y) or (position); returns [point, next argument index] */
   // How to call the functions that take a position (for the error messages)
   const USAGE = {
@@ -437,6 +451,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     'peut_construire|constructible|can_build': async args => {
       const type = argBuilding(args[0], 'peut_construire');
       const [p] = argPoint(args, 1, 'peut_construire');
+      if (!await isAvailable(type)) return false;
       const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' 0');
       return !!(r.ok && r.places.length);
     },
@@ -502,6 +517,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const type = argBuilding(args[0], 'chercher_place');
       const [p, i] = argPoint(args, 1, 'chercher_place');
       const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      if (!await checkAvailable(type, 'chercher_place')) return null;
       const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
       if (r.ok && r.places.length) return pos(r.places[0]);
       log('info', 'chercher_place : aucune place pour ' + frBuilding(type) + ' à moins de ' + radius + ' cases de ('
@@ -512,8 +528,16 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const type = argBuilding(args[0], 'places');
       const [p, i] = argPoint(args, 1, 'places');
       const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      if (!await checkAvailable(type, 'places')) return [];
       const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
       return r.ok ? r.places.map(pos) : [];
+    },
+    'disponible|available|debloque': async ([name]) => isAvailable(argBuilding(name, 'disponible')),
+    'batiments_disponibles|available_buildings': async () => {
+      const list = (await getWorld()).buildings || [];
+      const out = [];
+      for (let i = 0; i < list.length; i += 2) out.push(frBuilding(list[i]));
+      return out;
     },
     'compter|count|autour': async args => {
       const what = COUNT_WHAT[key(args[0])];
@@ -882,6 +906,54 @@ si p alors
   construire("forestier", p)
   relier(p)
 fin
+`,
+    'Début de partie': `# Début de partie : 1 scierie, 2 bûcherons, 1 forestier, tous reliés au QG
+# (les bâtiments pas encore débloqués sur cette carte sont sautés)
+q = qg()
+
+# Construit un bâtiment en p, le relie aux routes, renvoie sa position (ou rien)
+fonction poser(quoi, p)
+  si p == rien alors
+    retourner rien
+  fin
+  si non construire(quoi, p) alors
+    retourner rien
+  fin
+  si non relier(p, 20) alors
+    afficher "Attention :", quoi, "en", p, "n'est pas relié :", derniere_erreur()
+  fin
+  retourner p
+fin
+
+# 1. La scierie (emplacement moyen) au plus près du QG
+si disponible("scierie") alors
+  poser("scierie", chercher_place("scierie", q, 10))
+fin
+
+# 2. Deux bûcherons, là où il y a le plus d'arbres autour
+notes = []
+pour chaque lieu dans places("bûcheron", q, 15) faire
+  ajouter(notes, {lieu: lieu, arbres: compter("arbres", lieu, 5)})
+fin
+notes = trier(notes, fonction(n) retourner -n.arbres fin)
+bucherons = []
+pour chaque n dans notes faire
+  si longueur(bucherons) >= 2 alors arrêter fin
+  b = poser("bûcheron", n.lieu)
+  si b alors ajouter(bucherons, b) fin
+fin
+
+# 3. Le forestier près du premier bûcheron, s'il est débloqué
+si disponible("forestier") alors
+  centre = q
+  si longueur(bucherons) > 0 alors centre = bucherons[1] fin
+  f = chercher_place("forestier", centre, 6)
+  si f == rien alors f = chercher_place("forestier", q, 15) fin
+  poser("forestier", f)
+sinon
+  afficher "Forestier pas encore débloqué : relancez ce programme plus tard."
+fin
+afficher "Bâtiments débloqués :", batiments_disponibles()
 `,
     'Économie de base': `# Bois, pierre et planches : un bâtiment de chaque, reliés au QG
 q = qg()
@@ -1370,6 +1442,8 @@ ${H('curseur()', 'Point sous la souris dans le jeu (la dernière position).')}
 ${H('info(x, y)', 'Ce qu\'il y a en un point : <code>.objet .batiment .chantier .a_moi .qualite .terrain .drapeau .productivite .ouvrier</code>…')}
 ${H('qualite(x, y)', 'Place disponible : "rien", "drapeau", "petit", "moyen", "grand", "mine", "port".')}
 ${H('peut_construire(type, x, y)', 'vrai si ce bâtiment peut être construit là.')}
+${H('disponible(type)', 'vrai si ce bâtiment est débloqué dans cette partie (certaines cartes et campagnes en bloquent).')}
+${H('batiments_disponibles()', 'Liste des bâtiments débloqués.')}
 ${H('chercher_place(type, x, y, rayon)', 'La place la plus proche pour ce bâtiment (ou rien). Rayon : 10 par défaut.')}
 ${H('places(type, x, y, rayon)', 'Toutes les places (30 au plus), les plus proches d\'abord.')}
 ${H('compter(quoi, x, y, rayon)', '"arbres", "pierres", "eau", "montagne" ou "libre" autour d\'un point (rayon 6).')}

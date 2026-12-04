@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : bâtiments pas encore débloqués
+
+- Sur les cartes et campagnes qui débloquent les bâtiments au fur et à mesure, `chercher_place` et `places` disent
+  maintenant « … n'est pas encore disponible dans cette partie » au lieu de « aucune place ».
+- Nouvelles fonctions `disponible("forestier")` (vrai si le bâtiment est débloqué) et `batiments_disponibles()`.
+- Nouvel exemple « Début de partie » : scierie, 2 bûcherons près des arbres et forestier, reliés au QG.
+
 ## 4 décembre 2026 — console : messages plus clairs quand il n'y a pas de place
 
 - `construire`, `drapeau`, `route`, `relier`… avec une position qui vaut `rien` (le plus souvent : `chercher_place`
