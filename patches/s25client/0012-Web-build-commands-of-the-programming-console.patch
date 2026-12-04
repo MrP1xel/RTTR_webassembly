@@ -1,4 +1,4 @@
-From a3f0864bdf05f8465cf0fd8f663293923d1024f5 Mon Sep 17 00:00:00 2001
+From e1069f59f3ccd4468729cfa95c1f0d129a88e7b4 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1401 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1441 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1405 insertions(+), 1 deletion(-)
+ 3 files changed, 1445 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..9145357f
+index 00000000..c0979914
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1401 @@
+@@ -0,0 +1,1441 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -649,6 +649,7 @@ index 00000000..9145357f
 +    if(!c.readPoint(center))
 +        return error("bad_point");
 +    const int radius = c.readInt(10);
++    const unsigned maxPlaces = static_cast<unsigned>(std::max(1, std::min(c.readInt(30), 300)));
 +    std::string out = "{\"ok\":true,\"places\":[";
 +    unsigned n = 0;
 +    for(const MapPoint pt : c.pointsAround(center, radius))
@@ -658,7 +659,7 @@ index 00000000..9145357f
 +        if(n++)
 +            out += ',';
 +        out += point(pt);
-+        if(n >= 30)
++        if(n >= maxPlaces)
 +            break;
 +    }
 +    return out + "]}";
@@ -968,6 +969,43 @@ index 00000000..9145357f
 +    }
 +    return "{\"ok\":true,\"width\":" + std::to_string(size.x) + ",\"height\":" + std::to_string(size.y) + ",\"t\":\""
 +           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
++}
++
++/// Distribution of wares between the buildings that need them (the game's distribution window):
++/// "distribution" lists [[GoodType index, building, value 0-10], ...];
++/// "distribution set <GoodType index> <building> <value>" changes one of them
++std::string cmdDistribution(Context& c)
++{
++    std::string what;
++    c.args >> what;
++    Distributions values = GAMECLIENT.visual_settings.distribution;
++    if(what == "set")
++    {
++        const int good = c.readInt(-1);
++        std::string bldName;
++        c.args >> bldName;
++        BuildingType bld;
++        if(!parseBuilding(bldName, bld))
++            return error("unknown_building");
++        const int value = std::max(0, std::min(10, c.readInt(5)));
++        for(size_t i = 0; i < distributionMap.size(); i++)
++        {
++            if(static_cast<int>(std::get<0>(distributionMap[i])) != good || std::get<1>(distributionMap[i]) != bld)
++                continue;
++            values[i] = static_cast<uint8_t>(value);
++            if(!c.client.ChangeDistribution(values))
++                return error("refused");
++            GAMECLIENT.visual_settings.distribution = values;
++            return "{\"ok\":true}";
++        }
++        return error("not_distributed");
++    }
++    std::string out = "{\"ok\":true,\"list\":[";
++    for(size_t i = 0; i < distributionMap.size(); i++)
++        out += std::string(i ? "," : "") + '[' + std::to_string(static_cast<int>(std::get<0>(distributionMap[i])))
++               + ",\"" + BUILDING_KEYS[static_cast<unsigned>(std::get<1>(distributionMap[i]))] + "\","
++               + std::to_string(values[i]) + ']';
++    return out + "]}";
 +}
 +
 +/// Forests of the player's territory, to place woodcutters: the map is cut in squares of 8x8 nodes, each square with
@@ -1406,6 +1444,8 @@ index 00000000..9145357f
 +        return cmdShortcut(c);
 +    if(cmd == "tools")
 +        return cmdTools(c);
++    if(cmd == "distribution")
++        return cmdDistribution(c);
 +    if(cmd == "production")
 +        return cmdProduction(c);
 +    if(cmd == "geologist")

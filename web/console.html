@@ -257,6 +257,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     no_start_flag: 'pas de drapeau à vous au point de départ',
     bad_goal: 'impossible de terminer la route à cet endroit (il faut un drapeau ou la place pour en mettre un)',
     no_path: 'aucun chemin libre trouvé pour la route',
+    not_distributed: 'cette marchandise n\'est pas répartie vers ce bâtiment (voir repartition())',
     not_a_tool: 'ce n\'est pas un outil',
     no_shortcut: 'pas de raccourci utile à proximité',
     not_connected: 'ce drapeau n\'est pas relié à un entrepôt',
@@ -601,6 +602,23 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const r = await query('forests ' + min);
       return r.ok ? r.list.map(([x, y, n]) => ({x, y, arbres: n})) : [];
     },
+    'repartition|distribution': async () => {
+      // The food of the mines is set with "poisson" (it stands for fish, bread and meat)
+      const r = await query('distribution');
+      return r.ok ? r.list.map(([g, k, v]) => ({marchandise: GOODS[g], batiment: frBuilding(k), valeur: v})) : [];
+    },
+    'repartir|distribuer|set_distribution': async args => {
+      let n = key(args[0] === undefined ? '' : args[0]);
+      if (GOOD_ALIASES[n]) n = key(GOOD_ALIASES[n]);
+      if (['nourriture', 'aliments', 'pain', 'viande', 'food'].includes(n)) n = key('poisson');
+      const idx = GOODS.findIndex(g => key(g) === n);
+      if (idx < 0) throw new R.ScriptError('repartir : quelle marchandise ? par exemple repartir("blé", "moulin", 8)');
+      const bld = argBuilding(args[1], 'repartir');
+      const v = typeof args[2] === 'number' ? Math.round(args[2]) : 5;
+      const r = await query('distribution set ' + idx + ' ' + bld + ' ' + v);
+      if (!r.ok) return refused('repartir', r);
+      return true;
+    },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
       const r = await query('flags');
       return r.ok ? r.list.map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads})) : [];
@@ -666,8 +684,9 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const type = argBuilding(args[0], 'places');
       const [p, i] = argPoint(args, 1, 'places');
       const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      const most = typeof args[i + 1] === 'number' ? Math.round(args[i + 1]) : 30;
       if (!await checkAvailable(type, 'places')) return [];
-      const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
+      const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius + ' ' + most);
       return r.ok ? r.places.map(pos) : [];
     },
     'places_bord|frontiere|border_places': async ([name]) => {
@@ -1463,6 +1482,10 @@ route(q, p)
 #      - des bûcherons dans toutes les forêts ; démolir ceux qui restent
 #        à 0 % (plus d'arbres à leur portée)
 #      - hôtel des monnaies dès qu'on a de l'or
+#      - JAMAIS de forestier près d'une ferme (démoli s'il y en a un)
+#      - viande : fermes de cochons et abattoir (la boucherie)
+#      - répartition des marchandises réglée en temps réel selon ce qui
+#        manque (blé, eau, fer, planches, charbon, nourriture des mines)
 #      - sécuriser les frontières face à l'ennemi : forteresses, catapultes
 #      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
 #      - optimiser le réseau de routes en temps réel : routes de secours
@@ -1545,6 +1568,60 @@ fonction compter_chantiers(militaire)
   retourner n
 fin
 
+# ---------------------------------------------------------------- forestiers et fermes
+# JAMAIS de forestier près d'une ferme : il planterait des arbres sur les
+# champs de blé. On garde au moins 9 cases entre les deux.
+ECART_FORET = 9
+
+fonction loin_de(p, quoi)
+  pour chaque b dans batiments(quoi) faire
+    si distance(b, p) < ECART_FORET alors retourner faux fin
+  fin
+  retourner vrai
+fin
+
+# Un forestier à la place la plus proche de centre qui est loin des fermes
+fonction poser_forestier(centre)
+  si non disponible("forestier") alors retourner rien fin
+  pour chaque l dans places("forestier", centre, 12, 150) faire
+    si loin_de(l, "ferme") alors
+      p = poser("forestier", l)
+      si p alors
+        afficher "Forestier en", p, "(loin des fermes)"
+        retourner p
+      fin
+    fin
+  fin
+  retourner rien
+fin
+
+# Une ferme là où il y a le plus de place pour les champs, loin des forestiers
+fonction poser_ferme(centre, rayon)
+  si non disponible("ferme") alors retourner rien fin
+  notes = []
+  pour chaque l dans places("ferme", centre, rayon, 150) faire
+    si loin_de(l, "forestier") alors ajouter(notes, {lieu: l, nb: compter("libre", l, 4)}) fin
+  fin
+  pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
+    p = poser("ferme", e.lieu)
+    si p alors
+      afficher "ferme en", p, "(", e.nb, "places libres autour, loin des forestiers )"
+      retourner p
+    fin
+  fin
+  manque_place = vrai
+  retourner rien
+fin
+
+# Démolit tout forestier qui se retrouve près d'une ferme
+fonction nettoyer_forestiers()
+  pour chaque f dans batiments("forestier") faire
+    si non loin_de(f, "ferme") alors
+      si detruire(f) alors afficher "Forestier démoli en", pos(f), ": trop près d'une ferme" fin
+    fin
+  fin
+fin
+
 # Carrières : sur chaque gisement de pierres découvert, 1 carrière,
 # ou 2 si le gisement est gros. Au plus "maxi" nouvelles par appel.
 # Le tailleur de pierre va chercher les pierres jusqu'à 8 cases : la
@@ -1587,7 +1664,7 @@ fin
 si total("forestier") == 0 alors
   centre = q
   si longueur(bucherons) > 0 alors centre = pos(bucherons[1]) fin
-  poser_pres("forestier", centre, 8)
+  poser_forestier(centre)
 fin
 
 carrieres(3)
@@ -1597,7 +1674,7 @@ afficher "=== 2. Pain ==="
 fermes = batiments("ferme")
 tant que total("ferme") < 2 faire
   # beaucoup de place libre autour = de la place pour les champs de blé
-  f = poser_riche("ferme", "libre", q, 20)
+  f = poser_ferme(q, 20)
   si f == rien alors arrêter fin
   ajouter(fermes, f)
 fin
@@ -1732,7 +1809,7 @@ fonction eco_bois()
   # 2 forestiers au plus : une réserve de bois qui repousse près de la scierie
   si total("forestier") < 2 et total("forestier") * 2 < total("bûcheron") alors
     liste_b = batiments("bûcheron")
-    p = poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
+    p = poser_forestier(pos(liste_b[longueur(liste_b)]))
     si p alors retourner p fin
   fin
   si bois > 20 et ajouter_batiment("scierie", q, 2, "trop de bois à scier") alors retourner vrai fin
@@ -1747,7 +1824,7 @@ fonction eco_aliments()
   farine = stock("farine")
   eau = stock("eau")
   si ble < 5 et chantiers("ferme") == 0 et non trop_tot("ferme") et total("ferme") < 8 alors
-    f = poser_riche("ferme", "libre", pres_de("ferme"), 20)
+    f = poser_ferme(pres_de("ferme"), 20)
     si f alors
       afficher "Économie : ferme en", f, "- il manque du blé (", ble, ")"
       ajouter(derniers, {quoi: "ferme", tour: tour})
@@ -1766,10 +1843,11 @@ fonction eco_aliments()
     si p alors retourner p fin
   fin
   si nb_mines > 0 et total("chasseur") == 0 et ajouter_batiment("chasseur", q, 1, "de la viande pour les mineurs") alors retourner vrai fin
-  si nb_mines >= 2 alors
-    si ble >= 10 et ajouter_batiment("porcherie", pres_de("ferme"), 2, "des cochons pour la viande") alors retourner vrai fin
-    si stock("jambon") >= 5 et ajouter_batiment("abattoir", pres_de("porcherie"), 2, "des cochons à transformer en viande") alors retourner vrai fin
-  fin
+  # viande : fermes de cochons (blé + eau) et abattoir (la boucherie)
+  si total("ferme") >= 2 et total("porcherie") == 0 et ajouter_batiment("porcherie", pres_de("ferme"), 1, "ferme de cochons : de la viande") alors retourner vrai fin
+  si total("porcherie") > 0 et total("abattoir") == 0 et ajouter_batiment("abattoir", pres_de("porcherie"), 1, "boucherie : les cochons deviennent de la viande") alors retourner vrai fin
+  si stock("jambon") >= 5 et ajouter_batiment("abattoir", pres_de("porcherie"), 2, "trop de cochons à transformer (" + texte(stock("jambon")) + ")") alors retourner vrai fin
+  si stock("viande") < 3 et ble >= 10 et total("abattoir") > 0 et ajouter_batiment("porcherie", pres_de("porcherie"), 3, "il manque de la viande") alors retourner vrai fin
   retourner rien
 fin
 
@@ -2061,6 +2139,106 @@ fonction optimiser_reseau()
   fin
 fin
 
+# ---------------------------------------------------------------- 3. répartition
+# Règle en temps réel la répartition des marchandises (comme la fenêtre
+# Répartition du jeu) selon ce qui manque : valeurs de 0 à 10
+repart_actuelle = []
+
+fonction regler(marchandise, batiment, valeur, raison)
+  pour chaque r dans repart_actuelle faire
+    si r.marchandise == marchandise et r.batiment == batiment alors
+      si r.valeur != valeur et repartir(marchandise, batiment, valeur) alors
+        afficher "Répartition :", marchandise, "->", batiment, ":", r.valeur, "->", valeur, "-", raison
+      fin
+      retourner rien
+    fin
+  fin
+fin
+
+fonction repartir_selon_demande()
+  repart_actuelle = repartition()
+  farine = stock("farine")
+  biere = stock("bière")
+  viande = stock("viande") + stock("jambon")
+  fer = stock("fer")
+  minerai = stock("minerai de fer")
+  charbon = stock("charbon")
+  outils_manquants = 0
+  pour chaque b dans sans_ouvrier() faire
+    si b.outil != rien alors outils_manquants = outils_manquants + 1 fin
+  fin
+
+  # blé : moulin (pain), brasserie (bière des soldats), cochons (viande)
+  v = 5
+  raison = "normal"
+  si farine < 5 alors
+    v = 8
+    raison = "il manque de la farine"
+  sinon si farine > 20 alors
+    v = 2
+    raison = "assez de farine"
+  fin
+  regler("céréales", "moulin", v, raison)
+  v = 4
+  raison = "normal"
+  si biere < 3 alors
+    v = 8
+    raison = "il manque de la bière pour les soldats"
+  sinon si biere > 20 alors
+    v = 1
+    raison = "assez de bière"
+  fin
+  regler("céréales", "brasserie", v, raison)
+  v = 4
+  raison = "normal"
+  si viande < 3 alors
+    v = 7
+    raison = "il manque de la viande"
+  sinon si viande > 20 alors
+    v = 1
+    raison = "assez de viande"
+  fin
+  regler("céréales", "porcherie", v, raison)
+  si total("mine de charbon") == 0 et charbon < 3 alors
+    regler("céréales", "charbonnier", 6, "il manque du charbon")
+  sinon
+    regler("céréales", "charbonnier", 2, "normal")
+  fin
+
+  # eau : boulangerie, brasserie, cochons, au même rythme que le blé
+  regler("eau", "boulangerie", 6, "normal")
+  si biere < 3 alors regler("eau", "brasserie", 7, "il manque de la bière") sinon regler("eau", "brasserie", 3, "normal") fin
+  si viande < 3 alors regler("eau", "porcherie", 6, "il manque de la viande") sinon regler("eau", "porcherie", 2, "normal") fin
+
+  # fer : l'atelier d'abord s'il manque des outils, sinon les armes
+  si outils_manquants > 0 alors
+    regler("fer", "atelier", 10, texte(outils_manquants) + " ouvrier(s) attendent un outil")
+    regler("fer", "armurerie", 3, "les outils d'abord")
+  sinon
+    regler("fer", "atelier", 3, "pas d'outil qui manque")
+    regler("fer", "armurerie", 9, "des armes pour les soldats")
+  fin
+  # planches : l'atelier en a besoin pour les outils
+  si outils_manquants > 0 alors regler("planches", "atelier", 7, "il manque des outils") sinon regler("planches", "atelier", 3, "normal") fin
+
+  # charbon : la fonderie si le minerai attend, l'armurerie si le fer attend
+  si minerai >= 5 et fer < 5 alors
+    regler("charbon", "fonderie", 10, "du minerai attend d'être fondu")
+    regler("charbon", "armurerie", 5, "le fer d'abord")
+  sinon si fer >= 10 alors
+    regler("charbon", "fonderie", 5, "assez de fer")
+    regler("charbon", "armurerie", 10, "du fer attend d'être forgé")
+  sinon
+    regler("charbon", "fonderie", 8, "normal")
+    regler("charbon", "armurerie", 8, "normal")
+  fin
+
+  # nourriture des mines : celle dont le produit manque le plus
+  si charbon < 5 alors regler("poisson", "mine de charbon", 10, "il manque du charbon") sinon si charbon > 20 alors regler("poisson", "mine de charbon", 3, "assez de charbon") sinon regler("poisson", "mine de charbon", 6, "normal") fin
+  si minerai < 5 alors regler("poisson", "mine de fer", 10, "il manque du minerai de fer") sinon si minerai > 20 alors regler("poisson", "mine de fer", 3, "assez de minerai") sinon regler("poisson", "mine de fer", 7, "normal") fin
+  si stock("pierres") < 10 alors regler("poisson", "mine de granite", 8, "il manque des pierres") sinon regler("poisson", "mine de granite", 3, "normal") fin
+fin
+
 # ---------------------------------------------------------------- 3. frontières
 # Sécuriser les frontières face à l'ennemi : une forteresse (ou une tour
 # de guet) au bord du territoire là où l'ennemi est proche, puis une
@@ -2173,6 +2351,8 @@ tant que vrai faire
   carrieres(2)
   nettoyer_carrieres()
   si tour % 2 == 0 alors nettoyer_bucherons() fin
+  nettoyer_forestiers()
+  si tour % 2 == 1 alors repartir_selon_demande() fin
   si tour % 4 == 2 alors securiser() fin
   si tour % 6 == 3 alors entrepots() fin
   optimiser_reseau()
@@ -2622,8 +2802,8 @@ ${H('qualite(x, y)', 'Place disponible : "rien", "drapeau", "petit", "moyen", "g
 ${H('peut_construire(type, x, y)', 'vrai si ce bâtiment peut être construit là.')}
 ${H('disponible(type)', 'vrai si ce bâtiment est débloqué dans cette partie (certaines cartes et campagnes en bloquent).')}
 ${H('batiments_disponibles()', 'Liste des bâtiments débloqués.')}
+${H('places(type, x, y, rayon, n)', 'Les places libres pour ce bâtiment, les plus proches d\'abord : 30 au plus, ou n (jusqu\'à 300).')}
 ${H('chercher_place(type, x, y, rayon)', 'La place la plus proche pour ce bâtiment (ou rien). Rayon : 10 par défaut.')}
-${H('places(type, x, y, rayon)', 'Toutes les places (30 au plus), les plus proches d\'abord.')}
 ${H('places_bord(type)', 'Places pour ce bâtiment au bord du territoire, les plus loin du QG d\'abord (pour agrandir le royaume).')}
 ${H('montagnes(x, y, rayon)', 'Points de montagne de votre territoire où un drapeau est possible (pour les géologues), les plus proches d\'abord. Sans position : autour du QG, rayon 25.')}
 ${H('panneaux(x, y, rayon)', 'Panneaux des géologues : liste de <code>{x, y, ressource, quantite}</code> ; ressource : "charbon", "fer", "or", "granite", "eau" ou "rien". Sans position : tous les panneaux de votre territoire.')}
@@ -2633,6 +2813,7 @@ ${H('sans_ouvrier()', 'Vos bâtiments terminés qui n\'ont pas d\'ouvrier : <cod
 ${H('commander_outil(nom, n), outils_commandes()', 'Commande n outils à l\'atelier (ils sont fabriqués en priorité, comme dans la fenêtre Outils du jeu ; n négatif : annule), et les outils commandés en attente.')}
 ${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il y a la mer à moins de 4 cases (une étendue d\'eau d\'au moins 400 cases, un lac est plus petit) ; <code>etendue_eau</code> : <code>{taille, ouverte}</code> de la plus grande étendue d\'eau proche.')}
 ${H('forets(n)', 'Les forêts de votre territoire (au moins n arbres, 4 par défaut, dans un carré de 8 cases) : <code>{x, y, arbres}</code>, les plus grandes d\'abord.')}
+${H('repartition(), repartir(marchandise, bâtiment, valeur)', 'La répartition des marchandises du jeu (<code>{marchandise, batiment, valeur}</code>, valeur de 0 à 10) et la régler : <code>repartir("blé", "moulin", 8)</code>. La nourriture des mines se règle avec "poisson".')}
 ${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}

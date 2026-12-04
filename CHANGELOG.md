@@ -3,6 +3,19 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : répartition des marchandises en temps réel, viande, forestiers loin des fermes
+
+- « Partie automatique » règle en temps réel la répartition des marchandises (comme la fenêtre Répartition du jeu)
+  selon ce qui manque : blé et eau entre moulin, brasserie et cochons ; fer et planches vers l'atelier quand des
+  ouvriers attendent un outil, sinon vers l'armurerie ; charbon entre fonderie et armurerie ; nourriture vers la mine
+  dont le produit manque.
+- Jamais de forestier près d'une ferme (9 cases au moins) ; un forestier trop près d'une ferme est démoli, et les
+  fermes ne se construisent pas près des forestiers.
+- Viande : ferme de cochons dès 2 fermes, puis abattoir (la boucherie) ; d'autres quand les cochons s'entassent ou
+  que la viande manque.
+- Nouvelles fonctions `repartition()` et `repartir(marchandise, bâtiment, valeur)` ; `places(type, x, y, rayon, n)`
+  peut rendre jusqu'à 300 places.
+
 ## 4 décembre 2026 — console : forêts, frontières, entrepôts, monnaie
 
 - « Partie automatique » met des bûcherons dans toutes les forêts du territoire (2 dans les grandes) et démolit
