@@ -1,4 +1,4 @@
-From 56e2588972eb4cd687692e4a81187160769f5daf Mon Sep 17 00:00:00 2001
+From 45116a359904394fc10c13a9e8a868e23af2bf75 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1075 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1222 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1079 insertions(+), 1 deletion(-)
+ 3 files changed, 1226 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..f2093f95
+index 00000000..6dd03584
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1075 @@
+@@ -0,0 +1,1222 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -64,6 +64,7 @@ index 00000000..f2093f95
 +#    include "world/GameWorld.h"
 +#    include "world/GameWorldView.h"
 +#    include "nodeObjs/noFlag.h"
++#    include "nodeObjs/noGranite.h"
 +#    include "nodeObjs/noSign.h"
 +#    include "nodeObjs/noTree.h"
 +#    include "gameTypes/BuildingQuality.h"
@@ -967,6 +968,144 @@ index 00000000..f2093f95
 +           + t + "\",\"o\":\"" + o + "\",\"b\":\"" + b + "\"}";
 +}
 +
++/// Granite piles that were explored: [[x, y, size, owner (-1 nobody)], ...]
++std::string cmdStones(Context& c)
++{
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        if(!c.isVisible(pt))
++            continue;
++        const auto* granite = c.world.getSpecObj<noGranite>(pt);
++        if(!granite)
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(granite->getSize()) + ','
++               + std::to_string(static_cast<int>(c.world.getNode(pt).owner) - 1) + ']';
++    }
++    return out + "]}";
++}
++
++/// What is around a point, to choose where to expand: "survey x y [radius=8]"
++/// unknown: never explored; land: free land nobody owns (or the player's), enemy: owned by another player
++std::string cmdSurvey(Context& c)
++{
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(8);
++    unsigned total = 0, unknown = 0, land = 0, water = 0, mountain = 0, other = 0, trees = 0, stones = 0, enemy = 0;
++    for(const MapPoint pt : c.pointsAround(center, radius))
++    {
++        total++;
++        if(!c.isVisible(pt))
++        {
++            unknown++;
++            continue;
++        }
++        const auto& node = c.world.getNode(pt);
++        if(node.owner != 0 && node.owner != c.player + 1)
++            enemy++;
++        switch(c.world.getDescription().get(node.t1).kind)
++        {
++            case TerrainKind::Land: land++; break;
++            case TerrainKind::Water: water++; break;
++            case TerrainKind::Mountain: mountain++; break;
++            default: other++;
++        }
++        const NodalObjectType type = c.world.getNO(pt)->getType();
++        trees += type == NodalObjectType::Tree;
++        stones += type == NodalObjectType::Granite;
++    }
++    return "{\"ok\":true,\"total\":" + std::to_string(total) + ",\"unknown\":" + std::to_string(unknown)
++           + ",\"land\":" + std::to_string(land) + ",\"water\":" + std::to_string(water)
++           + ",\"mountain\":" + std::to_string(mountain) + ",\"other\":" + std::to_string(other)
++           + ",\"trees\":" + std::to_string(trees) + ",\"stones\":" + std::to_string(stones)
++           + ",\"enemy\":" + std::to_string(enemy) + '}';
++}
++
++/// All flags of the player: [[x, y, wares waiting, roads], ...]
++std::string cmdFlags(Context& c)
++{
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        const noFlag* flag = c.myFlag(pt);
++        if(!flag)
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(flag->getNumWares())
++               + ',' + std::to_string(c.numRoads(*flag)) + ']';
++    }
++    return out + "]}";
++}
++
++/// Shortcut from a flag (or a building's flag): a new road to the flag nearby whose way through the existing roads is
++/// the longest compared to a direct road. Built only if the network is at least ratio% longer than the new road and
++/// gain steps longer. "shortcut x y [radius=8] [gain=4] [ratio=200]"
++std::string cmdShortcut(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const int radius = c.readInt(8);
++    const int minGain = c.readInt(4);
++    const int ratio = c.readInt(200);
++    const MapPoint start = c.flagOf(pt);
++    const noFlag* startFlag = c.myFlag(start);
++    if(!startFlag)
++        return error("no_start_flag");
++    if(!c.isConnectedToWarehouse(*startFlag))
++        return error("not_connected");
++
++    MapPoint best;
++    std::vector<Direction> bestRoute, route;
++    int bestGain = 0;
++    unsigned bestNetwork = 0;
++    unsigned tried = 0;
++    for(const MapPoint target : c.pointsAround(start, radius))
++    {
++        if(target == start)
++            continue;
++        const noFlag* flag = c.myFlag(target);
++        if(!flag)
++            continue;
++        if(++tried > 16)
++            break;
++        // Cost through the roads (unbounded = not connected: not our job here)
++        unsigned network = 0;
++        if(!c.world.getRoadPathFinder().findPath(*startFlag, *flag, false, 1000, nullptr, &network))
++            continue;
++        if(network <= c.world.calcDistance(start, target) + static_cast<unsigned>(minGain))
++            continue; // cannot gain enough
++        if(!findRoad(c.world, c.player, start, target, route) || route.size() < 2)
++            continue;
++        const int gain = static_cast<int>(network) - static_cast<int>(route.size());
++        if(gain < minGain || network * 100 < route.size() * static_cast<unsigned>(ratio))
++            continue;
++        if(gain > bestGain)
++        {
++            bestGain = gain;
++            bestRoute = route;
++            best = target;
++            bestNetwork = network;
++        }
++    }
++    if(bestRoute.empty())
++        return error("no_shortcut");
++    if(!c.client.BuildRoad(start, false, bestRoute))
++        return error("refused");
++    return "{\"ok\":true,\"length\":" + std::to_string(bestRoute.size()) + ",\"before\":" + std::to_string(bestNetwork)
++           + ",\"from\":" + point(start) + ",\"to\":" + point(best)
++           + ",\"via\":" + point(c.world.getNeighbour(start, bestRoute[0])) + '}';
++}
++
 +/// A string as a JSON string literal
 +std::string jsonString(const std::string& str)
 +{
@@ -1066,6 +1205,12 @@ index 00000000..f2093f95
 +        return cmdLook(c);
 +    if(cmd == "dialog")
 +        return cmdDialog(c);
++    if(cmd == "flags")
++        return cmdFlags(c);
++    if(cmd == "stones")
++        return cmdStones(c);
++    if(cmd == "survey")
++        return cmdSurvey(c);
 +
 +    // Actions: refused while the game is paused or the player is defeated (GameClient::addGC)
 +    if(cmd == "build")
@@ -1080,6 +1225,8 @@ index 00000000..f2093f95
 +        return cmdFlagRoads(c);
 +    if(cmd == "destroy")
 +        return cmdDestroy(c);
++    if(cmd == "shortcut")
++        return cmdShortcut(c);
 +    if(cmd == "production")
 +        return cmdProduction(c);
 +    if(cmd == "geologist")

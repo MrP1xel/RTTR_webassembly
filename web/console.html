@@ -257,6 +257,8 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     no_start_flag: 'pas de drapeau à vous au point de départ',
     bad_goal: 'impossible de terminer la route à cet endroit (il faut un drapeau ou la place pour en mettre un)',
     no_path: 'aucun chemin libre trouvé pour la route',
+    no_shortcut: 'pas de raccourci utile à proximité',
+    not_connected: 'ce drapeau n\'est pas relié à un entrepôt',
     same_point: 'le départ et l\'arrivée sont au même endroit',
     not_yours: 'cet objet ne vous appartient pas',
     headquarters: 'le quartier général ne peut pas être détruit',
@@ -529,6 +531,60 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const done = await waitFor(async () => (await at(via)).road);
       if (!done) return refused('relier', {error: 'timeout'});
       log('ok', '✔ relié au réseau : route de ' + r.length + ' cases vers (' + r.to.join(', ') + ')', interp && interp.line);
+      return true;
+    },
+    'sonder|survey|explorer_zone': async args => {
+      const [p, i] = argPoint(args, 0, 'sonder');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 8;
+      const r = await query('survey ' + p.x + ' ' + p.y + ' ' + radius);
+      if (!r.ok) return null;
+      return {total: r.total, inconnu: r.unknown, terre: r.land, eau: r.water, montagne: r.mountain, autre: r.other,
+        arbres: r.trees, pierres: r.stones, ennemi: r.enemy};
+    },
+    'gisements_pierres|carrieres_possibles|stone_deposits': async () => {
+      // Piles of stones close to each other (3 steps or less) make one deposit
+      const r = await query('stones');
+      if (!r.ok) return [];
+      const w = await getWorld();
+      const piles = r.list.map(([x, y, size, owner]) => ({x, y, size, owner}));
+      const seen = new Set(), out = [];
+      piles.forEach((start, i) => {
+        if (seen.has(i)) return;
+        seen.add(i);
+        const group = [start];
+        for (let k = 0; k < group.length; k++)
+          piles.forEach((o, j) => { if (!seen.has(j) && hexDistance(group[k], o, w) <= 3) { seen.add(j); group.push(o); } });
+        // Centre: the pile closest to the average position
+        const mx = group.reduce((a, g) => a + g.x, 0) / group.length, my = group.reduce((a, g) => a + g.y, 0) / group.length;
+        const c = group.reduce((best, g) => Math.hypot(g.x - mx, g.y - my) < Math.hypot(best.x - mx, best.y - my) ? g : best);
+        out.push({x: c.x, y: c.y, tas: group.length, quantite: group.reduce((a, g) => a + g.size, 0),
+          a_moi: group.some(g => g.owner === w.player)});
+      });
+      return out.sort((a, b) => b.quantite - a.quantite);
+    },
+    'liste_drapeaux|tous_les_drapeaux|flags': async () => {
+      const r = await query('flags');
+      return r.ok ? r.list.map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads})) : [];
+    },
+    'bouchons|embouteillages|jams': async args => {
+      const min = typeof args[0] === 'number' ? args[0] : 4;
+      const r = await query('flags');
+      if (!r.ok) return [];
+      return r.list.filter(f => f[2] >= min).sort((a, b) => b[2] - a[2]).map(([x, y, n, roads]) => ({x, y, marchandises: n, routes: roads}));
+    },
+    'raccourci|shortcut': async args => {
+      const [p, i] = argPoint(args, 0, 'raccourci');
+      const num = (v, d) => typeof v === 'number' ? Math.round(v) : d;
+      const radius = num(args[i], 8), gain = num(args[i + 1], 4), ratio = num(args[i + 2], 200);
+      const r = await query('shortcut ' + p.x + ' ' + p.y + ' ' + radius + ' ' + gain + ' ' + ratio);
+      if (!r.ok) {
+        lastError = describeError(r);
+        if (r.error !== 'no_shortcut') log('info', 'raccourci (' + p.x + ', ' + p.y + ') : ' + lastError, interp && interp.line);
+        return false;
+      }
+      const done = await waitFor(async () => (await at(pos(r.via))).road);
+      if (!done) return refused('raccourci', {error: 'timeout'});
+      log('ok', '✔ raccourci de (' + r.from.join(', ') + ') vers (' + r.to.join(', ') + ') : ' + r.length + ' cases au lieu de ' + r.before, interp && interp.line);
       return true;
     },
     'drapeaux_route|drapeaux_routes|baliser|flags_on_roads': async args => {
@@ -1338,15 +1394,27 @@ afficher "Route de", q, "à", p
 route(q, p)
 `,
     'Partie automatique': `# ======================================================================
-#  Partie automatique
-#   1. Bois  : scierie à côté du QG, 2 bûcherons près des arbres, forestier
-#   2. Pain  : 2 fermes là où il y a de la place pour les champs,
-#              moulin, boulangerie (et un puits : le boulanger a besoin d'eau)
-#   3. Ensuite, en boucle toutes les 20 s :
-#      - agrandir le royaume (bâtiments militaires au bord du territoire)
-#      - envoyer des géologues dans les montagnes
-#      - construire une mine du bon type sur CHAQUE gisement découvert
+#  Partie automatique : l'économie d'abord, l'armée ensuite
+#   1. Bois et pierre : scierie à côté du QG, 2 bûcherons près des arbres,
+#      forestier, carrières sur chaque gisement de pierres (1 ou 2 selon
+#      sa taille)
+#   2. Pain : 2 fermes là où il y a de la place pour les champs,
+#      moulin, boulangerie et puits
+#   3. Ensuite, en boucle toutes les 15 s :
+#      - faire grandir l'économie selon les stocks (bûcherons, forestiers,
+#        carrières, scierie, nourriture pour les mines)
+#      - agrandir le royaume SEULEMENT si l'économie suit
+#        (stocks de planches et de pierres, pas trop de chantiers),
+#        ou si on manque de place pour construire
+#      - avant d'agrandir : des éclaireurs vers les zones inconnues, et on
+#        ne s'étend que vers les zones explorées qui valent le coup (terre,
+#        arbres, pierres, montagnes), jamais dans une impasse (eau, bord
+#        de carte, ennemi)
+#      - géologues dans les montagnes, une mine sur chaque gisement découvert
 #      - démolir les carrières qui n'ont plus de pierres
+#      - optimiser le réseau de routes en temps réel : routes de secours
+#        autour des drapeaux encombrés, raccourcis là où le chemin fait un
+#        grand détour, drapeaux sur les routes (plus de porteurs)
 #  Les fenêtres d'information du jeu sont fermées toutes seules
 #  (case « fermer les fenêtres d'info » en haut de la console).
 #  Pour arrêter : bouton ■ Arrêter (ou Échap).
@@ -1354,6 +1422,7 @@ route(q, p)
 # ======================================================================
 q = qg()
 afficher "QG en", q
+manque_place = faux
 
 # ---------------------------------------------------------------- outils
 
@@ -1376,31 +1445,29 @@ fin
 
 # À la place libre la plus proche d'un point
 fonction poser_pres(quoi, centre, rayon)
-  si non disponible(quoi) alors
-    afficher quoi, ": pas encore débloqué"
-    retourner rien
-  fin
-  retourner poser(quoi, chercher_place(quoi, centre, rayon))
+  si non disponible(quoi) alors retourner rien fin
+  p = poser(quoi, chercher_place(quoi, centre, rayon))
+  si p == rien alors manque_place = vrai fin
+  retourner p
 fin
 
-# Là où il y a le plus de "arbres" (ou "pierres", "libre") autour
+# Là où il y a le plus de "arbres" (ou "pierres", "eau", "libre") autour
 fonction poser_riche(quoi, ressource, centre, rayon)
-  si non disponible(quoi) alors
-    afficher quoi, ": pas encore débloqué"
-    retourner rien
-  fin
+  si non disponible(quoi) alors retourner rien fin
   notes = []
   pour chaque l dans places(quoi, centre, rayon) faire
     ajouter(notes, {lieu: l, nb: compter(ressource, l, 4)})
   fin
   pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
+    # sans arbres ni pierres autour, ce n'est pas la peine
+    si e.nb == 0 et ressource != "libre" alors retourner rien fin
     p = poser(quoi, e.lieu)
     si p alors
       afficher quoi, "en", p, "(", e.nb, ressource, "autour )"
       retourner p
     fin
   fin
-  afficher "Pas de place pour", quoi
+  manque_place = vrai
   retourner rien
 fin
 
@@ -1414,8 +1481,45 @@ fonction relier_tout()
   fin
 fin
 
-# ---------------------------------------------------------------- 1. bois
-afficher "=== 1. Bois ==="
+MILITAIRES = ["baraque", "poste de garde", "tour de guet", "forteresse"]
+
+# Chantiers en cours, militaires ou non
+fonction compter_chantiers(militaire)
+  n = 0
+  pour chaque b dans batiments() faire
+    si b.chantier et contient(MILITAIRES, b.type) == militaire alors n = n + 1 fin
+  fin
+  retourner n
+fin
+
+# Carrières : sur chaque gisement de pierres découvert, 1 carrière,
+# ou 2 si le gisement est gros. Au plus "maxi" nouvelles par appel.
+fonction carrieres(maxi)
+  faites = 0
+  si non disponible("carrière") alors retourner 0 fin
+  pour chaque g dans gisements_pierres() faire
+    voulu = 1
+    si g.quantite >= 20 alors voulu = 2 fin
+    deja = 0
+    pour chaque c dans batiments("carrière") faire
+      si distance(c, g) <= 8 alors deja = deja + 1 fin
+    fin
+    si deja < voulu et faites < maxi alors
+      endroits = places("carrière", g, 5)
+      si longueur(endroits) > 0 alors
+        p = poser("carrière", endroits[1])
+        si p alors
+          afficher "Carrière en", p, ": gisement de", g.tas, "tas (", g.quantite, "pierres ),", deja + 1, "sur", voulu
+          faites = faites + 1
+        fin
+      fin
+    fin
+  fin
+  retourner faites
+fin
+
+# ---------------------------------------------------------------- 1. bois et pierre
+afficher "=== 1. Bois et pierre ==="
 si total("scierie") == 0 alors poser_pres("scierie", q, 8) fin
 
 bucherons = batiments("bûcheron")
@@ -1431,6 +1535,8 @@ si total("forestier") == 0 alors
   poser_pres("forestier", centre, 8)
 fin
 
+carrieres(2)
+
 # ---------------------------------------------------------------- 2. pain
 afficher "=== 2. Pain ==="
 fermes = batiments("ferme")
@@ -1445,21 +1551,94 @@ centre_pain = q
 si longueur(fermes) > 0 alors centre_pain = pos(fermes[1]) fin
 si total("moulin") == 0 alors poser_pres("moulin", centre_pain, 10) fin
 si total("boulangerie") == 0 alors poser_pres("boulangerie", centre_pain, 10) fin
-si total("puits") == 0 et disponible("puits") alors poser_pres("puits", centre_pain, 10) fin
+si total("puits") == 0 alors poser_pres("puits", centre_pain, 10) fin
 
-# ---------------------------------------------------------------- 3. agrandir
-MILITAIRES = ["baraque", "poste de garde", "tour de guet", "forteresse"]
-
-fonction chantiers_militaires()
-  n = 0
-  pour chaque b dans batiments() faire
-    si b.chantier et contient(MILITAIRES, b.type) alors n = n + 1 fin
+# ---------------------------------------------------------------- 3. économie
+# Fait grandir l'économie selon ce qui manque dans les entrepôts.
+# Un seul nouveau bâtiment par tour, et pas plus de 3 chantiers à la fois.
+fonction economie()
+  si compter_chantiers(faux) >= 3 alors retourner rien fin
+  planches = stock("planches")
+  bois = stock("bois")
+  pierres = stock("pierres")
+  si total("bûcheron") < 4 et bois < 10 et planches < 30 alors
+    retourner poser_riche("bûcheron", "arbres", q, 20)
   fin
-  retourner n
+  si total("forestier") * 2 < total("bûcheron") alors
+    liste_b = batiments("bûcheron")
+    retourner poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
+  fin
+  si pierres < 30 et carrieres(1) > 0 alors retourner vrai fin
+  si total("scierie") < 2 et bois > 20 alors
+    retourner poser_pres("scierie", q, 10)
+  fin
+  # les mineurs mangent du pain, du poisson ou de la viande
+  nb_mines = total("mine de charbon") + total("mine de fer") + total("mine d'or") + total("mine de granite")
+  si nb_mines > 0 et total("pêcherie") == 0 alors
+    retourner poser_riche("pêcherie", "eau", q, 20)
+  fin
+  si nb_mines > 2 et total("ferme") < 4 alors
+    retourner poser_riche("ferme", "libre", q, 25)
+  fin
+  retourner rien
 fin
 
-# Un bâtiment militaire au bord du territoire, loin des autres chantiers militaires
-# (pour s'étendre dans toutes les directions)
+# Combien de bâtiments militaires peut-on construire en même temps ?
+fonction chantiers_militaires_permis()
+  planches = stock("planches")
+  pierres = stock("pierres")
+  base = nombre("scierie") >= 1 et nombre("bûcheron") >= 2 et compter_chantiers(faux) <= 2
+  si base et planches >= 40 et pierres >= 25 alors retourner 2 fin
+  si base et planches >= 15 et pierres >= 10 alors retourner 1 fin
+  # plus de place pour l'économie : il faut s'agrandir quand même
+  si manque_place et planches >= 8 et pierres >= 5 alors retourner 1 fin
+  retourner 0
+fin
+
+# ---------------------------------------------------------------- 3. éclaireurs
+eclaires = []
+
+# Un drapeau à nous près de p (un existant, ou un nouveau relié aux routes)
+fonction drapeau_proche(p)
+  meilleur = rien
+  pour chaque d dans liste_drapeaux() faire
+    si distance(d, p) <= 4 et (meilleur == rien ou distance(d, p) < distance(meilleur, p)) alors meilleur = d fin
+  fin
+  si meilleur != rien alors retourner pos(meilleur) fin
+  si drapeau(p) et relier(p, 20) alors retourner p fin
+  retourner rien
+fin
+
+# Envoie un éclaireur vers p, sauf si on l'a déjà fait près d'ici il y a peu
+fonction eclairer(p)
+  pour chaque e dans eclaires faire
+    si distance(e.lieu, p) < 8 et tour - e.tour < 8 alors retourner faux fin
+  fin
+  d = drapeau_proche(p)
+  si d == rien alors retourner faux fin
+  ajouter(eclaires, {lieu: p, tour: tour})
+  si eclaireur(d) alors
+    afficher "Éclaireur envoyé vers", p, "(zone encore inconnue)"
+    retourner vrai
+  fin
+  retourner faux
+fin
+
+# Note d'une zone pour s'y étendre : de la terre, du bois, des pierres, des
+# montagnes ; pas d'eau, de bord de carte ni d'ennemi. rien = pas encore explorée
+fonction note_zone(p)
+  z = sonder(p, 8)
+  si z == rien alors retourner -1000 fin
+  si z.inconnu * 4 > z.total alors retourner rien fin
+  utile = z.terre + z.montagne
+  # impasse : trop peu de terre utilisable de ce côté
+  si utile * 2 < z.total alors retourner -1000 fin
+  retourner utile + 2 * z.arbres + 3 * z.pierres + z.montagne - 3 * z.ennemi
+fin
+
+# Un bâtiment militaire au bord du territoire, vers la meilleure zone déjà
+# explorée, loin des autres chantiers militaires ; éclaireurs vers les zones
+# inconnues (2 au plus par tour)
 fonction agrandir()
   genre = rien
   pour chaque m dans ["baraque", "poste de garde", "tour de guet"] faire
@@ -1470,23 +1649,39 @@ fonction agrandir()
   pour chaque b dans batiments() faire
     si b.chantier et contient(MILITAIRES, b.type) alors ajouter(en_cours, b) fin
   fin
+  meilleur = rien
+  meilleure_note = 0
+  envoyes = 0
+  vus = 0
   pour chaque p dans places_bord(genre) faire
     assez_loin = vrai
     pour chaque s dans en_cours faire
       si distance(p, s) < 8 alors assez_loin = faux fin
     fin
-    si assez_loin alors
-      r = poser(genre, p)
-      si r alors
-        afficher "Agrandissement :", genre, "en", r, "à", distance(r, q), "cases du QG"
-        retourner r
+    si assez_loin et vus < 12 alors
+      vus = vus + 1
+      note = note_zone(p)
+      si note == rien alors
+        si envoyes < 2 et eclairer(p) alors envoyes = envoyes + 1 fin
+      sinon si note > meilleure_note alors
+        meilleur = p
+        meilleure_note = note
       fin
     fin
   fin
-  retourner rien
+  si meilleur == rien alors
+    afficher "Agrandissement : on attend que les éclaireurs découvrent les environs"
+    retourner rien
+  fin
+  r = poser(genre, meilleur)
+  si r alors
+    afficher "Agrandissement :", genre, "en", r, "à", distance(r, q), "cases du QG (zone notée", meilleure_note, ")"
+    manque_place = faux
+  fin
+  retourner r
 fin
 
-# ---------------------------------------------------------------- 3. montagnes
+# ---------------------------------------------------------------- 3. montagnes et mines
 prospectes = []
 
 # Un drapeau dans une montagne pas encore explorée, relié, et un géologue dessus
@@ -1538,7 +1733,6 @@ fonction construire_mines()
   retourner faites
 fin
 
-# ---------------------------------------------------------------- 3. carrières
 # Démolit les carrières qui n'ont plus de pierres à portée
 fonction nettoyer_carrieres()
   pour chaque c dans carrieres_vides() faire
@@ -1546,18 +1740,51 @@ fonction nettoyer_carrieres()
   fin
 fin
 
+# ---------------------------------------------------------------- 3. réseau de routes
+prochain = 1
+
+fonction optimiser_reseau()
+  # Drapeaux encombrés : une route de secours vers un drapeau voisin,
+  # même pas beaucoup plus courte, pour que les marchandises se partagent
+  bouches = bouchons(5)
+  n = 0
+  pour chaque d dans bouches faire
+    si n < 3 et raccourci(d, 6, 2, 130) alors n = n + 1 fin
+  fin
+  si n > 0 alors
+    afficher "Bouchons :", longueur(bouches), "drapeau(x) encombré(s),", n, "route(s) de secours"
+  fin
+  # Raccourcis : quelques bâtiments à chaque tour, à tour de rôle ;
+  # une route directe si le chemin actuel fait au moins le double
+  tous = batiments()
+  si longueur(tous) > 0 alors
+    repeter 5 fois
+      si prochain > longueur(tous) alors prochain = 1 fin
+      b = tous[prochain]
+      prochain = prochain + 1
+      si non b.chantier alors raccourci(b, 8, 4, 200) fin
+    fin
+  fin
+fin
+
 # ---------------------------------------------------------------- boucle
-afficher "=== 3. Agrandir, miner, démolir les carrières vides (■ Arrêter pour finir) ==="
+afficher "=== 3. Économie, agrandissement, mines et routes (■ Arrêter pour finir) ==="
 tour = 0
 tant que vrai faire
   tour = tour + 1
   fermer_fenetre()
-  si chantiers_militaires() < 3 alors agrandir() fin
+  economie()
+  si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
   si tour % 3 == 1 alors prospecter() fin
   construire_mines()
   nettoyer_carrieres()
+  optimiser_reseau()
+  si tour % 4 == 0 alors drapeaux_route() fin
   si tour % 5 == 0 alors relier_tout() fin
-  attendre(20)
+  si tour % 10 == 0 alors
+    afficher "Tour", tour, ": planches", stock("planches"), "pierres", stock("pierres"), "bâtiments", longueur(batiments())
+  fin
+  attendre(15)
 fin
 `,
     'Chemin de drapeaux': `# Une ligne de drapeaux vers l'est, tous les 2 pas, reliés entre eux
@@ -2002,6 +2229,10 @@ ${H('places(type, x, y, rayon)', 'Toutes les places (30 au plus), les plus proch
 ${H('places_bord(type)', 'Places pour ce bâtiment au bord du territoire, les plus loin du QG d\'abord (pour agrandir le royaume).')}
 ${H('montagnes(x, y, rayon)', 'Points de montagne de votre territoire où un drapeau est possible (pour les géologues), les plus proches d\'abord. Sans position : autour du QG, rayon 25.')}
 ${H('panneaux(x, y, rayon)', 'Panneaux des géologues : liste de <code>{x, y, ressource, quantite}</code> ; ressource : "charbon", "fer", "or", "granite", "eau" ou "rien". Sans position : tous les panneaux de votre territoire.')}
+${H('sonder(x, y, rayon)', 'Ce qu\'il y a autour d\'un point (rayon 8), pour choisir où s\'agrandir : <code>{total, inconnu, terre, eau, montagne, autre, arbres, pierres, ennemi}</code> (nombre de cases ; <code>inconnu</code> : jamais explorées).')}
+${H('gisements_pierres()', 'Les gisements de pierres découverts (tas à 3 cases ou moins les uns des autres) : <code>{x, y, tas, quantite, a_moi}</code>, les plus gros d\'abord.')}
+${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
+${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}
 ${H('fenetre(), fermer_fenetre()', 'La fenêtre d\'information ouverte dans le jeu (<code>{type, titre, texte}</code> ou <code>rien</code>), et la fermer comme avec son bouton. La case « fermer les fenêtres d\'info » en haut le fait toute seule.')}
 ${H('compter(quoi, x, y, rayon)', '"arbres", "pierres", "eau", "montagne" ou "libre" autour d\'un point (rayon 6).')}

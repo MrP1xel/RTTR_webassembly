@@ -3,6 +3,20 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : l'économie d'abord, éclaireurs, carrières et routes optimisées
+
+- « Partie automatique » ne s'agrandit plus à tout prix : l'économie d'abord (bûcherons, forestiers, carrières,
+  scierie, pêcherie pour les mineurs selon les stocks), puis des bâtiments militaires seulement quand les stocks de
+  planches et de pierres le permettent, ou quand la place manque.
+- Avant de s'agrandir, le programme envoie des **éclaireurs** vers les zones encore inconnues et ne s'étend que vers
+  les zones explorées qui valent le coup (terre, arbres, pierres, montagnes), jamais vers une impasse (eau, bord de
+  carte, ennemi).
+- **Carrières** sur chaque gisement de pierres découvert : une, ou deux si le gisement est gros.
+- **Réseau de routes optimisé en temps réel** : routes de secours autour des drapeaux encombrés, raccourcis là où les
+  marchandises font un grand détour, drapeaux sur toutes les routes.
+- Nouvelles fonctions : `sonder(x, y, rayon)`, `gisements_pierres()`, `liste_drapeaux()`, `bouchons(n)`,
+  `raccourci(x, y, rayon, gain, ratio)`.
+
 ## 4 décembre 2026 — console : fenêtres d'information, toutes les mines, carrières vides
 
 - Case **« fermer les fenêtres d'info »** (cochée par défaut) : les messages de mission des campagnes (qui mettent le
