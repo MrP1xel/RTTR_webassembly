@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : éclaireur avant chaque agrandissement, toutes les mines et carrières
+
+- « Partie automatique » envoie un éclaireur vers l'endroit visé avant **chaque** agrandissement, et construit le
+  bâtiment militaire 30 s plus tard, une fois la zone explorée (s'il n'y a ni éclaireur ni arc, il le dit et
+  s'agrandit sans exploration).
+- Mines : une mine sur chaque panneau de gisement où la place le permet (plus seulement une par type dans un rayon
+  de 4 cases), et deux géologues par tour vers les montagnes pas encore explorées.
+- Carrières : sur tous les gisements de pierres découverts, à chaque tour, sans être bloquées par les autres
+  chantiers en cours.
+
 ## 4 décembre 2026 — console : l'économie d'abord, éclaireurs, carrières et routes optimisées
 
 - « Partie automatique » ne s'agrandit plus à tout prix : l'économie d'abord (bûcherons, forestiers, carrières,

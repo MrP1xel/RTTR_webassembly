@@ -1396,8 +1396,8 @@ route(q, p)
     'Partie automatique': `# ======================================================================
 #  Partie automatique : l'économie d'abord, l'armée ensuite
 #   1. Bois et pierre : scierie à côté du QG, 2 bûcherons près des arbres,
-#      forestier, carrières sur chaque gisement de pierres (1 ou 2 selon
-#      sa taille)
+#      forestier, carrières sur TOUS les gisements de pierres découverts
+#      (1 ou 2 selon leur taille), à chaque tour
 #   2. Pain : 2 fermes là où il y a de la place pour les champs,
 #      moulin, boulangerie et puits
 #   3. Ensuite, en boucle toutes les 15 s :
@@ -1406,11 +1406,12 @@ route(q, p)
 #      - agrandir le royaume SEULEMENT si l'économie suit
 #        (stocks de planches et de pierres, pas trop de chantiers),
 #        ou si on manque de place pour construire
-#      - avant d'agrandir : des éclaireurs vers les zones inconnues, et on
-#        ne s'étend que vers les zones explorées qui valent le coup (terre,
-#        arbres, pierres, montagnes), jamais dans une impasse (eau, bord
-#        de carte, ennemi)
-#      - géologues dans les montagnes, une mine sur chaque gisement découvert
+#      - avant CHAQUE agrandissement : un éclaireur part vers l'endroit
+#        visé, on attend qu'il ait exploré, puis on construit vers la zone
+#        qui vaut le plus le coup (terre, arbres, pierres, montagnes),
+#        jamais dans une impasse (eau, bord de carte, ennemi)
+#      - géologues dans toutes les montagnes, une mine sur chaque
+#        gisement découvert, autant que la place le permet
 #      - démolir les carrières qui n'ont plus de pierres
 #      - optimiser le réseau de routes en temps réel : routes de secours
 #        autour des drapeaux encombrés, raccourcis là où le chemin fait un
@@ -1494,6 +1495,8 @@ fin
 
 # Carrières : sur chaque gisement de pierres découvert, 1 carrière,
 # ou 2 si le gisement est gros. Au plus "maxi" nouvelles par appel.
+# Le tailleur de pierre va chercher les pierres jusqu'à 8 cases : la
+# carrière peut être un peu à l'écart du gisement.
 fonction carrieres(maxi)
   faites = 0
   si non disponible("carrière") alors retourner 0 fin
@@ -1502,10 +1505,10 @@ fonction carrieres(maxi)
     si g.quantite >= 20 alors voulu = 2 fin
     deja = 0
     pour chaque c dans batiments("carrière") faire
-      si distance(c, g) <= 8 alors deja = deja + 1 fin
+      si distance(c, g) <= 7 alors deja = deja + 1 fin
     fin
     si deja < voulu et faites < maxi alors
-      endroits = places("carrière", g, 5)
+      endroits = places("carrière", g, 6)
       si longueur(endroits) > 0 alors
         p = poser("carrière", endroits[1])
         si p alors
@@ -1535,7 +1538,7 @@ si total("forestier") == 0 alors
   poser_pres("forestier", centre, 8)
 fin
 
-carrieres(2)
+carrieres(3)
 
 # ---------------------------------------------------------------- 2. pain
 afficher "=== 2. Pain ==="
@@ -1568,7 +1571,6 @@ fonction economie()
     liste_b = batiments("bûcheron")
     retourner poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
   fin
-  si pierres < 30 et carrieres(1) > 0 alors retourner vrai fin
   si total("scierie") < 2 et bois > 20 alors
     retourner poser_pres("scierie", q, 10)
   fin
@@ -1597,6 +1599,7 @@ fin
 
 # ---------------------------------------------------------------- 3. éclaireurs
 eclaires = []
+sans_eclaireur_dit = faux
 
 # Un drapeau à nous près de p (un existant, ou un nouveau relié aux routes)
 fonction drapeau_proche(p)
@@ -1609,36 +1612,46 @@ fonction drapeau_proche(p)
   retourner rien
 fin
 
-# Envoie un éclaireur vers p, sauf si on l'a déjà fait près d'ici il y a peu
-fonction eclairer(p)
+# Depuis combien de tours un éclaireur est parti près de p (rien = jamais)
+fonction eclaire_depuis(p)
   pour chaque e dans eclaires faire
-    si distance(e.lieu, p) < 8 et tour - e.tour < 8 alors retourner faux fin
+    si distance(e.lieu, p) < 8 alors retourner tour - e.tour fin
   fin
+  retourner rien
+fin
+
+# Un éclaireur peut partir s'il y en a un, ou un arc pour en équiper un
+fonction eclaireur_possible()
+  retourner habitants("éclaireur") + stock("arc") > 0
+fin
+
+# Envoie un éclaireur vers p
+fonction eclairer(p)
   d = drapeau_proche(p)
   si d == rien alors retourner faux fin
-  ajouter(eclaires, {lieu: p, tour: tour})
   si eclaireur(d) alors
-    afficher "Éclaireur envoyé vers", p, "(zone encore inconnue)"
+    ajouter(eclaires, {lieu: p, tour: tour})
+    afficher "Éclaireur envoyé vers", p, "avant d'agrandir"
     retourner vrai
   fin
   retourner faux
 fin
 
 # Note d'une zone pour s'y étendre : de la terre, du bois, des pierres, des
-# montagnes ; pas d'eau, de bord de carte ni d'ennemi. rien = pas encore explorée
+# montagnes (pour les mines) ; pas d'eau, de bord de carte ni d'ennemi
 fonction note_zone(p)
-  z = sonder(p, 8)
+  z = sonder(p, 10)
   si z == rien alors retourner -1000 fin
-  si z.inconnu * 4 > z.total alors retourner rien fin
+  connu = z.total - z.inconnu
   utile = z.terre + z.montagne
-  # impasse : trop peu de terre utilisable de ce côté
-  si utile * 2 < z.total alors retourner -1000 fin
-  retourner utile + 2 * z.arbres + 3 * z.pierres + z.montagne - 3 * z.ennemi
+  # impasse : trop peu de terre utilisable dans ce qu'on connaît de la zone
+  si connu > 20 et utile * 2 < connu alors retourner -1000 fin
+  retourner utile + 2 * z.arbres + 3 * z.pierres + 2 * z.montagne - 3 * z.ennemi
 fin
 
-# Un bâtiment militaire au bord du territoire, vers la meilleure zone déjà
-# explorée, loin des autres chantiers militaires ; éclaireurs vers les zones
-# inconnues (2 au plus par tour)
+# Agrandir : on vise les endroits du bord qui ont la meilleure note.
+# Un éclaireur part d'abord vers l'endroit visé ; on construit le bâtiment
+# militaire 2 tours plus tard (30 s), quand la zone est explorée.
 fonction agrandir()
   genre = rien
   pour chaque m dans ["baraque", "poste de garde", "tour de guet"] faire
@@ -1649,36 +1662,42 @@ fonction agrandir()
   pour chaque b dans batiments() faire
     si b.chantier et contient(MILITAIRES, b.type) alors ajouter(en_cours, b) fin
   fin
-  meilleur = rien
-  meilleure_note = 0
-  envoyes = 0
-  vus = 0
+  candidats = []
   pour chaque p dans places_bord(genre) faire
     assez_loin = vrai
     pour chaque s dans en_cours faire
       si distance(p, s) < 8 alors assez_loin = faux fin
     fin
-    si assez_loin et vus < 12 alors
-      vus = vus + 1
+    si assez_loin et longueur(candidats) < 12 alors
       note = note_zone(p)
-      si note == rien alors
-        si envoyes < 2 et eclairer(p) alors envoyes = envoyes + 1 fin
-      sinon si note > meilleure_note alors
-        meilleur = p
-        meilleure_note = note
+      si note > 0 alors ajouter(candidats, {lieu: p, note: note}) fin
+    fin
+  fin
+  si longueur(candidats) == 0 alors retourner rien fin
+  candidats = trier(candidats, fonction(c) retourner -c.note fin)
+  peut_eclairer = eclaireur_possible()
+  si non peut_eclairer et non sans_eclaireur_dit alors
+    afficher "Pas d'éclaireur ni d'arc dans les entrepôts : on s'agrandit sans exploration"
+    sans_eclaireur_dit = vrai
+  fin
+  # le meilleur endroit déjà exploré par un éclaireur (ou sans éclaireur possible)
+  pour chaque c dans candidats faire
+    depuis = eclaire_depuis(c.lieu)
+    si non peut_eclairer ou (depuis != rien et depuis >= 2) alors
+      r = poser(genre, c.lieu)
+      si r alors
+        afficher "Agrandissement :", genre, "en", r, "à", distance(r, q), "cases du QG (zone notée", c.note, ")"
+        manque_place = faux
+        retourner r
       fin
     fin
   fin
-  si meilleur == rien alors
-    afficher "Agrandissement : on attend que les éclaireurs découvrent les environs"
-    retourner rien
+  # sinon : éclaireurs vers les 2 meilleurs endroits pas encore explorés
+  envoyes = 0
+  pour chaque c dans candidats faire
+    si envoyes < 2 et eclaire_depuis(c.lieu) == rien et eclairer(c.lieu) alors envoyes = envoyes + 1 fin
   fin
-  r = poser(genre, meilleur)
-  si r alors
-    afficher "Agrandissement :", genre, "en", r, "à", distance(r, q), "cases du QG (zone notée", meilleure_note, ")"
-    manque_place = faux
-  fin
-  retourner r
+  retourner rien
 fin
 
 # ---------------------------------------------------------------- 3. montagnes et mines
@@ -1686,10 +1705,10 @@ prospectes = []
 
 # Un drapeau dans une montagne pas encore explorée, relié, et un géologue dessus
 fonction prospecter()
-  pour chaque m dans montagnes(q, 35) faire
+  pour chaque m dans montagnes(q, 40) faire
     deja = faux
     pour chaque d dans prospectes faire
-      si distance(m, d) < 7 alors deja = vrai fin
+      si distance(m, d) < 6 alors deja = vrai fin
     fin
     si non deja alors
       ajouter(prospectes, m)
@@ -1707,7 +1726,8 @@ fin
 MINES = {"charbon": "mine de charbon", "fer": "mine de fer", "or": "mine d'or", "granite": "mine de granite"}
 
 # Une mine du bon type sur chaque gisement découvert par les géologues
-# (tous les panneaux du territoire), sauf s'il y en a déjà une juste à côté
+# (tous les panneaux du territoire), autant que la place le permet :
+# seulement pas deux mines du même type collées l'une à l'autre
 fonction construire_mines()
   faites = 0
   signes = trier(panneaux(), fonction(s) retourner -s.quantite fin)
@@ -1716,7 +1736,7 @@ fonction construire_mines()
     si genre != rien et s.quantite > 0 et disponible(genre) alors
       deja = faux
       pour chaque b dans batiments(genre) faire
-        si distance(b, s) < 4 alors deja = vrai fin
+        si distance(b, s) < 2 alors deja = vrai fin
       fin
       si non deja alors
         endroits = places(genre, s, 2)
@@ -1775,8 +1795,9 @@ tant que vrai faire
   fermer_fenetre()
   economie()
   si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
-  si tour % 3 == 1 alors prospecter() fin
+  si prospecter() alors prospecter() fin
   construire_mines()
+  carrieres(2)
   nettoyer_carrieres()
   optimiser_reseau()
   si tour % 4 == 0 alors drapeaux_route() fin
