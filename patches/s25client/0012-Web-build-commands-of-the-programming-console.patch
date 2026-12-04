@@ -1,4 +1,4 @@
-From 7655911191b7943747b505eef395869612aca32c Mon Sep 17 00:00:00 2001
+From 0647e8a50bc5bd11a2b338eaf3cde1af44ca4993 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,8 +9,8 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt |   3 +-
- libs/s25main/WebConsole.cpp   | 878 ++++++++++++++++++++++++++++++++++
- 2 files changed, 880 insertions(+), 1 deletion(-)
+ libs/s25main/WebConsole.cpp   | 990 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 992 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -29,10 +29,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..d8d62539
+index 00000000..b916c7ae
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,878 @@
+@@ -0,0 +1,990 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -58,6 +58,7 @@ index 00000000..d8d62539
 +#    include "world/GameWorld.h"
 +#    include "world/GameWorldView.h"
 +#    include "nodeObjs/noFlag.h"
++#    include "nodeObjs/noSign.h"
 +#    include "nodeObjs/noTree.h"
 +#    include "gameTypes/BuildingQuality.h"
 +#    include "gameTypes/JobTypes.h"
@@ -124,6 +125,21 @@ index 00000000..d8d62539
 +        case NodalObjectType::Ship: return "ship";
 +        case NodalObjectType::CharburnerPile: return "pile";
 +        case NodalObjectType::Grapefield: return "grapefield";
++    }
++    return "nothing";
++}
++
++const char* resourceKey(ResourceType type)
++{
++    switch(type)
++    {
++        case ResourceType::Nothing: return "nothing";
++        case ResourceType::Iron: return "iron";
++        case ResourceType::Gold: return "gold";
++        case ResourceType::Coal: return "coal";
++        case ResourceType::Granite: return "granite";
++        case ResourceType::Water: return "water";
++        case ResourceType::Fish: return "fish";
 +    }
 +    return "nothing";
 +}
@@ -412,6 +428,11 @@ index 00000000..d8d62539
 +                   + (usual->hasWorker() ? "true" : "false")
 +                   + ",\"stopped\":" + (usual->isProductionDisabled() ? "true" : "false");
 +        }
++    } else if(const auto* sign = dynamic_cast<const noSign*>(obj))
++    {
++        out += ",\"sign\":\"";
++        out += resourceKey(sign->getResource().getType());
++        out += "\",\"amount\":" + std::to_string(sign->getResource().getAmount());
 +    } else if(type == NodalObjectType::Flag)
 +    {
 +        const auto* flag = static_cast<const noFlag*>(obj);
@@ -629,6 +650,34 @@ index 00000000..d8d62539
 +    return out + "]}";
 +}
 +
++/// Places for a building at the edge of the territory: the farthest from the headquarters first (at most 30)
++std::string cmdFrontier(Context& c)
++{
++    std::string name;
++    c.args >> name;
++    BuildingType type;
++    if(!parseBuilding(name, type))
++        return error("unknown_building");
++    const MapPoint hq = c.world.getPlayer(c.player).getHQPos();
++    if(!hq.isValid())
++        return error("no_hq");
++    std::vector<std::pair<unsigned, MapPoint>> found;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        if(c.isMine(pt) && c.canBuild(pt, type))
++            found.emplace_back(c.world.calcDistance(hq, pt), pt);
++    }
++    std::sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
++    std::string out = "{\"ok\":true,\"places\":[";
++    for(unsigned i = 0; i < found.size() && i < 30; ++i)
++    {
++        if(i)
++            out += ',';
++        out += point(found[i].second);
++    }
++    return out + "]}";
++}
++
 +/// Trees, stones... around a point (in the explored area)
 +std::string cmdCount(Context& c)
 +{
@@ -659,6 +708,63 @@ index 00000000..d8d62539
 +            return error("unknown");
 +    }
 +    return "{\"ok\":true,\"count\":" + std::to_string(n) + '}';
++}
++
++/// Signs of geologists around a point (explored area): [[x, y, resource, amount]]
++std::string cmdSigns(Context& c)
++{
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(10);
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    for(const MapPoint pt : c.pointsAround(center, radius))
++    {
++        if(!c.isVisible(pt))
++            continue;
++        const auto* sign = c.world.getSpecObj<noSign>(pt);
++        if(!sign)
++            continue;
++        if(!first)
++            out += ',';
++        first = false;
++        out += point(pt).substr(0, point(pt).size() - 1) + ",\"" + resourceKey(sign->getResource().getType()) + "\","
++               + std::to_string(sign->getResource().getAmount()) + ']';
++    }
++    return out + "]}";
++}
++
++/// Mountain nodes of the player's territory around a point, where a flag can be placed (for geologists),
++/// nearest first: [[x, y]] (at most 40)
++std::string cmdMountains(Context& c)
++{
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(20);
++    std::string out = "{\"ok\":true,\"list\":[";
++    unsigned n = 0;
++    for(const MapPoint pt : c.pointsAround(center, radius))
++    {
++        if(!c.isMine(pt))
++            continue;
++        // A node is in the mountains when most terrain triangles around it are mountains
++        unsigned mountain = 0;
++        for(const auto t : c.world.getTerrainsAround(pt))
++            mountain += c.world.getDescription().get(t).kind == TerrainKind::Mountain;
++        if(mountain < 4)
++            continue;
++        const BuildingQuality bq = c.world.getBQ(pt, c.player);
++        if(bq == BuildingQuality::Nothing && !c.myFlag(pt))
++            continue;
++        if(n++)
++            out += ',';
++        out += point(pt);
++        if(n >= 40)
++            break;
++    }
++    return out + "]}";
 +}
 +
 +/// Buildings and construction sites of the player: [[name, x, y, site]]
@@ -860,6 +966,12 @@ index 00000000..d8d62539
 +        return cmdCount(c);
 +    if(cmd == "buildings")
 +        return cmdBuildings(c);
++    if(cmd == "frontier")
++        return cmdFrontier(c);
++    if(cmd == "signs")
++        return cmdSigns(c);
++    if(cmd == "mountains")
++        return cmdMountains(c);
 +    if(cmd == "stock")
 +        return cmdStock(c);
 +    if(cmd == "map")

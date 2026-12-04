@@ -300,6 +300,8 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `qg()`, `curseur()` | Position du quartier général, point sous la souris dans le jeu |
 | `info(x, y)`, `qualite(x, y)`, `peut_construire(type, x, y)` | Ce qu'il y a en un point, la place disponible |
 | `chercher_place(type, x, y, rayon)`, `places(…)` | La place libre la plus proche pour un bâtiment, ou toutes |
+| `places_bord(type)` | Places au bord du territoire, les plus loin du QG d'abord (pour agrandir le royaume) |
+| `montagnes(x, y, rayon)`, `panneaux(x, y, rayon)` | Coins de montagne où poser un drapeau pour un géologue ; panneaux posés par les géologues (`ressource` : charbon, fer, or, granite, eau ; `quantite`) |
 | `compter("arbres", x, y, rayon)` | Arbres, pierres, eau, montagne ou places libres autour d'un point |
 | `batiments(type)`, `nombre(type)`, `chantiers(type)` | Vos bâtiments |
 | `stock("planches")`, `habitants("soldats")` | Marchandises et habitants des entrepôts |

@@ -234,6 +234,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     object: 'obstacle', building: 'bâtiment', flag: 'drapeau', site: 'chantier', figure: 'personnage',
     extension: 'bâtiment', fire: 'feu', fighting: 'combat', animal: 'animal', burned: 'ruine', ship: 'bateau',
     pile: 'meule', grapefield: 'vigne', unknown: 'inconnu'};
+  const RESOURCE = {nothing: 'rien', iron: 'fer', gold: 'or', coal: 'charbon', granite: 'granite', water: 'eau', fish: 'poisson'};
   const TERRAIN = {land: 'terre', water: 'eau', lava: 'lave', snow: 'neige', mountain: 'montagne'};
   const COUNT_WHAT = {arbre: 'tree', arbres: 'tree', bois: 'tree', tree: 'tree', trees: 'tree', pierre: 'granite',
     pierres: 'granite', rocher: 'granite', rochers: 'granite', granite: 'granite', stone: 'granite', stones: 'granite',
@@ -442,6 +443,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
         o.drapeau = pos(r.flag);
         if (r.productivity !== undefined) { o.productivite = r.productivity; o.ouvrier = r.worker; o.arrete = r.stopped; }
       }
+      if (r.sign) { o.panneau = RESOURCE[r.sign] || r.sign; o.quantite = r.amount; }
       if (r.obj === 'flag') { o.joueur = r.player; o.routes = r.roads; if (r.connected !== undefined) o.relie = r.connected; }
       return o;
     },
@@ -552,6 +554,24 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       if (!await checkAvailable(type, 'places')) return [];
       const r = await query('find ' + type + ' ' + p.x + ' ' + p.y + ' ' + radius);
       return r.ok ? r.places.map(pos) : [];
+    },
+    'places_bord|frontiere|border_places': async ([name]) => {
+      const type = argBuilding(name, 'places_bord');
+      if (!await checkAvailable(type, 'places_bord')) return [];
+      const r = await query('frontier ' + type);
+      return r.ok ? r.places.map(pos) : [];
+    },
+    'montagnes|mountains': async args => {
+      const [p, i] = args.length ? argPoint(args, 0, 'montagnes') : [pos((await getWorld()).hq), 0];
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 25;
+      const r = await query('mountains ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? r.list.map(pos) : [];
+    },
+    'panneaux|signs': async args => {
+      const [p, i] = argPoint(args, 0, 'panneaux');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 10;
+      const r = await query('signs ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? r.list.map(([x, y, res, n]) => ({x, y, ressource: RESOURCE[res] || res, quantite: n})) : [];
     },
     'disponible|available|debloque': async ([name]) => isAvailable(argBuilding(name, 'disponible')),
     'batiments_disponibles|available_buildings': async () => {
@@ -1271,6 +1291,216 @@ p = curseur()
 afficher "Route de", q, "à", p
 route(q, p)
 `,
+    'Partie automatique': `# ======================================================================
+#  Partie automatique
+#   1. Bois  : scierie à côté du QG, 2 bûcherons près des arbres, forestier
+#   2. Pain  : 2 fermes là où il y a de la place pour les champs,
+#              moulin, boulangerie (et un puits : le boulanger a besoin d'eau)
+#   3. Ensuite, en boucle toutes les 20 s :
+#      - agrandir le royaume (bâtiments militaires au bord du territoire)
+#      - envoyer des géologues dans les montagnes
+#      - construire la bonne mine sur les panneaux trouvés
+#  Pour arrêter : bouton ■ Arrêter (ou Échap).
+#  On peut le relancer : ce qui existe déjà n'est pas reconstruit.
+# ======================================================================
+q = qg()
+afficher "QG en", q
+
+# ---------------------------------------------------------------- outils
+
+# Bâtiments terminés + chantiers de ce type
+fonction total(quoi)
+  retourner nombre(quoi) + chantiers(quoi)
+fin
+
+# Construit en p, relie aux routes, met des drapeaux. Renvoie p, ou rien.
+fonction poser(quoi, p)
+  si p == rien alors retourner rien fin
+  si non construire(quoi, p) alors retourner rien fin
+  si relier(p, 20) alors
+    drapeaux_route(p)
+  sinon
+    afficher "Attention :", quoi, "en", p, "n'est pas relié :", derniere_erreur()
+  fin
+  retourner p
+fin
+
+# À la place libre la plus proche d'un point
+fonction poser_pres(quoi, centre, rayon)
+  si non disponible(quoi) alors
+    afficher quoi, ": pas encore débloqué"
+    retourner rien
+  fin
+  retourner poser(quoi, chercher_place(quoi, centre, rayon))
+fin
+
+# Là où il y a le plus de "arbres" (ou "pierres", "libre") autour
+fonction poser_riche(quoi, ressource, centre, rayon)
+  si non disponible(quoi) alors
+    afficher quoi, ": pas encore débloqué"
+    retourner rien
+  fin
+  notes = []
+  pour chaque l dans places(quoi, centre, rayon) faire
+    ajouter(notes, {lieu: l, nb: compter(ressource, l, 4)})
+  fin
+  pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
+    p = poser(quoi, e.lieu)
+    si p alors
+      afficher quoi, "en", p, "(", e.nb, ressource, "autour )"
+      retourner p
+    fin
+  fin
+  afficher "Pas de place pour", quoi
+  retourner rien
+fin
+
+# Relie tous les bâtiments qui ne rejoignent pas un entrepôt
+fonction relier_tout()
+  pour chaque b dans batiments() faire
+    i = info(b.x, b.y)
+    si i.drapeau != rien alors
+      si non info(i.drapeau).relie alors relier(b, 20) fin
+    fin
+  fin
+fin
+
+# ---------------------------------------------------------------- 1. bois
+afficher "=== 1. Bois ==="
+si total("scierie") == 0 alors poser_pres("scierie", q, 8) fin
+
+bucherons = batiments("bûcheron")
+tant que total("bûcheron") < 2 faire
+  b = poser_riche("bûcheron", "arbres", q, 15)
+  si b == rien alors arrêter fin
+  ajouter(bucherons, b)
+fin
+
+si total("forestier") == 0 alors
+  centre = q
+  si longueur(bucherons) > 0 alors centre = pos(bucherons[1]) fin
+  poser_pres("forestier", centre, 8)
+fin
+
+# ---------------------------------------------------------------- 2. pain
+afficher "=== 2. Pain ==="
+fermes = batiments("ferme")
+tant que total("ferme") < 2 faire
+  # beaucoup de place libre autour = de la place pour les champs de blé
+  f = poser_riche("ferme", "libre", q, 20)
+  si f == rien alors arrêter fin
+  ajouter(fermes, f)
+fin
+
+centre_pain = q
+si longueur(fermes) > 0 alors centre_pain = pos(fermes[1]) fin
+si total("moulin") == 0 alors poser_pres("moulin", centre_pain, 10) fin
+si total("boulangerie") == 0 alors poser_pres("boulangerie", centre_pain, 10) fin
+si total("puits") == 0 et disponible("puits") alors poser_pres("puits", centre_pain, 10) fin
+
+# ---------------------------------------------------------------- 3. agrandir
+MILITAIRES = ["baraque", "poste de garde", "tour de guet", "forteresse"]
+
+fonction chantiers_militaires()
+  n = 0
+  pour chaque b dans batiments() faire
+    si b.chantier et contient(MILITAIRES, b.type) alors n = n + 1 fin
+  fin
+  retourner n
+fin
+
+# Un bâtiment militaire au bord du territoire, loin des autres chantiers militaires
+# (pour s'étendre dans toutes les directions)
+fonction agrandir()
+  genre = rien
+  pour chaque m dans ["baraque", "poste de garde", "tour de guet"] faire
+    si genre == rien et disponible(m) alors genre = m fin
+  fin
+  si genre == rien alors retourner rien fin
+  en_cours = []
+  pour chaque b dans batiments() faire
+    si b.chantier et contient(MILITAIRES, b.type) alors ajouter(en_cours, b) fin
+  fin
+  pour chaque p dans places_bord(genre) faire
+    assez_loin = vrai
+    pour chaque s dans en_cours faire
+      si distance(p, s) < 8 alors assez_loin = faux fin
+    fin
+    si assez_loin alors
+      r = poser(genre, p)
+      si r alors
+        afficher "Agrandissement :", genre, "en", r, "à", distance(r, q), "cases du QG"
+        retourner r
+      fin
+    fin
+  fin
+  retourner rien
+fin
+
+# ---------------------------------------------------------------- 3. montagnes
+prospectes = []
+
+# Un drapeau dans une montagne pas encore explorée, relié, et un géologue dessus
+fonction prospecter()
+  pour chaque m dans montagnes(q, 35) faire
+    deja = faux
+    pour chaque d dans prospectes faire
+      si distance(m, d) < 7 alors deja = vrai fin
+    fin
+    si non deja alors
+      ajouter(prospectes, m)
+      si drapeau(m) et relier(m, 20) alors
+        geologue(m)
+        afficher "Géologue envoyé dans la montagne en", m
+        retourner vrai
+      fin
+    fin
+  fin
+  retourner faux
+fin
+
+# Quelle mine pour quel panneau
+MINES = {"charbon": "mine de charbon", "fer": "mine de fer", "or": "mine d'or", "granite": "mine de granite"}
+
+# Une mine du bon type sur les meilleurs panneaux des géologues (2 au plus par tour)
+fonction construire_mines()
+  faites = 0
+  pour chaque d dans prospectes faire
+    signes = trier(panneaux(d, 8), fonction(s) retourner -s.quantite fin)
+    pour chaque s dans signes faire
+      genre = MINES[s.ressource]
+      si faites < 2 et genre != rien et s.quantite > 0 alors
+        si disponible(genre) alors
+          deja = faux
+          pour chaque b dans batiments(genre) faire
+            si distance(b, s) < 5 alors deja = vrai fin
+          fin
+          si non deja alors
+            p = poser(genre, chercher_place(genre, s, 2))
+            si p alors
+              afficher "Mine :", genre, "en", p, "(", s.ressource, s.quantite, ")"
+              faites = faites + 1
+            fin
+          fin
+        fin
+      fin
+    fin
+  fin
+  retourner faites
+fin
+
+# ---------------------------------------------------------------- boucle
+afficher "=== 3. Agrandir et miner (■ Arrêter pour finir) ==="
+tour = 0
+tant que vrai faire
+  tour = tour + 1
+  si chantiers_militaires() < 3 alors agrandir() fin
+  si tour % 3 == 1 alors prospecter() fin
+  construire_mines()
+  si tour % 5 == 0 alors relier_tout() fin
+  attendre(20)
+fin
+`,
     'Chemin de drapeaux': `# Une ligne de drapeaux vers l'est, tous les 2 pas, reliés entre eux
 q = drapeau_de(qg())
 précédent = q
@@ -1710,6 +1940,9 @@ ${H('disponible(type)', 'vrai si ce bâtiment est débloqué dans cette partie (
 ${H('batiments_disponibles()', 'Liste des bâtiments débloqués.')}
 ${H('chercher_place(type, x, y, rayon)', 'La place la plus proche pour ce bâtiment (ou rien). Rayon : 10 par défaut.')}
 ${H('places(type, x, y, rayon)', 'Toutes les places (30 au plus), les plus proches d\'abord.')}
+${H('places_bord(type)', 'Places pour ce bâtiment au bord du territoire, les plus loin du QG d\'abord (pour agrandir le royaume).')}
+${H('montagnes(x, y, rayon)', 'Points de montagne de votre territoire où un drapeau est possible (pour les géologues), les plus proches d\'abord. Sans position : autour du QG, rayon 25.')}
+${H('panneaux(x, y, rayon)', 'Panneaux des géologues : liste de <code>{x, y, ressource, quantite}</code> ; ressource : "charbon", "fer", "or", "granite", "eau" ou "rien".')}
 ${H('compter(quoi, x, y, rayon)', '"arbres", "pierres", "eau", "montagne" ou "libre" autour d\'un point (rayon 6).')}
 ${H('batiments(type)', 'Vos bâtiments et chantiers : liste de <code>{type, x, y, chantier}</code> (type facultatif).')}
 ${H('nombre(type)', 'Nombre de bâtiments terminés de ce type.')}

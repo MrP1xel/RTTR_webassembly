@@ -3,6 +3,15 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : partie automatique, montagnes et mines
+
+- Nouvel exemple **« Partie automatique »** : scierie à côté du QG, 2 bûcherons là où il y a le plus d'arbres,
+  forestier, 2 fermes là où il y a de la place pour les champs, moulin, boulangerie et puits, puis en boucle :
+  bâtiments militaires au bord du territoire, géologues dans les montagnes et mine du bon type sur leurs panneaux.
+- Nouvelles fonctions `places_bord("baraque")` (places au bord du territoire, les plus loin du QG d'abord),
+  `montagnes(x, y, rayon)` (où poser un drapeau pour un géologue) et `panneaux(x, y, rayon)` (ressources trouvées par
+  les géologues, avec leur quantité). `info(x, y)` donne aussi `panneau` et `quantite`.
+
 ## 4 décembre 2026 — console : bibliothèque de fonctions de base
 
 - L'exemple **« Mes fonctions »** devient une bibliothèque complète à reprendre avec `utiliser("Mes fonctions")` :
