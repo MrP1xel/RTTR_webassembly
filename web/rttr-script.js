@@ -819,7 +819,7 @@
     'maintenant|horloge|now': () => Date.now() / 1000,
   };
 
-  const api = {parse, tokenize, Interpreter, ScriptError, StopSignal, show, typeName, truthy, equals, norm, isPos, KEYWORDS, CORE};
+  const api = {parse, tokenize, Interpreter, ScriptError, StopSignal, UserFunction, show, typeName, truthy, equals, norm, isPos, KEYWORDS, CORE};
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.RttrScript = api;
 })(typeof self !== 'undefined' ? self : this);

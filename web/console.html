@@ -118,8 +118,10 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
 
 <main>
   <section class="card edit" aria-label="Éditeur">
-    <div class="bar"><h2>Programme</h2><span class="grow"></span>
-      <span class="small" style="color:var(--muted);font-size:12px"><span class="kbd">Ctrl</span>+<span class="kbd">Entrée</span> exécuter · <span class="kbd">Tab</span> indenter</span>
+    <div class="bar"><h2>Programme</h2>
+      <button type="button" id="commentBtn" title="Commenter / décommenter les lignes sélectionnées (Ctrl+/ ou Ctrl+:)"># Commenter</button>
+      <span class="grow"></span>
+      <span class="small" style="color:var(--muted);font-size:12px"><span class="kbd">Ctrl</span>+<span class="kbd">Entrée</span> exécuter · <span class="kbd">Tab</span> indenter · <span class="kbd">Ctrl</span>+<span class="kbd">/</span> commenter</span>
     </div>
     <div class="editor">
       <div class="gutter" id="gutter" aria-hidden="true"></div>
@@ -677,6 +679,36 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     },
     'effacer_marques|clear_marks': async () => { marks.length = 0; drawMap(); },
     'derniere_erreur|last_error': async () => lastError,
+    // Runs another saved program here: its functions (and variables) can then be called
+    'utiliser|importer|use|import': async ([name], it) => {
+      if (typeof name !== 'string') throw new R.ScriptError('utiliser : il faut le nom d\'un programme entre guillemets, par exemple utiliser("Mes fonctions")');
+      const found = Object.keys(store.scripts).find(n => key(n) === key(name));
+      if (found === undefined) throw new R.ScriptError('utiliser : pas de programme « ' + name + ' ». Programmes : ' + Object.keys(store.scripts).join(', '));
+      if (found === store.current && it !== replInterp) throw new R.ScriptError('utiliser : un programme ne peut pas s\'utiliser lui-même');
+      it.loading = it.loading || new Set();
+      if (it.loading.has(found)) return null;  // already being loaded (programs using each other)
+      it.loading.add(found);
+      try {
+        const code = found === store.current ? src.value : store.scripts[found];
+        await it.execBlock(R.parse(code).body, it.globals);
+      } catch (e) {
+        if (e instanceof R.ScriptError && !(e instanceof NoPosition) && !e.inOther) {
+          e.message = 'dans « ' + found + ' », ligne ' + (e.line || '?') + ' : ' + e.message;
+          e.inOther = true;
+          e.line = undefined;
+        }
+        throw e;
+      } finally {
+        it.loading.delete(found);
+      }
+      return null;
+    },
+    'fonctions|mes_fonctions|functions': async (args, it) => {
+      const out = [];
+      for (let e = it.globals; e; e = e.parent)
+        for (const [n, v] of e.vars) if (v instanceof R.UserFunction) out.push(n + '(' + v.params.join(', ') + ')');
+      return out.sort();
+    },
   };
   // Actions given rien as position do nothing and return faux (like any refused action), so that
   // « construire("forestier", chercher_place(...)) » does not stop the program when there is no place
@@ -798,6 +830,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
   src.addEventListener('keydown', e => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); run(); return; }
     if (e.key === 'Escape' && currentRun) { e.preventDefault(); stop(); return; }
+    if ((e.ctrlKey || e.metaKey) && (e.key === '/' || e.key === ':' || e.code === 'Slash')) { e.preventDefault(); toggleComment(); return; }
     if (e.key === 'Tab') {
       e.preventDefault();
       const {selectionStart: a, selectionEnd: b, value: v} = src;
@@ -826,6 +859,27 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       src.dispatchEvent(new Event('input'));
     }
   });
+  /** Comments out the selected lines (or the line of the cursor) with "# ", or removes the comment if all are */
+  function toggleComment() {
+    const {selectionStart: a, selectionEnd: b, value: v} = src;
+    const start = v.lastIndexOf('\n', a - 1) + 1;
+    let end = v.indexOf('\n', b > a && v[b - 1] === '\n' ? b - 1 : b);
+    if (end < 0) end = v.length;
+    const lines = v.slice(start, end).split('\n');
+    const filled = lines.filter(l => l.trim());
+    const commented = filled.length > 0 && filled.every(l => /^\s*(#|\/\/)/.test(l));
+    const indent = Math.min(...filled.map(l => l.match(/^\s*/)[0].length), Infinity);
+    const out = lines.map(l => {
+      if (!l.trim()) return l;
+      if (commented) return l.replace(/^(\s*)(#|\/\/) ?/, '$1');
+      return l.slice(0, indent) + '# ' + l.slice(indent);
+    }).join('\n');
+    src.focus();
+    src.setRangeText(out, start, end, 'select');
+    src.dispatchEvent(new Event('input'));
+  }
+  $('commentBtn').addEventListener('click', toggleComment);
+
   /** Inserts text at the cursor of the editor */
   function insertAtCursor(text) {
     const {selectionStart: a, selectionEnd: b} = src;
@@ -973,6 +1027,42 @@ sinon
   afficher "Forestier pas encore débloqué : relancez ce programme plus tard."
 fin
 afficher "Bâtiments débloqués :", batiments_disponibles()
+`,
+    'Mes fonctions': `# Mes fonctions : à utiliser depuis un autre programme avec  utiliser("Mes fonctions")
+# (ou depuis la ligne > après avoir exécuté ce programme)
+
+# Construit un bâtiment en p, le relie aux routes et y met des drapeaux. Renvoie p, ou rien.
+fonction poser(quoi, p)
+  si p == rien alors retourner rien fin
+  si non construire(quoi, p) alors retourner rien fin
+  si relier(p, 20) alors
+    drapeaux_route(p)
+  sinon
+    afficher "Attention :", quoi, "en", p, "n'est pas relié :", derniere_erreur()
+  fin
+  retourner p
+fin
+
+# Pose un bâtiment à la place libre la plus proche d'un point
+fonction poser_pres(quoi, centre, rayon)
+  retourner poser(quoi, chercher_place(quoi, centre, rayon))
+fin
+
+# Pose un bâtiment là où il y a le plus d'une ressource autour ("arbres" ou "pierres")
+fonction poser_riche(quoi, ressource, rayon)
+  meilleur = rien
+  record = 0
+  pour chaque lieu dans places(quoi, qg(), rayon) faire
+    n = compter(ressource, lieu, 6)
+    si n > record alors
+      record = n
+      meilleur = lieu
+    fin
+  fin
+  retourner poser(quoi, meilleur)
+fin
+
+afficher "Fonctions prêtes :", fonctions()
 `,
     'Économie de base': `# Bois, pierre et planches : un bâtiment de chaque, reliés au QG
 q = qg()
@@ -1127,6 +1217,8 @@ fin
     } catch (e) {
       setErrLine(reportError(e));
     } finally {
+      // Functions and variables of the program stay usable from the command line (>)
+      for (const [n, v] of interp.globals.vars) replInterp.globals.define(n, v);
       currentRun = null;
       setRunLine(0);
       $('runBtn').disabled = false;
@@ -1433,6 +1525,24 @@ fin
 fonction carre(n)
   retourner n * n
 fin`)}
+<h3>Vos fonctions</h3>
+<p>Une fonction a un nom et des paramètres ; on l'appelle ensuite autant de fois que l'on veut :</p>
+${ex(`fonction relier_et_baliser(p)
+  si relier(p, 20) alors
+    drapeaux_route(p)
+  fin
+fin
+
+relier_et_baliser(curseur())`)}
+<p>Après l'exécution d'un programme, ses fonctions et ses variables restent utilisables dans la ligne <b>&gt;</b>
+(par exemple <code>relier_et_baliser(curseur())</code>). <code>fonctions()</code> les liste.</p>
+<p>Pour les garder d'un programme à l'autre, mettez-les dans un programme à part (par exemple « Mes fonctions »),
+puis écrivez au début d'un autre programme :</p>
+${ex('utiliser("Mes fonctions")')}
+<h3>Commentaires</h3>
+<p>Tout ce qui suit <code>#</code> (ou <code>//</code>) sur une ligne est ignoré. Pour mettre de côté plusieurs lignes,
+sélectionnez-les et cliquez sur <b># Commenter</b> (ou <span class="kbd">Ctrl</span>+<span class="kbd">/</span>) ; recommencez pour
+les remettre.</p>
 <p>Opérateurs : <code>+ - * / %</code>, comparaisons <code>== != &lt; &lt;= &gt; &gt;=</code> (dans une condition,
 <code>=</code> compare aussi), <code>et ou non</code>, valeurs <code>vrai faux rien</code>. Dans une boucle : <code>arrêter</code>,
 <code>continuer</code>. Majuscules et accents sont ignorés dans les noms ; les mots anglais marchent aussi
@@ -1482,6 +1592,8 @@ ${H('attendre_stock(nom, n)', 'Attend d\'avoir au moins n de cette marchandise.'
 ${H('regarder(x, y)', 'Centre la vue du jeu sur ce point.')}
 ${H('marquer(x, y, couleur)', 'Entoure un point sur la carte de la console. <code>effacer_marques()</code> les enlève.')}
 ${H('derniere_erreur()', 'Pourquoi la dernière action a échoué.')}
+${H('utiliser("programme")', 'Exécute un autre de vos programmes ici : ses fonctions deviennent utilisables.')}
+${H('fonctions()', 'Liste de vos fonctions disponibles.')}
 </table>
 
 <h3>Outils</h3>

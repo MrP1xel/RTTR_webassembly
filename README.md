@@ -281,6 +281,10 @@ Le langage :
 | Valeurs | nombres, textes `"…"`, `vrai`, `faux`, `rien`, listes `[1, 2]` (numérotées à partir de 1), positions `pos(x, y)` (`p.x`, `p.y`), objets `{nom: "x"}` |
 | Opérateurs | `+ - * / %`, `== != < <= > >=` (dans une condition, `=` compare aussi), `et ou non` |
 
+Les commentaires commencent par `#` (ou `//`) ; le bouton « # Commenter » (Ctrl+/) commente ou décommente les
+lignes sélectionnées. Les fonctions d'un programme restent utilisables dans la ligne de commande après son
+exécution, et `utiliser("Mes fonctions")` reprend celles d'un autre programme enregistré.
+
 Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if then else end`, `while`, `for`,
 `repeat`, `function`, `return`). Les **fonctions du jeu** :
 

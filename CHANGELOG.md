@@ -3,6 +3,14 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : vos fonctions réutilisables, commenter des lignes
+
+- Les **fonctions** (`fonction nom(…) … fin`) et les variables d'un programme restent utilisables dans la ligne de
+  commande `>` après son exécution. `fonctions()` les liste.
+- `utiliser("Mes fonctions")` exécute un autre de vos programmes au début du programme en cours : ses fonctions
+  deviennent disponibles. Nouvel exemple « Mes fonctions » (poser, poser_pres, poser_riche).
+- Bouton **# Commenter** (et Ctrl+/ ou Ctrl+:) : met en commentaire les lignes sélectionnées, ou les remet.
+
 ## 4 décembre 2026 — console : des drapeaux sur les routes
 
 - Nouvelle fonction `drapeaux_route(x, y)` : pose des drapeaux partout où c'est possible (au mieux tous les deux
