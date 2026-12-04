@@ -1401,8 +1401,13 @@ route(q, p)
 #   2. Pain : 2 fermes là où il y a de la place pour les champs,
 #      moulin, boulangerie et puits
 #   3. Ensuite, en boucle toutes les 15 s :
-#      - faire grandir l'économie selon les stocks (bûcherons, forestiers,
-#        carrières, scierie, nourriture pour les mines)
+#      - faire grandir l'économie selon les stocks :
+#        bois (bûcherons, forestiers, scierie),
+#        aliments (blé qui manque -> ferme, blé en trop -> moulin,
+#        farine qui manque -> moulin, farine en trop -> boulangerie, puits,
+#        pêcherie, chasseur, porcherie, abattoir pour les mineurs),
+#        soldats (brasserie, fonderie, armurerie, atelier, charbonnier,
+#        monnaie : bière + épée + bouclier = un soldat)
 #      - agrandir le royaume SEULEMENT si l'économie suit
 #        (stocks de planches et de pierres, pas trop de chantiers),
 #        ou si on manque de place pour construire
@@ -1557,39 +1562,142 @@ si total("boulangerie") == 0 alors poser_pres("boulangerie", centre_pain, 10) fi
 si total("puits") == 0 alors poser_pres("puits", centre_pain, 10) fin
 
 # ---------------------------------------------------------------- 3. économie
-# Fait grandir l'économie selon ce qui manque dans les entrepôts.
-# Un seul nouveau bâtiment par tour, et pas plus de 3 chantiers à la fois.
-fonction economie()
-  si compter_chantiers(faux) >= 3 alors retourner rien fin
+# Les chantiers en cours, sans les mines ni les bâtiments militaires
+fonction chantiers_eco()
+  n = 0
+  pour chaque b dans batiments() faire
+    si b.chantier et non contient(MILITAIRES, b.type) et non contient(MINES_TYPES, b.type) alors n = n + 1 fin
+  fin
+  retourner n
+fin
+MINES_TYPES = ["mine de charbon", "mine de fer", "mine d'or", "mine de granite"]
+
+# Position d'un bâtiment de ce type (le premier), sinon le QG
+fonction pres_de(quoi)
+  liste_b = batiments(quoi)
+  si longueur(liste_b) > 0 alors retourner pos(liste_b[1]) fin
+  retourner q
+fin
+
+# Tour où on a construit chaque type pour la dernière fois : on attend
+# 8 tours (2 minutes) avant d'en refaire un, le temps qu'il travaille
+derniers = []
+fonction trop_tot(quoi)
+  pour chaque d dans derniers faire
+    si d.quoi == quoi et tour - d.tour < 8 alors retourner vrai fin
+  fin
+  retourner faux
+fin
+
+# Construit "quoi" près de "centre" si on en a moins de "maxi", qu'aucun
+# n'est déjà en chantier et que le dernier n'est pas trop récent
+fonction ajouter_batiment(quoi, centre, maxi, raison)
+  si total(quoi) >= maxi ou chantiers(quoi) > 0 ou trop_tot(quoi) ou non disponible(quoi) alors retourner rien fin
+  p = poser_pres(quoi, centre, 12)
+  si p alors
+    afficher "Économie :", quoi, "en", p, "-", raison
+    ajouter(derniers, {quoi: quoi, tour: tour})
+  fin
+  retourner p
+fin
+
+# Bois et pierre
+fonction eco_bois()
   planches = stock("planches")
   bois = stock("bois")
-  pierres = stock("pierres")
-  si total("bûcheron") < 4 et bois < 10 et planches < 30 alors
-    retourner poser_riche("bûcheron", "arbres", q, 20)
+  si total("bûcheron") < 4 et bois < 10 et planches < 30 et chantiers("bûcheron") == 0 alors
+    p = poser_riche("bûcheron", "arbres", q, 20)
+    si p alors retourner p fin
   fin
   si total("forestier") * 2 < total("bûcheron") alors
     liste_b = batiments("bûcheron")
-    retourner poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
+    p = poser_pres("forestier", pos(liste_b[longueur(liste_b)]), 8)
+    si p alors retourner p fin
   fin
-  si total("scierie") < 2 et bois > 20 alors
-    retourner poser_pres("scierie", q, 10)
+  si bois > 20 et ajouter_batiment("scierie", q, 2, "trop de bois à scier") alors retourner vrai fin
+  retourner rien
+fin
+
+# Aliments : on surveille le blé, la farine, l'eau, le pain, le poisson, la viande
+#   blé qui manque -> ferme, blé en trop -> moulin
+#   farine qui manque -> moulin, farine en trop -> boulangerie
+fonction eco_aliments()
+  ble = stock("blé")
+  farine = stock("farine")
+  eau = stock("eau")
+  si ble < 5 et chantiers("ferme") == 0 et non trop_tot("ferme") et total("ferme") < 8 alors
+    f = poser_riche("ferme", "libre", pres_de("ferme"), 20)
+    si f alors
+      afficher "Économie : ferme en", f, "- il manque du blé (", ble, ")"
+      ajouter(derniers, {quoi: "ferme", tour: tour})
+      retourner f
+    fin
   fin
+  si ble >= 15 et ajouter_batiment("moulin", pres_de("ferme"), 4, "trop de blé (" + texte(ble) + ")") alors retourner vrai fin
+  si farine < 5 et ble >= 5 et ajouter_batiment("moulin", pres_de("ferme"), 4, "il manque de la farine (" + texte(farine) + ")") alors retourner vrai fin
+  si farine >= 15 et ajouter_batiment("boulangerie", pres_de("moulin"), 4, "trop de farine (" + texte(farine) + ")") alors retourner vrai fin
+  si eau < 5 et ajouter_batiment("puits", pres_de("boulangerie"), 4, "il manque de l'eau (" + texte(eau) + ")") alors retourner vrai fin
   # les mineurs mangent du pain, du poisson ou de la viande
-  nb_mines = total("mine de charbon") + total("mine de fer") + total("mine d'or") + total("mine de granite")
+  nb_mines = 0
+  pour chaque m dans MINES_TYPES faire nb_mines = nb_mines + total(m) fin
   si nb_mines > 0 et total("pêcherie") == 0 alors
-    retourner poser_riche("pêcherie", "eau", q, 20)
+    p = poser_riche("pêcherie", "eau", q, 20)
+    si p alors
+      afficher "Économie : pêcherie en", p, "- du poisson pour les mineurs"
+      retourner p
+    fin
   fin
-  si nb_mines > 2 et total("ferme") < 4 alors
-    retourner poser_riche("ferme", "libre", q, 25)
+  si nb_mines > 0 et total("chasseur") == 0 et ajouter_batiment("chasseur", q, 1, "de la viande pour les mineurs") alors retourner vrai fin
+  si nb_mines >= 2 alors
+    si ble >= 10 et ajouter_batiment("porcherie", pres_de("ferme"), 2, "des cochons pour la viande") alors retourner vrai fin
+    si stock("jambon") >= 5 et ajouter_batiment("abattoir", pres_de("porcherie"), 2, "des cochons à transformer en viande") alors retourner vrai fin
   fin
   retourner rien
+fin
+
+# Soldats : un soldat = un assistant + une bière + une épée + un bouclier
+#   bière : brasserie (blé + eau)
+#   épée et bouclier : armurerie (fer + charbon)
+#   fer : fonderie (minerai de fer + charbon), minerai : mine de fer
+#   charbon : mine de charbon (ou charbonnier s'il n'y en a pas)
+#   outils pour les nouveaux ouvriers (et arcs des éclaireurs) : atelier
+#   pièces d'or pour faire monter les soldats en grade : monnaie
+fonction eco_soldats()
+  ble = stock("blé")
+  minerai = stock("minerai de fer")
+  fer = stock("fer")
+  charbon = stock("charbon")
+  # bière : dès qu'il y a du blé, une 2e si elle manque
+  si total("brasserie") == 0 et ble >= 5 et ajouter_batiment("brasserie", pres_de("ferme"), 1, "de la bière pour les soldats") alors retourner vrai fin
+  si stock("bière") < 3 et ble >= 15 et ajouter_batiment("brasserie", pres_de("ferme"), 2, "il manque de la bière") alors retourner vrai fin
+  # fer : une fonderie dès qu'il y a une mine de fer, une 2e si le minerai s'entasse
+  si total("mine de fer") > 0 et total("fonderie") == 0 et ajouter_batiment("fonderie", pres_de("mine de fer"), 1, "le minerai de fer devient du fer") alors retourner vrai fin
+  si minerai >= 10 et ajouter_batiment("fonderie", pres_de("fonderie"), 2, "trop de minerai de fer (" + texte(minerai) + ")") alors retourner vrai fin
+  # armes : une armurerie dès qu'il y a une fonderie, une 2e si le fer s'entasse
+  si total("fonderie") > 0 et total("armurerie") == 0 et ajouter_batiment("armurerie", pres_de("fonderie"), 1, "des épées et des boucliers") alors retourner vrai fin
+  si fer >= 10 et ajouter_batiment("armurerie", pres_de("armurerie"), 2, "trop de fer (" + texte(fer) + ")") alors retourner vrai fin
+  # outils
+  si total("fonderie") > 0 et total("atelier") == 0 et ajouter_batiment("atelier", pres_de("fonderie"), 1, "des outils pour les nouveaux ouvriers") alors retourner vrai fin
+  # charbon sans mine de charbon : charbonnier
+  si total("fonderie") > 0 et charbon < 3 et total("mine de charbon") == 0 et ble >= 10 et ajouter_batiment("charbonnier", q, 1, "il manque du charbon et il n'y a pas de mine de charbon") alors retourner vrai fin
+  # or
+  si stock("or") >= 3 et ajouter_batiment("monnaie", pres_de("fonderie"), 1, "des pièces pour les promotions des soldats") alors retourner vrai fin
+  retourner rien
+fin
+
+# Un nouveau bâtiment par partie de l'économie et par tour,
+# et pas plus de 4 chantiers à la fois (sans compter les mines)
+fonction economie()
+  pour chaque partie dans [eco_bois, eco_aliments, eco_soldats] faire
+    si chantiers_eco() < 4 alors partie() fin
+  fin
 fin
 
 # Combien de bâtiments militaires peut-on construire en même temps ?
 fonction chantiers_militaires_permis()
   planches = stock("planches")
   pierres = stock("pierres")
-  base = nombre("scierie") >= 1 et nombre("bûcheron") >= 2 et compter_chantiers(faux) <= 2
+  base = nombre("scierie") >= 1 et nombre("bûcheron") >= 2 et chantiers_eco() <= 2
   si base et planches >= 40 et pierres >= 25 alors retourner 2 fin
   si base et planches >= 15 et pierres >= 10 alors retourner 1 fin
   # plus de place pour l'économie : il faut s'agrandir quand même
@@ -1803,7 +1911,8 @@ tant que vrai faire
   si tour % 4 == 0 alors drapeaux_route() fin
   si tour % 5 == 0 alors relier_tout() fin
   si tour % 10 == 0 alors
-    afficher "Tour", tour, ": planches", stock("planches"), "pierres", stock("pierres"), "bâtiments", longueur(batiments())
+    afficher "Tour", tour, ": planches", stock("planches"), "pierres", stock("pierres"), "| blé", stock("blé"), "farine", stock("farine"), "pain", stock("pain"), "eau", stock("eau"), "poisson", stock("poisson"), "viande", stock("viande")
+    afficher "   bière", stock("bière"), "minerai", stock("minerai de fer"), "fer", stock("fer"), "charbon", stock("charbon"), "épées", stock("épée"), "boucliers", stock("bouclier"), "| soldats", habitants("soldats")
   fin
   attendre(15)
 fin

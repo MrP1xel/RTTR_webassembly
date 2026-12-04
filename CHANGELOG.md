@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : aliments surveillés et économie des soldats
+
+- « Partie automatique » surveille les aliments : blé qui manque → ferme, blé en trop → moulin, farine qui manque →
+  moulin, farine en trop → boulangerie, eau qui manque → puits ; pêcherie, chasseur, porcherie et abattoir pour
+  nourrir les mineurs.
+- Toute l'économie des soldats (bière + épée + bouclier) : brasserie, fonderie, armurerie, atelier (outils et arcs),
+  charbonnier s'il n'y a pas de mine de charbon, monnaie pour les promotions.
+- Deux minutes d'attente entre deux bâtiments du même type, le temps que le premier travaille ; un état des stocks
+  (aliments, métaux, armes, soldats) tous les 10 tours.
+
 ## 4 décembre 2026 — console : éclaireur avant chaque agrandissement, toutes les mines et carrières
 
 - « Partie automatique » envoie un éclaireur vers l'endroit visé avant **chaque** agrandissement, et construit le
