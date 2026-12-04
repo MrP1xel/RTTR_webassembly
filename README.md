@@ -290,6 +290,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `drapeau(x, y)` | Pose un drapeau |
 | `route(x1, y1, x2, y2)` | Route entre deux points : le chemin est calculé par le jeu (comme celui de l'IA) ; un bâtiment compte pour son drapeau |
 | `relier(x, y)` | Relie un bâtiment ou un drapeau au drapeau le plus proche déjà sur le réseau |
+| `drapeaux_route(x, y)` | Ajoute des drapeaux partout où c'est possible sur les routes qui partent de ce point (sans position : sur toutes les routes) |
 | `detruire(x, y)` | Démolit un bâtiment, un chantier ou un drapeau |
 | `production(x, y, vrai/faux)`, `geologue(x, y)`, `eclaireur(x, y)`, `attaquer(x, y, n)` | Comme les boutons du jeu |
 | `qg()`, `curseur()` | Position du quartier général, point sous la souris dans le jeu |

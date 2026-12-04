@@ -507,6 +507,25 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       log('ok', '✔ relié au réseau : route de ' + r.length + ' cases vers (' + r.to.join(', ') + ')', interp && interp.line);
       return true;
     },
+    'drapeaux_route|drapeaux_routes|baliser|flags_on_roads': async args => {
+      // Without a position: every road of the player; with one: the roads leaving that flag or building
+      let cmd = 'flagroads', where = 'toutes vos routes';
+      if (args.length) {
+        const [p] = argPoint(args, 0, 'drapeaux_route');
+        cmd += ' ' + p.x + ' ' + p.y;
+        where = 'les routes partant de (' + p.x + ', ' + p.y + ')';
+      }
+      const r = await query(cmd);
+      if (!r.ok) { refused('drapeaux_route', r); return 0; }
+      if (!r.count) {
+        log('info', 'drapeaux_route : aucun drapeau à ajouter sur ' + where + ' (déjà assez de drapeaux, ou pas la place)', interp && interp.line);
+        return 0;
+      }
+      const last = pos(r.last);
+      await waitFor(async () => (await at(last)).obj === 'flag');
+      log('ok', '✔ ' + r.count + ' drapeau(x) ajouté(s) sur ' + where, interp && interp.line);
+      return r.count;
+    },
     'detruire|demolir|destroy': async args => {
       const [p] = argPoint(args, 0, 'detruire');
       const r = await query('destroy ' + p.x + ' ' + p.y);
@@ -1428,6 +1447,7 @@ ${H('construire(type, x, y)', 'Pose un chantier. Sans position : sous la souris 
 ${H('drapeau(x, y)', 'Pose un drapeau.')}
 ${H('route(x1, y1, x2, y2)', 'Route du premier point au second : le chemin est trouvé tout seul. Un bâtiment compte pour son drapeau ; un drapeau est posé au départ et à l\'arrivée si besoin.')}
 ${H('relier(x, y, rayon)', 'Relie un bâtiment ou un drapeau au drapeau le plus proche déjà relié à un entrepôt (QG…) par les routes (rayon 12 par défaut). Rien à faire s\'il l\'est déjà.')}
+${H('drapeaux_route(x, y)', 'Ajoute des drapeaux partout où c\'est possible (au mieux tous les 2 pas) sur les routes qui partent de ce drapeau ou bâtiment ; sans position : sur toutes vos routes. Plus de drapeaux = plus de porteurs, transport plus rapide. Renvoie le nombre de drapeaux posés.')}
 ${H('detruire(x, y)', 'Démolit un bâtiment, un chantier ou un drapeau (et ses routes).')}
 ${H('production(x, y, vrai/faux)', 'Arrête ou reprend la production d\'un bâtiment.')}
 ${H('geologue(x, y)', 'Envoie un géologue au drapeau (ou au drapeau du bâtiment).')}

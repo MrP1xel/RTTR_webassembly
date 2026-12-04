@@ -3,6 +3,12 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : des drapeaux sur les routes
+
+- Nouvelle fonction `drapeaux_route(x, y)` : pose des drapeaux partout où c'est possible (au mieux tous les deux
+  pas) sur les routes qui partent de ce drapeau ou bâtiment. Sans position, `drapeaux_route()` le fait sur toutes vos
+  routes. Plus de drapeaux, c'est plus de porteurs et un transport plus rapide.
+
 ## 4 décembre 2026 — console : bâtiments pas encore débloqués
 
 - Sur les cartes et campagnes qui débloquent les bâtiments au fur et à mesure, `chercher_place` et `places` disent

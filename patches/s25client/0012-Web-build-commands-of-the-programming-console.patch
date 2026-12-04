@@ -1,4 +1,4 @@
-From 7b9c246ccbdb2af151d5d820109ef875d5b3880f Mon Sep 17 00:00:00 2001
+From 7655911191b7943747b505eef395869612aca32c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,8 +9,8 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt |   3 +-
- libs/s25main/WebConsole.cpp   | 809 ++++++++++++++++++++++++++++++++++
- 2 files changed, 811 insertions(+), 1 deletion(-)
+ libs/s25main/WebConsole.cpp   | 878 ++++++++++++++++++++++++++++++++++
+ 2 files changed, 880 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -29,10 +29,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..257a5a96
+index 00000000..d8d62539
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,809 @@
+@@ -0,0 +1,878 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -45,6 +45,7 @@ index 00000000..257a5a96
 +
 +#    include "Game.h"
 +#    include "GamePlayer.h"
++#    include "RoadSegment.h"
 +#    include "WindowManager.h"
 +#    include "buildings/noBaseBuilding.h"
 +#    include "buildings/nobUsual.h"
@@ -535,6 +536,72 @@ index 00000000..257a5a96
 +    }
 +}
 +
++/// Flags on roads of the player wherever the game allows one (at best every second node), like placing them by
++/// hand: shorter road segments, one carrier each, faster transport.
++/// "flagroads x y": only the roads leaving that flag (or the flag of that building); "flagroads": all the roads
++std::string cmdFlagRoads(Context& c)
++{
++    std::vector<const RoadSegment*> roads;
++    const auto addRoads = [&](const noFlag& flag) {
++        for(const auto dir : helpers::EnumRange<Direction>{})
++        {
++            const RoadSegment* rs = flag.getRoute(dir);
++            if(!rs || rs->getRoadType() == RoadType::Water)
++                continue;
++            // The link between a building and its flag is not a road
++            if(dir == Direction::NorthWest
++               && c.world.getSpecObj<noBaseBuilding>(c.world.getNeighbour(flag.getPos(), Direction::NorthWest)))
++                continue;
++            if(std::find(roads.begin(), roads.end(), rs) == roads.end())
++                roads.push_back(rs);
++        }
++    };
++    int x, y;
++    if(c.args >> x >> y)
++    {
++        if(x < 0 || y < 0 || x >= c.world.getWidth() || y >= c.world.getHeight())
++            return error("bad_point");
++        const noFlag* flag = c.myFlag(c.flagOf(MapPoint(x, y)));
++        if(!flag)
++            return error("no_flag");
++        addRoads(*flag);
++    } else
++    {
++        RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++        {
++            if(const noFlag* flag = c.myFlag(pt))
++                addRoads(*flag);
++        }
++    }
++
++    // Flags sent in this call are not on the map yet: keep them apart by hand
++    std::vector<MapPoint> placed;
++    const auto nearPlaced = [&](MapPoint pt) {
++        for(const MapPoint p : placed)
++            if(c.world.calcDistance(p, pt) <= 1)
++                return true;
++        return false;
++    };
++    for(const RoadSegment* rs : roads)
++    {
++        MapPoint pt = rs->getF1()->getPos();
++        for(unsigned i = 0; i + 1 < rs->getLength(); ++i)
++        {
++            pt = c.world.getNeighbour(pt, rs->getRoute(i));
++            if(c.world.getBQ(pt, c.player) == BuildingQuality::Nothing || c.world.isFlagAround(pt) || nearPlaced(pt))
++                continue;
++            if(!c.client.SetFlag(pt))
++                return placed.empty() ? error("refused") : "{\"ok\":true,\"count\":" + std::to_string(placed.size())
++                                                                + ",\"last\":" + point(placed.back()) + '}';
++            placed.push_back(pt);
++        }
++    }
++    std::string out = "{\"ok\":true,\"roads\":" + std::to_string(roads.size()) + ",\"count\":" + std::to_string(placed.size());
++    if(!placed.empty())
++        out += ",\"last\":" + point(placed.back());
++    return out + '}';
++}
++
 +/// Where a building of the given type can be built around a point, nearest first (at most 30 places)
 +std::string cmdFind(Context& c)
 +{
@@ -811,6 +878,8 @@ index 00000000..257a5a96
 +        return cmdRoad(c);
 +    if(cmd == "connect")
 +        return cmdConnect(c);
++    if(cmd == "flagroads")
++        return cmdFlagRoads(c);
 +    if(cmd == "destroy")
 +        return cmdDestroy(c);
 +    if(cmd == "production")
