@@ -1,4 +1,4 @@
-From 45116a359904394fc10c13a9e8a868e23af2bf75 Mon Sep 17 00:00:00 2001
+From 2a4867e1858dbc3d62095d6dec490172274fb2f3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1222 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1343 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1226 insertions(+), 1 deletion(-)
+ 3 files changed, 1347 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..6dd03584
+index 00000000..979d5656
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1222 @@
+@@ -0,0 +1,1343 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -70,6 +70,8 @@ index 00000000..6dd03584
 +#    include "gameTypes/BuildingQuality.h"
 +#    include "gameTypes/JobTypes.h"
 +#    include "gameData/BuildingConsts.h"
++#    include "gameData/JobConsts.h"
++#    include "gameData/ToolConsts.h"
 +#    include "gameData/BuildingProperties.h"
 +#    include "gameData/TerrainDesc.h"
 +#    include "helpers/EnumRange.h"
@@ -1027,6 +1029,119 @@ index 00000000..6dd03584
 +           + ",\"enemy\":" + std::to_string(enemy) + '}';
 +}
 +
++/// Finished buildings of the player that have no worker: [[type, x, y, tool (GoodType index, -1: none)], ...]
++std::string cmdNoWorker(Context& c)
++{
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        const auto* bld = c.world.getSpecObj<nobUsual>(pt);
++        if(!bld || bld->getPlayer() != c.player || bld->hasWorker())
++            continue;
++        const auto job = BLD_WORK_DESC[bld->getBuildingType()].job;
++        int tool = -1;
++        if(job && JOB_CONSTS[*job].tool)
++            tool = static_cast<int>(*JOB_CONSTS[*job].tool);
++        if(!first)
++            out += ',';
++        first = false;
++        out += std::string("[\"") + BUILDING_KEYS[static_cast<unsigned>(bld->getBuildingType())] + "\","
++               + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(tool) + ']';
++    }
++    return out + "]}";
++}
++
++/// Tools ordered at the metalworks (made first): "tools" lists [[GoodType index, ordered, priority], ...];
++/// "tools order <GoodType index> <n>" orders n more (negative: cancels)
++std::string cmdTools(Context& c)
++{
++    std::string what;
++    c.args >> what;
++    const GamePlayer& player = c.world.getPlayer(c.player);
++    if(what == "order")
++    {
++        const int good = c.readInt(-1);
++        const int n = c.readInt(1);
++        for(const auto tool : helpers::enumRange<Tool>())
++        {
++            if(static_cast<int>(TOOL_TO_GOOD[tool]) != good)
++                continue;
++            helpers::EnumArray<int8_t, Tool> delta{};
++            const int cur = static_cast<int>(player.getToolsOrderedVisual(tool));
++            delta[tool] = static_cast<int8_t>(std::max(-cur, std::min(n, 100 - cur)));
++            if(!c.client.ChangeTools(GAMECLIENT.visual_settings.tools_settings, delta.data()))
++                return error("refused");
++            player.changeToolOrderVisual(tool, delta[tool]);
++            return "{\"ok\":true,\"ordered\":" + std::to_string(cur + delta[tool]) + '}';
++        }
++        return error("not_a_tool");
++    }
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    for(const auto tool : helpers::enumRange<Tool>())
++    {
++        if(!first)
++            out += ',';
++        first = false;
++        out += '[' + std::to_string(static_cast<int>(TOOL_TO_GOOD[tool])) + ','
++               + std::to_string(player.getToolsOrderedVisual(tool)) + ','
++               + std::to_string(GAMECLIENT.visual_settings.tools_settings[tool]) + ']';
++    }
++    return out + "]}";
++}
++
++/// Size of the biggest body of water touching the area around a point (explored nodes whose terrain is water, joined
++/// to each other), up to "max": tells a sea from a lake. "water x y [radius=4] [max=2000]"
++std::string cmdWaterBody(Context& c)
++{
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const int radius = c.readInt(4);
++    const unsigned maxSize = static_cast<unsigned>(std::max(1, c.readInt(2000)));
++    const auto isWater = [&](MapPoint pt) {
++        return c.isVisible(pt)
++               && c.world.getDescription().get(c.world.getNode(pt).t1).kind == TerrainKind::Water;
++    };
++    std::vector<bool> seen(static_cast<size_t>(c.world.getWidth()) * c.world.getHeight(), false);
++    unsigned best = 0;
++    bool reachesUnknown = false;
++    for(const MapPoint start : c.pointsAround(center, radius))
++    {
++        if(seen[c.world.getIdx(start)] || !isWater(start))
++            continue;
++        unsigned size = 0;
++        bool unknown = false;
++        std::vector<MapPoint> todo{start};
++        seen[c.world.getIdx(start)] = true;
++        while(!todo.empty() && size < maxSize)
++        {
++            const MapPoint pt = todo.back();
++            todo.pop_back();
++            size++;
++            for(const auto dir : helpers::EnumRange<Direction>{})
++            {
++                const MapPoint nb = c.world.getNeighbour(pt, dir);
++                if(seen[c.world.getIdx(nb)])
++                    continue;
++                if(!c.isVisible(nb))
++                    unknown = true;
++                if(!isWater(nb))
++                    continue;
++                seen[c.world.getIdx(nb)] = true;
++                todo.push_back(nb);
++            }
++        }
++        if(size > best)
++        {
++            best = size;
++            reachesUnknown = unknown || !todo.empty();
++        }
++    }
++    return "{\"ok\":true,\"size\":" + std::to_string(best) + ",\"open\":" + (reachesUnknown ? "true" : "false") + '}';
++}
++
 +/// All flags of the player: [[x, y, wares waiting, roads], ...]
 +std::string cmdFlags(Context& c)
 +{
@@ -1209,6 +1324,10 @@ index 00000000..6dd03584
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "noworker")
++        return cmdNoWorker(c);
++    if(cmd == "water")
++        return cmdWaterBody(c);
 +    if(cmd == "survey")
 +        return cmdSurvey(c);
 +
@@ -1227,6 +1346,8 @@ index 00000000..6dd03584
 +        return cmdDestroy(c);
 +    if(cmd == "shortcut")
 +        return cmdShortcut(c);
++    if(cmd == "tools")
++        return cmdTools(c);
 +    if(cmd == "production")
 +        return cmdProduction(c);
 +    if(cmd == "geologist")

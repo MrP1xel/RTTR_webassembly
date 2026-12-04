@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : outils en priorité, industrie, pêcheries au bord de la mer
+
+- « Partie automatique » commande en priorité à l'atelier les outils qui manquent pour former les ouvriers des
+  bâtiments qui ne travaillent pas (pioches pour les mines, faux pour les fermes…), et construit un atelier s'il n'y
+  en a pas.
+- Dès qu'il y a une mine de fer ou de charbon : fonderie, armurerie et atelier en même temps.
+- Pêcheries seulement au bord de la mer, plus au bord des lacs.
+- Nouvelles fonctions : `sans_ouvrier()`, `commander_outil(nom, n)`, `outils_commandes()`, `mer(x, y)`,
+  `etendue_eau(x, y)`.
+
 ## 4 décembre 2026 — console : aliments surveillés et économie des soldats
 
 - « Partie automatique » surveille les aliments : blé qui manque → ferme, blé en trop → moulin, farine qui manque →

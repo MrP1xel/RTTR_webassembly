@@ -215,7 +215,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     'bois', 'planches', 'pierres', 'bouclier', 'bouclier', 'céréales', 'pièces', 'or', 'minerai de fer', 'charbon',
     'viande', 'jambon', 'bouclier', 'raisin', 'vin', 'peaux', 'cuir', 'armure'];
   const GOOD_ALIASES = {
-    pinces: 'pince', tenailles: 'pince', haches: 'hache', scies: 'scie', pioches: 'pioche', pelles: 'pelle',
+    pinces: 'pince', canne: 'canne à pêche', cannes: 'canne à pêche', couperets: 'couperet', rouleaux: 'rouleau', creusets: 'creuset', tenailles: 'pince', haches: 'hache', scies: 'scie', pioches: 'pioche', pelles: 'pelle',
     planche: 'planches', pierre: 'pierres', granite: 'pierres', ble: 'céréales', cereale: 'céréales', grain: 'céréales',
     piece: 'pièces', monnaie: 'pièces', minerai: 'minerai de fer', minerais: 'minerai de fer', cochon: 'jambon',
     cochons: 'jambon', porc: 'jambon', boucliers: 'bouclier', epees: 'épée', biere: 'bière', poissons: 'poisson',
@@ -257,6 +257,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     no_start_flag: 'pas de drapeau à vous au point de départ',
     bad_goal: 'impossible de terminer la route à cet endroit (il faut un drapeau ou la place pour en mettre un)',
     no_path: 'aucun chemin libre trouvé pour la route',
+    not_a_tool: 'ce n\'est pas un outil',
     no_shortcut: 'pas de raccourci utile à proximité',
     not_connected: 'ce drapeau n\'est pas relié à un entrepôt',
     same_point: 'le départ et l\'arrivée sont au même endroit',
@@ -561,6 +562,39 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
           a_moi: group.some(g => g.owner === w.player)});
       });
       return out.sort((a, b) => b.quantite - a.quantite);
+    },
+    'etendue_eau|water_body': async args => {
+      const [p, i] = argPoint(args, 0, 'etendue_eau');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 4;
+      const r = await query('water ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? {taille: r.size, ouverte: r.open} : null;
+    },
+    'mer|sea|pres_de_la_mer': async args => {
+      // The sea: 400 water nodes or more joined together (a lake is smaller)
+      const [p, i] = argPoint(args, 0, 'mer');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 4;
+      const r = await query('water ' + p.x + ' ' + p.y + ' ' + radius + ' 400');
+      return !!(r.ok && r.size >= 400);
+    },
+    'sans_ouvrier|batiments_sans_ouvrier|no_worker': async () => {
+      const r = await query('noworker');
+      return r.ok ? r.list.map(([k, x, y, tool]) => ({type: frBuilding(k), x, y, outil: tool >= 0 ? GOODS[tool] : null})) : [];
+    },
+    'outils_commandes|tool_orders': async () => {
+      const r = await query('tools');
+      const o = {};
+      if (r.ok) for (const [g, n] of r.list) o[GOODS[g]] = n;
+      return o;
+    },
+    'commander_outil|order_tool': async args => {
+      let n = key(args[0] === undefined ? '' : args[0]);
+      if (GOOD_ALIASES[n]) n = key(GOOD_ALIASES[n]);
+      const idx = GOODS.findIndex(g => key(g) === n);
+      const count = typeof args[1] === 'number' ? Math.round(args[1]) : 1;
+      if (idx < 0) throw new R.ScriptError('commander_outil : quel outil ? "pioche", "faux", "hache", "scie", "pelle", "marteau", "pince", "creuset", "canne à pêche", "couperet", "rouleau" ou "arc"');
+      const r = await query('tools order ' + idx + ' ' + count);
+      if (!r.ok) return refused('commander_outil', r);
+      return r.ordered;
     },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
       const r = await query('flags');
@@ -1403,11 +1437,14 @@ route(q, p)
 #   3. Ensuite, en boucle toutes les 15 s :
 #      - faire grandir l'économie selon les stocks :
 #        bois (bûcherons, forestiers, scierie),
+#        outils qui manquent commandés en priorité à l'atelier (pioches
+#        pour les mines sans mineur, faux pour les fermes sans fermier...),
+#        industrie dès qu'il y a des mines (fonderie, armurerie, atelier),
 #        aliments (blé qui manque -> ferme, blé en trop -> moulin,
 #        farine qui manque -> moulin, farine en trop -> boulangerie, puits,
-#        pêcherie, chasseur, porcherie, abattoir pour les mineurs),
-#        soldats (brasserie, fonderie, armurerie, atelier, charbonnier,
-#        monnaie : bière + épée + bouclier = un soldat)
+#        pêcherie au bord de la mer seulement, chasseur, porcherie, abattoir),
+#        soldats (brasserie, charbonnier, monnaie :
+#        bière + épée + bouclier = un soldat)
 #      - agrandir le royaume SEULEMENT si l'économie suit
 #        (stocks de planches et de pierres, pas trop de chantiers),
 #        ou si on manque de place pour construire
@@ -1601,6 +1638,28 @@ fonction ajouter_batiment(quoi, centre, maxi, raison)
   retourner p
 fin
 
+# Pêcherie : seulement au bord de la mer, jamais au bord d'un lac (le
+# poisson d'un lac s'épuise vite). On garde la place qui voit le plus d'eau.
+fonction poser_peche()
+  ajouter(derniers, {quoi: "pêcherie", tour: tour})
+  si non disponible("pêcherie") alors retourner rien fin
+  notes = []
+  pour chaque l dans places("pêcherie", q, 25) faire
+    n = compter("eau", l, 4)
+    si n > 3 alors ajouter(notes, {lieu: l, nb: n}) fin
+  fin
+  pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
+    si mer(e.lieu) alors
+      p = poser("pêcherie", e.lieu)
+      si p alors
+        afficher "Économie : pêcherie en", p, "au bord de la mer - du poisson pour les mineurs"
+        retourner p
+      fin
+    fin
+  fin
+  retourner rien
+fin
+
 # Bois et pierre
 fonction eco_bois()
   planches = stock("planches")
@@ -1640,12 +1699,9 @@ fonction eco_aliments()
   # les mineurs mangent du pain, du poisson ou de la viande
   nb_mines = 0
   pour chaque m dans MINES_TYPES faire nb_mines = nb_mines + total(m) fin
-  si nb_mines > 0 et total("pêcherie") == 0 alors
-    p = poser_riche("pêcherie", "eau", q, 20)
-    si p alors
-      afficher "Économie : pêcherie en", p, "- du poisson pour les mineurs"
-      retourner p
-    fin
+  si nb_mines > 0 et total("pêcherie") == 0 et non trop_tot("pêcherie") alors
+    p = poser_peche()
+    si p alors retourner p fin
   fin
   si nb_mines > 0 et total("chasseur") == 0 et ajouter_batiment("chasseur", q, 1, "de la viande pour les mineurs") alors retourner vrai fin
   si nb_mines >= 2 alors
@@ -1670,14 +1726,10 @@ fonction eco_soldats()
   # bière : dès qu'il y a du blé, une 2e si elle manque
   si total("brasserie") == 0 et ble >= 5 et ajouter_batiment("brasserie", pres_de("ferme"), 1, "de la bière pour les soldats") alors retourner vrai fin
   si stock("bière") < 3 et ble >= 15 et ajouter_batiment("brasserie", pres_de("ferme"), 2, "il manque de la bière") alors retourner vrai fin
-  # fer : une fonderie dès qu'il y a une mine de fer, une 2e si le minerai s'entasse
-  si total("mine de fer") > 0 et total("fonderie") == 0 et ajouter_batiment("fonderie", pres_de("mine de fer"), 1, "le minerai de fer devient du fer") alors retourner vrai fin
+  # fer : une 2e fonderie si le minerai s'entasse
   si minerai >= 10 et ajouter_batiment("fonderie", pres_de("fonderie"), 2, "trop de minerai de fer (" + texte(minerai) + ")") alors retourner vrai fin
-  # armes : une armurerie dès qu'il y a une fonderie, une 2e si le fer s'entasse
-  si total("fonderie") > 0 et total("armurerie") == 0 et ajouter_batiment("armurerie", pres_de("fonderie"), 1, "des épées et des boucliers") alors retourner vrai fin
+  # armes : une 2e armurerie si le fer s'entasse
   si fer >= 10 et ajouter_batiment("armurerie", pres_de("armurerie"), 2, "trop de fer (" + texte(fer) + ")") alors retourner vrai fin
-  # outils
-  si total("fonderie") > 0 et total("atelier") == 0 et ajouter_batiment("atelier", pres_de("fonderie"), 1, "des outils pour les nouveaux ouvriers") alors retourner vrai fin
   # charbon sans mine de charbon : charbonnier
   si total("fonderie") > 0 et charbon < 3 et total("mine de charbon") == 0 et ble >= 10 et ajouter_batiment("charbonnier", q, 1, "il manque du charbon et il n'y a pas de mine de charbon") alors retourner vrai fin
   # or
@@ -1685,9 +1737,53 @@ fonction eco_soldats()
   retourner rien
 fin
 
+# Industrie : dès qu'on a une mine de fer ou de charbon (ou du minerai,
+# du fer, du charbon en stock), fonderie, armurerie (la forge) et atelier,
+# tous en même temps, sans attendre que l'un soit fini
+fonction eco_industrie()
+  mines_metal = total("mine de fer") + total("mine de charbon")
+  si mines_metal == 0 et stock("minerai de fer") + stock("fer") + stock("charbon") == 0 alors retourner rien fin
+  centre = pres_de("mine de fer")
+  si total("mine de fer") == 0 alors centre = pres_de("mine de charbon") fin
+  ajouter_batiment("fonderie", centre, 1, "industrie : le minerai de fer devient du fer")
+  ajouter_batiment("armurerie", pres_de("fonderie"), 1, "industrie : forge des épées et des boucliers")
+  ajouter_batiment("atelier", pres_de("fonderie"), 1, "industrie : fabrique les outils")
+fin
+
+# Outils : en priorité, ceux qui manquent pour former les ouvriers des
+# bâtiments qui ne travaillent pas (pioches pour les mines, faux pour les
+# fermes, haches pour les bûcherons...). On les commande à l'atelier.
+fonction eco_outils()
+  demandes = []
+  distincts = []
+  pour chaque b dans sans_ouvrier() faire
+    si b.outil != rien alors
+      ajouter(demandes, b.outil)
+      si non contient(distincts, b.outil) alors ajouter(distincts, b.outil) fin
+    fin
+  fin
+  si longueur(demandes) == 0 alors retourner rien fin
+  si total("atelier") == 0 alors ajouter_batiment("atelier", q, 1, "il manque des outils") fin
+  commandes = outils_commandes()
+  pour chaque o dans distincts faire
+    n = 0
+    pour chaque d dans demandes faire
+      si d == o alors n = n + 1 fin
+    fin
+    deja = stock(o) + commandes[o]
+    si deja < n alors
+      commander_outil(o, n - deja)
+      afficher "Outils :", n - deja, o, "commandé(s) en priorité à l'atelier -", n, "bâtiment(s) sans ouvrier faute de", o
+    fin
+  fin
+fin
+
 # Un nouveau bâtiment par partie de l'économie et par tour,
 # et pas plus de 4 chantiers à la fois (sans compter les mines)
 fonction economie()
+  # d'abord les outils qui manquent et l'industrie, sans limite
+  eco_outils()
+  eco_industrie()
   pour chaque partie dans [eco_bois, eco_aliments, eco_soldats] faire
     si chantiers_eco() < 4 alors partie() fin
   fin
@@ -2361,6 +2457,9 @@ ${H('montagnes(x, y, rayon)', 'Points de montagne de votre territoire où un dra
 ${H('panneaux(x, y, rayon)', 'Panneaux des géologues : liste de <code>{x, y, ressource, quantite}</code> ; ressource : "charbon", "fer", "or", "granite", "eau" ou "rien". Sans position : tous les panneaux de votre territoire.')}
 ${H('sonder(x, y, rayon)', 'Ce qu\'il y a autour d\'un point (rayon 8), pour choisir où s\'agrandir : <code>{total, inconnu, terre, eau, montagne, autre, arbres, pierres, ennemi}</code> (nombre de cases ; <code>inconnu</code> : jamais explorées).')}
 ${H('gisements_pierres()', 'Les gisements de pierres découverts (tas à 3 cases ou moins les uns des autres) : <code>{x, y, tas, quantite, a_moi}</code>, les plus gros d\'abord.')}
+${H('sans_ouvrier()', 'Vos bâtiments terminés qui n\'ont pas d\'ouvrier : <code>{type, x, y, outil}</code> (l\'outil qu\'il faut pour former l\'ouvrier, ou <code>rien</code>).')}
+${H('commander_outil(nom, n), outils_commandes()', 'Commande n outils à l\'atelier (ils sont fabriqués en priorité, comme dans la fenêtre Outils du jeu ; n négatif : annule), et les outils commandés en attente.')}
+${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il y a la mer à moins de 4 cases (une étendue d\'eau d\'au moins 400 cases, un lac est plus petit) ; <code>etendue_eau</code> : <code>{taille, ouverte}</code> de la plus grande étendue d\'eau proche.')}
 ${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}

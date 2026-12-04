@@ -304,6 +304,8 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `sonder(x, y, rayon)` | Ce qu'il y a autour d'un point : cases inconnues, terre, eau, montagne, arbres, pierres, ennemi |
 | `gisements_pierres()` | Gisements de pierres découverts, les plus gros d'abord |
 | `liste_drapeaux()`, `bouchons(n)`, `raccourci(x, y)` | Vos drapeaux et leurs marchandises en attente ; route directe là où le réseau fait un grand détour |
+| `sans_ouvrier()`, `commander_outil(nom, n)` | Bâtiments sans ouvrier et l'outil qui leur manque ; commander des outils à l'atelier |
+| `mer(x, y)` | Vrai au bord de la mer (pas d'un lac) |
 | `carrieres_vides()` | Carrières terminées sans plus de pierres à portée (à démolir avec `detruire`) |
 | `fenetre()`, `fermer_fenetre()` | Fenêtre d'information ouverte dans le jeu, et la fermer (la case « fermer les fenêtres d'info » le fait toute seule) |
 | `montagnes(x, y, rayon)`, `panneaux(x, y, rayon)` | Coins de montagne où poser un drapeau pour un géologue ; panneaux posés par les géologues (`ressource` : charbon, fer, or, granite, eau ; `quantite`) ; `panneaux()` : tout le territoire |
