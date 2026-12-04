@@ -1028,10 +1028,56 @@ sinon
 fin
 afficher "Bâtiments débloqués :", batiments_disponibles()
 `,
-    'Mes fonctions': `# Mes fonctions : à utiliser depuis un autre programme avec  utiliser("Mes fonctions")
-# (ou depuis la ligne > après avoir exécuté ce programme)
+    'Mes fonctions': `# =====================================================================
+#  Mes fonctions : bibliothèque de base
+#  Dans un autre programme, écrire au début :  utiliser("Mes fonctions")
+# =====================================================================
 
-# Construit un bâtiment en p, le relie aux routes et y met des drapeaux. Renvoie p, ou rien.
+# ---------- Outils sur les positions ----------
+
+# La position de la liste la plus proche du centre (ou rien si la liste est vide)
+fonction plus_proche(lieux, centre)
+  meilleur = rien
+  dist_record = 0
+  pour chaque l dans lieux faire
+    d = distance(l, centre)
+    si meilleur == rien ou d < dist_record alors
+      meilleur = l
+      dist_record = d
+    fin
+  fin
+  retourner meilleur
+fin
+
+# La position de la liste la plus loin du centre (ou rien)
+fonction plus_loin(lieux, centre)
+  meilleur = rien
+  dist_record = -1
+  pour chaque l dans lieux faire
+    d = distance(l, centre)
+    si d > dist_record alors
+      meilleur = l
+      dist_record = d
+    fin
+  fin
+  retourner meilleur
+fin
+
+# ---------- Compter ses bâtiments ----------
+
+# Bâtiments terminés + chantiers en cours de ce type
+fonction total(quoi)
+  retourner nombre(quoi) + chantiers(quoi)
+fin
+
+# vrai si on n'a encore ni bâtiment ni chantier de ce type
+fonction absent(quoi)
+  retourner total(quoi) == 0
+fin
+
+# ---------- Construire ----------
+
+# Construit en p, relie aux routes et met des drapeaux. Renvoie p, ou rien si impossible.
 fonction poser(quoi, p)
   si p == rien alors retourner rien fin
   si non construire(quoi, p) alors retourner rien fin
@@ -1043,26 +1089,114 @@ fonction poser(quoi, p)
   retourner p
 fin
 
-# Pose un bâtiment à la place libre la plus proche d'un point
+# À la place libre la plus proche d'un point
 fonction poser_pres(quoi, centre, rayon)
+  si non disponible(quoi) alors retourner rien fin
   retourner poser(quoi, chercher_place(quoi, centre, rayon))
 fin
 
-# Pose un bâtiment là où il y a le plus d'une ressource autour ("arbres" ou "pierres")
-fonction poser_riche(quoi, ressource, rayon)
-  meilleur = rien
-  record = 0
-  pour chaque lieu dans places(quoi, qg(), rayon) faire
-    n = compter(ressource, lieu, 6)
-    si n > record alors
-      record = n
-      meilleur = lieu
-    fin
-  fin
-  retourner poser(quoi, meilleur)
+# Près du QG (rayon 15)
+fonction poser_qg(quoi)
+  retourner poser_pres(quoi, qg(), 15)
 fin
 
-afficher "Fonctions prêtes :", fonctions()
+# Là où il y a le plus d'une ressource autour : "arbres" ou "pierres"
+fonction poser_riche(quoi, ressource, rayon)
+  si non disponible(quoi) alors retourner rien fin
+  notes = []
+  pour chaque l dans places(quoi, qg(), rayon) faire
+    n = compter(ressource, l, 6)
+    si n > 0 alors ajouter(notes, {lieu: l, nb: n}) fin
+  fin
+  pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
+    p = poser(quoi, e.lieu)
+    si p alors retourner p fin
+  fin
+  afficher "Pas de place pour", quoi, "près de", ressource
+  retourner rien
+fin
+
+# Le plus loin possible du QG (pour agrandir le territoire avec un bâtiment militaire)
+fonction poser_loin(quoi, rayon)
+  si non disponible(quoi) alors retourner rien fin
+  candidats = places(quoi, qg(), rayon)
+  pour chaque p dans trier(candidats, fonction(l) retourner -distance(l, qg()) fin) faire
+    r = poser(quoi, p)
+    si r alors retourner r fin
+  fin
+  retourner rien
+fin
+
+# Construit jusqu'à en avoir n au total (bâtiments + chantiers). Renvoie le nombre ajouté.
+fonction avoir(quoi, n)
+  ajoutes = 0
+  tant que total(quoi) < n faire
+    si poser_qg(quoi) == rien alors
+      afficher "Impossible d'avoir", n, quoi, ": il y en a", total(quoi)
+      retourner ajoutes
+    fin
+    ajoutes = ajoutes + 1
+  fin
+  retourner ajoutes
+fin
+
+# ---------- Routes ----------
+
+# Relie tous les bâtiments qui ne sont pas reliés à un entrepôt. Renvoie le nombre de routes faites.
+fonction relier_tout()
+  faits = 0
+  pour chaque b dans batiments() faire
+    i = info(b.x, b.y)
+    si i.drapeau != rien alors
+      d = info(i.drapeau)
+      si non d.relie alors
+        si relier(b, 20) alors faits = faits + 1 fin
+      fin
+    fin
+  fin
+  afficher faits, "bâtiment(s) relié(s)"
+  retourner faits
+fin
+
+# ---------- Économie ----------
+
+# vrai si on a moins de seuil de cette marchandise
+fonction manque(marchandise, seuil)
+  retourner stock(marchandise) < seuil
+fin
+
+# Affiche les stocks importants
+fonction rapport()
+  afficher "Bois", stock("bois"), "| Planches", stock("planches"), "| Pierres", stock("pierres")
+  afficher "Poisson", stock("poisson"), "| Pain", stock("pain"), "| Viande", stock("viande")
+  afficher "Fer", stock("fer"), "| Charbon", stock("charbon"), "| Or", stock("or")
+  afficher "Soldats", habitants("soldats"), "| Assistants", habitants("assistants"), "| Chantiers", chantiers()
+fin
+
+# Liste (et marque sur la carte) les bâtiments qui produisent moins que seuil %
+fonction improductifs(seuil)
+  liste_lente = []
+  pour chaque b dans batiments() faire
+    si non b.chantier alors
+      i = info(b.x, b.y)
+      si i.productivite != rien et i.productivite < seuil alors
+        ajouter(liste_lente, b)
+        afficher b.type, "en", pos(b), ":", i.productivite, "%"
+        marquer(b, "#ff8577")
+      fin
+    fin
+  fin
+  retourner liste_lente
+fin
+
+# ---------- Exploration ----------
+
+# Envoie un géologue au drapeau le plus proche du point (montagne)
+fonction prospecter(p)
+  si geologue(p) alors afficher "Géologue envoyé en", p fin
+fin
+
+afficher "Mes fonctions chargées :", longueur(fonctions()), "fonctions"
 `,
     'Économie de base': `# Bois, pierre et planches : un bâtiment de chaque, reliés au QG
 q = qg()

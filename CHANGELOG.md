@@ -3,6 +3,14 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 4 décembre 2026 — console : bibliothèque de fonctions de base
+
+- L'exemple **« Mes fonctions »** devient une bibliothèque complète à reprendre avec `utiliser("Mes fonctions")` :
+  construire et relier (`poser`, `poser_pres`, `poser_qg`, `poser_riche` près des arbres ou des pierres,
+  `poser_loin` pour agrandir le territoire, `avoir("bûcheron", 3)`), compter (`total`, `absent`), routes
+  (`relier_tout`), économie (`manque`, `rapport`, `improductifs`), positions (`plus_proche`, `plus_loin`) et
+  `prospecter`.
+
 ## 4 décembre 2026 — console : vos fonctions réutilisables, commenter des lignes
 
 - Les **fonctions** (`fonction nom(…) … fin`) et les variables d'un programme restent utilisables dans la ligne de
