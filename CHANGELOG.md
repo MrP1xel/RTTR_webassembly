@@ -3,6 +3,15 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 6 décembre 2026 — console : soldats pour les bâtiments militaires
+
+- Nouvelle fonction `soldats()` : soldats libres dans les entrepôts, recrues possibles (assistants, bière, épées,
+  boucliers), chantiers militaires et soldats de chaque bâtiment militaire.
+- « Partie automatique » ne construit plus de bâtiment militaire (agrandissement, forteresses, frontières) sans
+  soldat libre pour l'occuper. Le recrutement est toujours au maximum. Quand il n'y a plus de soldat libre,
+  l'intérieur ne garde qu'un soldat et les autres partent occuper les bâtiments vides et les frontières ; la bière
+  (dès la priorité 2) et les armes passent en priorité.
+
 ## 6 décembre 2026 — console : priorités de la partie automatique
 
 - « Partie automatique » avance par étapes : 1. la filière du bois (et de la pierre), 2. la nourriture (fermes,

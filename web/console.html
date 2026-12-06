@@ -632,6 +632,13 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const r = await query('enemies');
       return r.ok ? {terres: r.land, militaires: r.military, plus_proche: r.nearest ? pos(r.nearest) : null} : null;
     },
+    'soldats|soldiers': async () => {
+      const r = await query('soldiers');
+      if (!r.ok) return null;
+      return {libres: r.free, assistants: r.helpers, epees: r.swords, boucliers: r.shields, biere: r.beer, chantiers: r.sites,
+        recrues: Math.min(r.helpers, r.swords, r.shields, r.beer),
+        batiments: r.buildings.map(b => ({x: b[0], y: b[1], soldats: b[2], voulus: b[3], max: b[4], zone: b[5]}))};
+    },
     'militaire|military_settings': async () => {
       const r = await query('military');
       if (!r.ok) return null;
@@ -1556,8 +1563,12 @@ route(q, p)
 #        manque (blé, eau, fer, planches, charbon, nourriture des mines)
 #      - sécuriser les frontières face à l'ennemi : forteresses, catapultes
 #      - des forteresses aussi au milieu du territoire
-#      - dès qu'on voit des ennemis : recrutement au maximum, plus de
-#        soldats dans les bâtiments, deux armureries, brasseries, fonderies
+#      - jamais de bâtiment militaire sans soldat libre pour l'occuper ;
+#        recrutement toujours au maximum ; s'il n'y a plus de soldat,
+#        l'intérieur ne garde qu'un soldat et les autres vont aux
+#        frontières, et bière et armes passent en priorité
+#      - dès qu'on voit des ennemis : plus de soldats dans les
+#        bâtiments, deux armureries, brasseries, fonderies
 #      - relier vite les points d'un grand territoire par des routes directes
 #      - relier automatiquement les routes qui ne sont plus connectées
 #      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
@@ -1954,7 +1965,7 @@ fin
 fonction eco_soldats()
   ble = stock("blé")
   # en guerre : deux armureries, deux brasseries, deux fonderies
-  si en_guerre alors
+  si en_guerre ou penurie alors
     si total("fonderie") > 0 et ajouter_batiment("armurerie", pres_de("armurerie"), 2, "ennemis en vue : plus d'armes") alors retourner vrai fin
     si total("brasserie") > 0 et ajouter_batiment("brasserie", pres_de("brasserie"), 2, "ennemis en vue : plus de bière") alors retourner vrai fin
     si total("mine de fer") > 0 et ajouter_batiment("fonderie", pres_de("fonderie"), 2, "ennemis en vue : plus de fer") alors retourner vrai fin
@@ -2113,17 +2124,29 @@ fonction economie()
     eco_ble()
     si chantiers_eco() < 4 alors eco_aliments() fin
   fin
+  # la bière dès qu'il y a du blé, les armes dès qu'il y a du fer :
+  # sans soldats, les bâtiments militaires restent vides
+  si etape >= 2 ou penurie alors eco_soldats() fin
   si etape >= 3 alors
     eco_industrie()
   fin
   si etape >= 4 alors
     eco_monnaie()
-    eco_soldats()
   fin
 fin
 
 # Combien de bâtiments militaires peut-on construire en même temps ?
 fonction chantiers_militaires_permis()
+  # pas de bâtiment militaire sans soldat pour l'occuper
+  dispo = soldats_disponibles()
+  si dispo < 1 alors
+    si non sans_soldat_dit alors
+      afficher "Pas de soldat libre pour un nouveau bâtiment militaire : on attend que l'armée en produise"
+      sans_soldat_dit = vrai
+    fin
+    retourner 0
+  fin
+  sans_soldat_dit = faux
   planches = stock("planches")
   pierres = stock("pierres")
   base = nombre("scierie") >= 1 et nombre("bûcheron") >= 2 et chantiers_eco() <= 2
@@ -2433,7 +2456,7 @@ fonction repartir_selon_demande()
   regler("céréales", "moulin", v, raison)
   v = 4
   raison = "normal"
-  si biere < 3 ou en_guerre alors
+  si biere < 3 ou en_guerre ou penurie alors
     v = 8
     raison = "il manque de la bière pour les soldats"
   sinon si biere > 20 alors
@@ -2477,7 +2500,7 @@ fonction repartir_selon_demande()
   si minerai >= 5 et fer < 5 alors
     regler("charbon", "fonderie", 10, "du minerai attend d'être fondu")
     regler("charbon", "armurerie", 5, "le fer d'abord")
-  sinon si fer >= 10 ou en_guerre alors
+  sinon si fer >= 10 ou en_guerre ou penurie alors
     regler("charbon", "fonderie", 6, "assez de fer")
     regler("charbon", "armurerie", 10, "tout pour l'armée : des armes")
   sinon
@@ -2504,6 +2527,7 @@ fin
 # catapulte à côté de chaque forteresse qui voit l'ennemi
 fonction securiser()
   si stock("planches") < 25 ou stock("pierres") < 20 alors retourner rien fin
+  si soldats_disponibles() < 2 alors retourner rien fin
   genre = "forteresse"
   si non disponible(genre) alors genre = "tour de guet" fin
   si disponible(genre) et chantiers(genre) == 0 alors
@@ -2562,6 +2586,7 @@ fin
 # toute forteresse (et du QG), si elle en est à 14 cases ou plus
 fonction forteresses_interieures()
   si stock("planches") < 25 ou stock("pierres") < 20 alors retourner rien fin
+  si soldats_disponibles() < 3 alors retourner rien fin
   genre = "forteresse"
   si non disponible(genre) alors genre = "tour de guet" fin
   si non disponible(genre) ou chantiers(genre) > 0 alors retourner rien fin
@@ -2584,24 +2609,65 @@ fonction forteresses_interieures()
 fin
 
 # ---------------------------------------------------------------- 3. armée
-# Dès qu'on voit des ennemis : recrutement au maximum, plus de soldats dans
-# les bâtiments, et l'économie des soldats passe en priorité (en_guerre)
+# Un bâtiment militaire sans soldat ne sert à rien. Le recrutement est
+# toujours au maximum (un soldat = un assistant + une bière + une épée +
+# un bouclier). S'il n'y a plus de soldat libre, on baisse l'occupation des
+# bâtiments de l'intérieur : leurs soldats en trop partent occuper les
+# bâtiments vides et les frontières, et la bière et les armes passent avant
+# tout (penurie). Dès qu'on voit des ennemis, ou à la priorité 4, plus de
+# soldats dans les bâtiments (en_guerre) quand il y en a assez.
 en_guerre = faux
 ennemis_dit = faux
+penurie = faux
+sans_soldat_dit = faux
+
+# Soldats qui peuvent encore occuper un nouveau bâtiment militaire : les
+# libres et les recrues possibles, moins les bâtiments vides et les chantiers
+fonction soldats_disponibles()
+  s = soldats()
+  si s == rien alors retourner 99 fin
+  vides = 0
+  pour chaque b dans s.batiments faire
+    si b.soldats == 0 alors vides = vides + 1 fin
+  fin
+  retourner s.libres + s.recrues - s.chantiers - vides
+fin
+
 fonction armee()
   e = ennemis()
   vus = e != rien et e.terres > 0
-  si non vus et etape < 4 alors retourner rien fin
   si vus et non ennemis_dit alors
     afficher "Ennemis repérés (", e.militaires, "bâtiments militaires vus ) : on recrute plus de soldats"
     ennemis_dit = vrai
   fin
-  en_guerre = vrai
+  si vus ou etape >= 4 alors en_guerre = vrai fin
+  s = soldats()
+  si s == rien alors retourner rien fin
+  libres = s.libres + s.recrues
+  vides = 0
+  pour chaque b dans s.batiments faire
+    si b.soldats == 0 alors vides = vides + 1 fin
+  fin
+  voulus = [["recrutement", 10]]
+  si libres == 0 et vides + s.chantiers > 0 alors
+    voulus = [["recrutement", 10], ["interieur", 0], ["milieu", 2], ["frontiere", 5]]
+    si non penurie alors
+      afficher "Armée : plus de soldat libre (", vides, "bâtiment(s) militaire(s) vide(s),", s.chantiers, "en chantier) : l'intérieur garde 1 soldat, les autres vont aux frontières ; bière et armes en priorité"
+      si s.assistants == 0 alors afficher "   (il manque aussi des assistants pour recruter)" fin
+    fin
+    penurie = vrai
+  sinon si libres >= 5 et en_guerre alors
+    voulus = [["recrutement", 10], ["interieur", 3], ["milieu", 6], ["frontiere", 8]]
+    penurie = faux
+  sinon si libres >= 3 alors
+    voulus = [["recrutement", 10], ["interieur", 1], ["milieu", 4], ["frontiere", 8]]
+    penurie = faux
+  fin
   reglages = militaire()
-  pour chaque r dans [["recrutement", 10], ["frontiere", 8], ["milieu", 6], ["interieur", 3]] faire
-    si reglages[r[1]] < r[2] alors
+  pour chaque r dans voulus faire
+    si reglages[r[1]] != r[2] alors
       regler_militaire(r[1], r[2])
-      afficher "Armée :", r[1], "réglé à", r[2]
+      afficher "Armée :", r[1], "réglé à", r[2], "(", libres, "soldat(s) libre(s) )"
     fin
   fin
 fin
@@ -2744,6 +2810,7 @@ tour = 0
 tant que vrai faire
   tour = tour + 1
   fermer_fenetre()
+  armee()
   economie()
   si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
   si etape >= 3 alors
@@ -2759,7 +2826,6 @@ tant que vrai faire
   si tour % 4 == 2 alors securiser() fin
   si tour % 6 == 3 alors entrepots() fin
   si tour % 4 == 0 alors forteresses_interieures() fin
-  si tour % 2 == 0 alors armee() fin
   relier_territoire()
   relier_routes()
   si tour % 2 == 1 alors surveiller_fermes() fin
@@ -2769,7 +2835,7 @@ tant que vrai faire
   si tour % 2 == 0 alors relier_tout() fin
   si tour % 10 == 0 alors
     afficher "Tour", tour, ": planches", stock("planches"), "pierres", stock("pierres"), "| blé", stock("blé"), "farine", stock("farine"), "pain", stock("pain"), "eau", stock("eau"), "poisson", stock("poisson"), "viande", stock("viande")
-    afficher "   bière", stock("bière"), "minerai", stock("minerai de fer"), "fer", stock("fer"), "charbon", stock("charbon"), "épées", stock("épée"), "boucliers", stock("bouclier"), "| soldats", habitants("soldats")
+    afficher "   bière", stock("bière"), "minerai", stock("minerai de fer"), "fer", stock("fer"), "charbon", stock("charbon"), "épées", stock("épée"), "boucliers", stock("bouclier"), "| soldats libres", soldats_disponibles()
   fin
   attendre(15)
 fin
@@ -3224,6 +3290,7 @@ ${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il
 ${H('forets(n)', 'Les forêts de votre territoire (au moins n arbres, 4 par défaut, dans un carré de 8 cases) : <code>{x, y, arbres}</code>, les plus grandes d\'abord.')}
 ${H('repartition(), repartir(marchandise, bâtiment, valeur)', 'La répartition des marchandises du jeu (<code>{marchandise, batiment, valeur}</code>, valeur de 0 à 10) et la régler : <code>repartir("blé", "moulin", 8)</code>. La nourriture des mines se règle avec "poisson".')}
 ${H('ennemis()', 'Les autres joueurs vus sur la carte : <code>{terres, militaires, plus_proche}</code> (cases de leur territoire, leurs bâtiments militaires, le plus proche de votre QG).')}
+${H('soldats()', 'Les soldats : <code>libres</code> (dans les entrepôts), <code>recrues</code> possibles (assistants, <code>biere</code>, <code>epees</code>, <code>boucliers</code>), <code>chantiers</code> militaires et la liste des <code>batiments</code> militaires avec <code>soldats</code>, <code>voulus</code>, <code>max</code> et <code>zone</code> (interieur, milieu, frontiere, port).')}
 ${H('militaire(), regler_militaire(nom, valeur)', 'Les réglages militaires du jeu (<code>recrutement</code> 0-10, <code>grade</code>, <code>defenseurs</code>, <code>attaquants</code> 0-5, occupation des bâtiments <code>interieur</code>, <code>milieu</code>, <code>frontiere</code>, <code>ports</code> 0-8) et en changer un.')}
 ${H('relier_directement(a, b, ratio)', 'Une route directe entre deux drapeaux ou bâtiments si le chemin par les routes est au moins ratio % plus long (150 par défaut) ou s\'ils ne sont pas reliés.')}
 ${H('drapeaux_isoles()', 'Vos drapeaux (et les routes qui en partent) qui ne rejoignent plus aucun entrepôt : <code>{x, y, marchandises, routes}</code>.')}

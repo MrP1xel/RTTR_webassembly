@@ -1,4 +1,4 @@
-From 63d36c2fc845bc6b2b111b5d01aa403270475cf3 Mon Sep 17 00:00:00 2001
+From b738df3c0ffe5b58142abaf75e9ccb1a22d5afcb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1578 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1621 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1582 insertions(+), 1 deletion(-)
+ 3 files changed, 1625 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..8d13ec12
+index 00000000..25532a38
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1578 @@
+@@ -0,0 +1,1621 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -63,6 +63,8 @@ index 00000000..8d13ec12
 +#    include "pathfinding/PathConditionRoad.h"
 +#    include "pathfinding/RoadPathFinder.h"
 +#    include "buildings/nobBaseWarehouse.h"
++#    include "BuildingRegister.h"
++#    include "buildings/noBuildingSite.h"
 +#    include "world/GameWorld.h"
 +#    include "world/GameWorldView.h"
 +#    include "nodeObjs/noFlag.h"
@@ -1037,6 +1039,45 @@ index 00000000..8d13ec12
 +    return out + "]}";
 +}
 +
++/// Soldiers: free ones in the warehouses, what recruiting needs there (helpers, swords, shields, beer),
++/// military buildings [x, y, troops, wanted, max, zone] and the number of military building sites
++std::string cmdSoldiers(Context& c)
++{
++    const BuildingRegister& reg = c.world.getPlayer(c.player).getBuildingRegister();
++    unsigned free = 0, helpers = 0, swords = 0, shields = 0, beer = 0;
++    for(const nobBaseWarehouse* wh : reg.getStorehouses())
++    {
++        const Inventory& inv = wh->getInventory();
++        for(const Job j : SOLDIER_JOBS)
++            free += inv[j];
++        helpers += inv[Job::Helper];
++        swords += inv[GoodType::Sword];
++        shields += inv[GoodType::ShieldRomans];
++        beer += inv[GoodType::Beer];
++    }
++    unsigned sites = 0;
++    for(const noBuildingSite* site : reg.getBuildingSites())
++        if(BuildingProperties::isMilitary(site->getBuildingType()))
++            sites++;
++    static const char* const zones[] = {"interieur", "milieu", "port", "frontiere"};
++    std::string out = "{\"ok\":true,\"free\":" + std::to_string(free) + ",\"helpers\":" + std::to_string(helpers)
++                      + ",\"swords\":" + std::to_string(swords) + ",\"shields\":" + std::to_string(shields)
++                      + ",\"beer\":" + std::to_string(beer) + ",\"sites\":" + std::to_string(sites)
++                      + ",\"buildings\":[";
++    bool first = true;
++    for(const nobMilitary* mil : reg.getMilitaryBuildings())
++    {
++        if(!first)
++            out += ',';
++        first = false;
++        const MapPoint pt = mil->getPos();
++        out += '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(mil->getNumTroops()) + ','
++               + std::to_string(mil->calcRequiredNumTroops()) + ',' + std::to_string(mil->getMaxTroopsCt()) + ",\""
++               + zones[static_cast<unsigned>(mil->getFrontierDistance())] + "\"]";
++    }
++    return out + "]}";
++}
++
 +/// Other players seen on the map: explored nodes they own and their military buildings
 +std::string cmdEnemies(Context& c)
 +{
@@ -1549,6 +1590,8 @@ index 00000000..8d13ec12
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "soldiers")
++        return cmdSoldiers(c);
 +    if(cmd == "enemies")
 +        return cmdEnemies(c);
 +    if(cmd == "forests")
