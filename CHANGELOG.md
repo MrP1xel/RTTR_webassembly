@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 6 décembre 2026 — console : priorités de la partie automatique
+
+- « Partie automatique » avance par étapes : 1. la filière du bois (et de la pierre), 2. la nourriture (fermes,
+  moulin, boulangerie, puits, cochons et abattoir), 3. les mines (géologues, mines, fonderie, armurerie), 4. tout pour
+  l'armée (recrutement au maximum, deux armureries et brasseries, fer et charbon vers les armes, monnaie). Une étape
+  commence quand la précédente est en place ; les étapes déjà en place restent entretenues.
+
 ## 6 décembre 2026 — console : routes à l'écart des champs, fermes improductives
 
 - Les routes construites par la console (relier, raccourcis, routes directes, routes de secours) passent à l'écart

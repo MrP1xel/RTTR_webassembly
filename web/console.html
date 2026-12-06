@@ -1566,6 +1566,9 @@ route(q, p)
 #        grand détour, drapeaux sur les routes (plus de porteurs)
 #  Les fenêtres d'information du jeu sont fermées toutes seules
 #  (case « fermer les fenêtres d'info » en haut de la console).
+#  PRIORITÉS : 1. la filière du bois (et de la pierre), 2. la nourriture,
+#  3. les mines, 4. tout pour l'armée (recrutement au maximum, deux
+#  armureries, deux brasseries, fer et charbon vers les armes)
 #  Pour arrêter : bouton ■ Arrêter (ou Échap).
 #  On peut le relancer : ce qui existe déjà n'est pas reconstruit.
 # ======================================================================
@@ -2051,14 +2054,71 @@ fin
 
 # Un nouveau bâtiment par partie de l'économie et par tour,
 # et pas plus de 4 chantiers à la fois (sans compter les mines)
+# ---------------------------------------------------------------- priorités
+# 1. la filière du bois (et de la pierre), 2. la nourriture, 3. les mines,
+# 4. tout pour l'armée. Une étape ne commence que quand la précédente est
+# en place ; les étapes déjà en place restent entretenues.
+etape = 0
+debut_etape = 0
+NOMS_ETAPES = ["bois et pierre", "nourriture", "mines", "tout pour l'armée"]
+
+# vrai si on a n bâtiments terminés de ce type (ou s'il n'est pas débloqué)
+fonction a_au_moins(quoi, n)
+  retourner non disponible(quoi) ou nombre(quoi) >= n
+fin
+
+fonction bois_en_place()
+  pierres_ok = a_au_moins("carrière", 1) ou longueur(gisements_pierres()) == 0
+  retourner a_au_moins("scierie", 1) et a_au_moins("bûcheron", 2) et a_au_moins("forestier", 1) et pierres_ok et (stock("planches") >= 10 ou etape >= 2)
+fin
+
+fonction nourriture_en_place()
+  viande_ok = a_au_moins("porcherie", 1) et a_au_moins("abattoir", 1)
+  retourner a_au_moins("ferme", 2) et a_au_moins("moulin", 1) et a_au_moins("boulangerie", 1) et a_au_moins("puits", 1) et viande_ok
+fin
+
+# des mines de charbon et de fer qui tournent ; s'il n'y en a pas après
+# 10 minutes à les chercher, on passe quand même à l'armée
+fonction mines_en_place()
+  si a_au_moins("mine de charbon", 1) et a_au_moins("mine de fer", 1) alors retourner vrai fin
+  retourner tour - debut_etape >= 40
+fin
+
+fonction choisir_etape()
+  nouvelle = 4
+  si non bois_en_place() alors
+    nouvelle = 1
+  sinon si non nourriture_en_place() alors
+    nouvelle = 2
+  sinon si etape < 3 ou non mines_en_place() alors
+    nouvelle = 3
+    si etape == 3 et mines_en_place() alors nouvelle = 4 fin
+  fin
+  # on ne revient pas en arrière pour les mines : une fois l'armée lancée, elle le reste
+  si etape == 4 et nouvelle == 3 alors nouvelle = 4 fin
+  si nouvelle != etape alors
+    etape = nouvelle
+    debut_etape = tour
+    afficher "=== Priorité", etape, ":", NOMS_ETAPES[etape], "==="
+    si etape == 4 alors en_guerre = vrai fin
+  fin
+fin
+
 fonction economie()
-  # d'abord les outils qui manquent et l'industrie, sans limite
+  choisir_etape()
+  # toujours : les outils qui manquent et la filière du bois
   eco_outils()
-  eco_ble()
-  eco_industrie()
-  eco_monnaie()
-  pour chaque partie dans [eco_bois, eco_aliments, eco_soldats] faire
-    si chantiers_eco() < 4 alors partie() fin
+  eco_bois()
+  si etape >= 2 alors
+    eco_ble()
+    si chantiers_eco() < 4 alors eco_aliments() fin
+  fin
+  si etape >= 3 alors
+    eco_industrie()
+  fin
+  si etape >= 4 alors
+    eco_monnaie()
+    eco_soldats()
   fin
 fin
 
@@ -2407,8 +2467,8 @@ fonction repartir_selon_demande()
     regler("fer", "atelier", 10, texte(outils_manquants) + " ouvrier(s) attendent un outil")
     regler("fer", "armurerie", 3, "les outils d'abord")
   sinon
-    regler("fer", "atelier", 3, "pas d'outil qui manque")
-    regler("fer", "armurerie", 9, "des armes pour les soldats")
+    regler("fer", "atelier", 2, "pas d'outil qui manque")
+    regler("fer", "armurerie", 10, "des armes pour les soldats")
   fin
   # planches : l'atelier en a besoin pour les outils
   si outils_manquants > 0 alors regler("planches", "atelier", 7, "il manque des outils") sinon regler("planches", "atelier", 3, "normal") fin
@@ -2417,9 +2477,9 @@ fonction repartir_selon_demande()
   si minerai >= 5 et fer < 5 alors
     regler("charbon", "fonderie", 10, "du minerai attend d'être fondu")
     regler("charbon", "armurerie", 5, "le fer d'abord")
-  sinon si fer >= 10 alors
-    regler("charbon", "fonderie", 5, "assez de fer")
-    regler("charbon", "armurerie", 10, "du fer attend d'être forgé")
+  sinon si fer >= 10 ou en_guerre alors
+    regler("charbon", "fonderie", 6, "assez de fer")
+    regler("charbon", "armurerie", 10, "tout pour l'armée : des armes")
   sinon
     regler("charbon", "fonderie", 8, "normal")
     regler("charbon", "armurerie", 8, "normal")
@@ -2527,13 +2587,16 @@ fin
 # Dès qu'on voit des ennemis : recrutement au maximum, plus de soldats dans
 # les bâtiments, et l'économie des soldats passe en priorité (en_guerre)
 en_guerre = faux
+ennemis_dit = faux
 fonction armee()
   e = ennemis()
-  si e == rien ou e.terres == 0 alors retourner rien fin
-  si non en_guerre alors
+  vus = e != rien et e.terres > 0
+  si non vus et etape < 4 alors retourner rien fin
+  si vus et non ennemis_dit alors
     afficher "Ennemis repérés (", e.militaires, "bâtiments militaires vus ) : on recrute plus de soldats"
-    en_guerre = vrai
+    ennemis_dit = vrai
   fin
+  en_guerre = vrai
   reglages = militaire()
   pour chaque r dans [["recrutement", 10], ["frontiere", 8], ["milieu", 6], ["interieur", 3]] faire
     si reglages[r[1]] < r[2] alors
@@ -2683,9 +2746,11 @@ tant que vrai faire
   fermer_fenetre()
   economie()
   si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
-  si prospecter() alors prospecter() fin
-  si tour % 2 == 0 alors suivre_montagnes() fin
-  construire_mines()
+  si etape >= 3 alors
+    si prospecter() alors prospecter() fin
+    si tour % 2 == 0 alors suivre_montagnes() fin
+    construire_mines()
+  fin
   carrieres(2)
   nettoyer_carrieres()
   si tour % 2 == 0 alors nettoyer_bucherons() fin
