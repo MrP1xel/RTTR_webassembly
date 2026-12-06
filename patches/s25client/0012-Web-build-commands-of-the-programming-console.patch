@@ -1,4 +1,4 @@
-From 11da6b8bec3b7863383553ddd01a0eb854d61f70 Mon Sep 17 00:00:00 2001
+From 63d36c2fc845bc6b2b111b5d01aa403270475cf3 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1540 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1578 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1544 insertions(+), 1 deletion(-)
+ 3 files changed, 1582 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..839ccbbf
+index 00000000..8d13ec12
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1540 @@
+@@ -0,0 +1,1578 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -322,12 +322,38 @@ index 00000000..839ccbbf
 +struct RoadParam
 +{
 +    unsigned char owner;
++    /// Keep away from the fields of the farms (except the farms whose flag is start or goal)
++    bool avoidFarms = false;
++    MapPoint start, goal;
 +};
++
++/// Is pt in the fields of a farm of the player (2 steps or less from it)? The farms whose flag is one of the given
++/// points do not count (the road of a farm has to leave its fields)
++bool isInFarmFields(const GameWorldBase& gwb, MapPoint pt, unsigned player, MapPoint except1 = MapPoint::invalid(),
++                    MapPoint except2 = MapPoint::invalid())
++{
++    for(int dy = -2; dy <= 2; ++dy)
++        for(int dx = -3; dx <= 3; ++dx)
++        {
++            const MapPoint p = gwb.makeMapPoint(Position(pt.x + dx, pt.y + dy));
++            if(gwb.calcDistance(p, pt) > 2)
++                continue;
++            const auto* bld = gwb.getSpecObj<nobUsual>(p);
++            if(!bld || bld->getPlayer() != player || bld->getBuildingType() != BuildingType::Farm)
++                continue;
++            const MapPoint flag = gwb.getNeighbour(p, Direction::SouthEast);
++            if(flag != except1 && flag != except2)
++                return true;
++        }
++    return false;
++}
 +
 +bool isNodeOkForRoad(const GameWorldBase& gwb, const MapPoint pt, const Direction, const void* param)
 +{
 +    const auto* p = static_cast<const RoadParam*>(param);
-+    return gwb.getNode(pt).owner == p->owner && makePathConditionRoad(gwb, false).isNodeOk(pt);
++    if(gwb.getNode(pt).owner != p->owner || !makePathConditionRoad(gwb, false).isNodeOk(pt))
++        return false;
++    return !p->avoidFarms || !isInFarmFields(gwb, pt, p->owner - 1u, p->start, p->goal);
 +}
 +
 +/// Every second node must allow a flag (the road can then be split by flags, like the comfort road mode)
@@ -340,14 +366,22 @@ index 00000000..839ccbbf
 +
 +bool findRoad(const GameWorld& world, unsigned player, MapPoint start, MapPoint goal, std::vector<Direction>& route)
 +{
-+    RoadParam param{static_cast<unsigned char>(player + 1)};
++    // Away from the fields of the farms if possible, then anywhere; flags possible every 2 steps if possible
++    for(const bool avoidFarms : {true, false})
++    {
++        RoadParam param{static_cast<unsigned char>(player + 1), avoidFarms, start, goal};
++        route.clear();
++        if(world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
++                                                                   isNodeOkForRoad, isNodeOkForRoadEven, nullptr,
++                                                                   &param))
++            return true;
++        route.clear();
++        if(world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
++                                                                   isNodeOkForRoad, isNodeOkForRoad, nullptr, &param))
++            return true;
++    }
 +    route.clear();
-+    if(world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
-+                                                               isNodeOkForRoad, isNodeOkForRoadEven, nullptr, &param))
-+        return true;
-+    route.clear();
-+    return world.getFreePathFinder().findPathAlternatingConditions(start, goal, false, 100, &route, nullptr, nullptr,
-+                                                                   isNodeOkForRoad, isNodeOkForRoad, nullptr, &param);
++    return false;
 +}
 +
 +/// The end of the road must be a flag of the player, or a node where a flag can be placed
@@ -626,6 +660,9 @@ index 00000000..839ccbbf
 +        {
 +            pt = c.world.getNeighbour(pt, rs->getRoute(i));
 +            if(c.world.getBQ(pt, c.player) == BuildingQuality::Nothing || c.world.isFlagAround(pt) || nearPlaced(pt))
++                continue;
++            // No flag in the fields of a farm
++            if(isInFarmFields(c.world, pt, c.player))
 +                continue;
 +            if(!c.client.SetFlag(pt))
 +                return placed.empty() ? error("refused") : "{\"ok\":true,\"count\":" + std::to_string(placed.size())
@@ -1329,7 +1366,7 @@ index 00000000..839ccbbf
 +    return "{\"ok\":true,\"size\":" + std::to_string(best) + ",\"open\":" + (reachesUnknown ? "true" : "false") + '}';
 +}
 +
-+/// All flags of the player: [[x, y, wares waiting, roads, joined to a warehouse (0/1)], ...]
++/// All flags of the player: [[x, y, wares waiting, roads, joined to a warehouse (0/1), in the fields of a farm (0/1)], ...]
 +std::string cmdFlags(Context& c)
 +{
 +    std::string out = "{\"ok\":true,\"list\":[";
@@ -1343,7 +1380,8 @@ index 00000000..839ccbbf
 +            out += ',';
 +        first = false;
 +        out += '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ',' + std::to_string(flag->getNumWares())
-+               + ',' + std::to_string(c.numRoads(*flag)) + ',' + (c.isConnectedToWarehouse(*flag) ? "1" : "0") + ']';
++               + ',' + std::to_string(c.numRoads(*flag)) + ',' + (c.isConnectedToWarehouse(*flag) ? "1" : "0") + ','
++               + (isInFarmFields(c.world, pt, c.player, pt) ? "1" : "0") + ']';
 +    }
 +    return out + "]}";
 +}

@@ -312,6 +312,11 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       channel.postMessage({type: 'cmd', id, tab: target.id, cmd});
     });
   }
+  /** Name of the map of the game, to keep data per map */
+  function mapKey() {
+    const t = targetTab();
+    return (t && t.t.map) || 'carte';
+  }
   // Errors that stop the program (the others make the action return faux)
   const FATAL = ['no_game', 'no_engine', 'replay', 'unknown_command', 'exception'];
   async function query(cmd) {
@@ -659,7 +664,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     },
     'liste_drapeaux|tous_les_drapeaux|flags': async () => {
       const r = await query('flags');
-      return r.ok ? r.list.map(([x, y, n, roads, ok]) => ({x, y, marchandises: n, routes: roads, relie: !!ok})) : [];
+      return r.ok ? r.list.map(([x, y, n, roads, ok, field]) => ({x, y, marchandises: n, routes: roads, relie: !!ok, dans_champs: !!field})) : [];
     },
     'drapeaux_isoles|isolated_flags': async () => {
       const r = await query('flags');
@@ -902,6 +907,20 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     'effacer_marques|clear_marks': async () => { marks.length = 0; drawMap(); },
     'derniere_erreur|last_error': async () => lastError,
     // Runs another saved program here: its functions (and variables) can then be called
+    'sauver|memoriser|save': async ([name, value]) => {
+      // Kept in this browser, for this map: still there in the next games on the same map
+      if (typeof name !== 'string') throw new R.ScriptError('sauver : il faut un nom entre guillemets, par exemple sauver("interdits", liste)');
+      const data = JSON.parse(localStorage.getItem('rttr-console-data') || '{}');
+      data[mapKey() + ':' + name] = value === undefined ? null : value;
+      try { localStorage.setItem('rttr-console-data', JSON.stringify(data)); } catch (e) { return false; }
+      return true;
+    },
+    'charger|souvenir|load': async ([name, fallback]) => {
+      if (typeof name !== 'string') throw new R.ScriptError('charger : il faut un nom entre guillemets, par exemple charger("interdits", [])');
+      const data = JSON.parse(localStorage.getItem('rttr-console-data') || '{}');
+      const v = data[mapKey() + ':' + name];
+      return v === undefined || v === null ? (fallback === undefined ? null : fallback) : v;
+    },
     'utiliser|importer|use|import': async ([name], it) => {
       if (typeof name !== 'string') throw new R.ScriptError('utiliser : il faut le nom d\'un programme entre guillemets, par exemple utiliser("Mes fonctions")');
       const found = Object.keys(store.scripts).find(n => key(n) === key(name));
@@ -1507,7 +1526,9 @@ route(q, p)
 #        pour les mines sans mineur, faux pour les fermes sans fermier...),
 #        industrie dès qu'il y a des mines (fonderie, armurerie, atelier),
 #        fermes en priorité, partout où c'est possible, assez pour tous
-#        ceux qui consomment du blé,
+#        ceux qui consomment du blé ; routes et drapeaux tenus à l'écart des
+#        champs ; une ferme à 0 % pendant 6 minutes est démolie et on n'en
+#        construit plus jamais à cet endroit,
 #        aliments (blé en trop -> moulin,
 #        farine qui manque -> moulin, farine en trop -> boulangerie, puits,
 #        pêcherie au bord de la mer seulement, chasseur, porcherie, abattoir),
@@ -1648,6 +1669,20 @@ fonction poser_forestier(centre)
 fin
 
 # Une ferme là où il y a le plus de place pour les champs, loin des forestiers
+# Endroits où une ferme est restée à 0 % : plus jamais de ferme là.
+# Gardés dans le navigateur pour cette carte (aussi pour les parties suivantes)
+fermes_interdites = charger("fermes interdites", [])
+# Nombre de tours (de 15 s) à 0 % avant de démolir une ferme : le blé met
+# plusieurs minutes à pousser, une ferme neuve reste à 0 % au début
+FERME_TOURS_ZERO = 24
+
+fonction ferme_interdite(p)
+  pour chaque i dans fermes_interdites faire
+    si distance(i, p) <= 2 alors retourner vrai fin
+  fin
+  retourner faux
+fin
+
 fonction poser_ferme(centre, rayon)
   si non disponible("ferme") alors retourner rien fin
   fermes_la = batiments("ferme")
@@ -1655,7 +1690,7 @@ fonction poser_ferme(centre, rayon)
   vus = 0
   pour chaque l dans places("ferme", centre, rayon, 300) faire
     # loin des forestiers, et pas collée à une autre ferme (les champs)
-    si vus < 40 et loin_de(l, "forestier") alors
+    si vus < 40 et loin_de(l, "forestier") et non ferme_interdite(l) alors
       assez_loin = vrai
       pour chaque f dans fermes_la faire
         si distance(f, l) < 4 alors assez_loin = faux fin
@@ -2556,6 +2591,51 @@ fonction relier_routes()
   retourner faux
 fin
 
+# ---------------------------------------------------------------- 3. fermes
+# Fermes à 0 % pendant FERME_TOURS_ZERO tours (6 minutes) alors qu'elles ont
+# leur fermier : démolies, et plus jamais de ferme à cet endroit
+zeros_fermes = []
+fonction surveiller_fermes()
+  nouveaux = []
+  pour chaque b dans batiments("ferme") faire
+    si non b.chantier alors
+      i = info(b)
+      si i.ouvrier et i.productivite == 0 alors
+        depuis = tour
+        pour chaque e dans zeros_fermes faire
+          si distance(e.lieu, b) == 0 alors depuis = e.tour fin
+        fin
+        si tour - depuis >= FERME_TOURS_ZERO alors
+          si detruire(b) alors
+            ajouter(fermes_interdites, pos(b))
+            sauver("fermes interdites", fermes_interdites)
+            afficher "Ferme à 0 % depuis", (tour - depuis) * 15 / 60, "minutes démolie en", pos(b), ": plus jamais de ferme à cet endroit"
+          fin
+        sinon
+          ajouter(nouveaux, {lieu: pos(b), tour: depuis})
+        fin
+      fin
+    fin
+  fin
+  zeros_fermes = nouveaux
+fin
+
+# Routes autour des fermes : les champs ne poussent pas sur les routes ni
+# les drapeaux. Les nouvelles routes évitent déjà les champs (2 cases autour
+# d'une ferme) quand c'est possible et on n'y pose plus de drapeaux ; ici on
+# retire les bouts de route en cul-de-sac qui traversent des champs
+fonction liberer_champs()
+  faits = 0
+  pour chaque f dans liste_drapeaux() faire
+    si faits < 3 et f.dans_champs et f.routes <= 1 et f.marchandises == 0 alors
+      si non drapeau_utilise(f) et detruire(f) alors
+        afficher "Champs libérés : drapeau en cul-de-sac retiré en", pos(f)
+        faits = faits + 1
+      fin
+    fin
+  fin
+fin
+
 # ---------------------------------------------------------------- 3. entrepôts
 # Entrepôts aux points stratégiques : quand au moins 5 bâtiments sont à
 # plus de 14 cases de tout entrepôt (QG compris), un entrepôt au milieu
@@ -2617,6 +2697,8 @@ tant que vrai faire
   si tour % 2 == 0 alors armee() fin
   relier_territoire()
   relier_routes()
+  si tour % 2 == 1 alors surveiller_fermes() fin
+  si tour % 4 == 1 alors liberer_champs() fin
   optimiser_reseau()
   si tour % 4 == 0 alors drapeaux_route() fin
   si tour % 2 == 0 alors relier_tout() fin
@@ -3080,7 +3162,8 @@ ${H('ennemis()', 'Les autres joueurs vus sur la carte : <code>{terres, militaire
 ${H('militaire(), regler_militaire(nom, valeur)', 'Les réglages militaires du jeu (<code>recrutement</code> 0-10, <code>grade</code>, <code>defenseurs</code>, <code>attaquants</code> 0-5, occupation des bâtiments <code>interieur</code>, <code>milieu</code>, <code>frontiere</code>, <code>ports</code> 0-8) et en changer un.')}
 ${H('relier_directement(a, b, ratio)', 'Une route directe entre deux drapeaux ou bâtiments si le chemin par les routes est au moins ratio % plus long (150 par défaut) ou s\'ils ne sont pas reliés.')}
 ${H('drapeaux_isoles()', 'Vos drapeaux (et les routes qui en partent) qui ne rejoignent plus aucun entrepôt : <code>{x, y, marchandises, routes}</code>.')}
-${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes, relie}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
+${H('sauver(nom, valeur), charger(nom, defaut)', 'Garde une valeur dans ce navigateur pour cette carte (elle reste pour les parties suivantes sur la même carte), et la relit (<code>defaut</code> s\'il n\'y a rien).')}
+${H('liste_drapeaux(), bouchons(n)', 'Vos drapeaux : <code>{x, y, marchandises, routes, relie, dans_champs}</code> ; <code>bouchons(4)</code> : ceux où attendent au moins 4 marchandises, les plus chargés d\'abord.')}
 ${H('raccourci(x, y, rayon, gain, ratio)', 'Construit une route directe depuis ce drapeau (ou bâtiment) vers le drapeau proche que le réseau atteint par le plus grand détour : seulement si le détour fait au moins <code>gain</code> cases de plus (4) et <code>ratio</code> % de la route directe (200). Renvoie vrai si une route est construite.')}
 ${H('carrieres_vides()', 'Vos carrières terminées qui n\'ont plus de pierres à portée : <code>pour chaque c dans carrieres_vides() faire detruire(c) fin</code>')}
 ${H('fenetre(), fermer_fenetre()', 'La fenêtre d\'information ouverte dans le jeu (<code>{type, titre, texte}</code> ou <code>rien</code>), et la fermer comme avec son bouton. La case « fermer les fenêtres d\'info » en haut le fait toute seule.')}

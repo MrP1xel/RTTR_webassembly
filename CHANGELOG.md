@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 6 décembre 2026 — console : routes à l'écart des champs, fermes improductives
+
+- Les routes construites par la console (relier, raccourcis, routes directes, routes de secours) passent à l'écart
+  des champs des fermes (2 cases autour) quand un autre chemin existe, et `drapeaux_route` ne pose plus de drapeau
+  dans les champs. « Partie automatique » retire aussi les bouts de route en cul-de-sac qui traversent des champs.
+- Une ferme restée à 0 % pendant 6 minutes avec son fermier est démolie, et plus jamais une ferme n'est construite à
+  cet endroit (gardé dans le navigateur pour cette carte, aussi pour les parties suivantes).
+- Nouvelles fonctions `sauver(nom, valeur)` et `charger(nom, défaut)` : garder des valeurs d'une partie à l'autre
+  sur la même carte. `liste_drapeaux()` donne aussi `dans_champs`.
+
 ## 6 décembre 2026 — console : assez de fermes pour toute l'industrie du blé
 
 - « Partie automatique » construit des fermes en priorité, partout où il y a de la place pour les champs dans le
