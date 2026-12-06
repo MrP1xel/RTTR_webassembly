@@ -1,4 +1,4 @@
-From b738df3c0ffe5b58142abaf75e9ccb1a22d5afcb Mon Sep 17 00:00:00 2001
+From 59108feb8616e99faab8658d91b5895843baceeb Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1621 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1706 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1625 insertions(+), 1 deletion(-)
+ 3 files changed, 1710 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..25532a38
+index 00000000..33dfdeb3
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1621 @@
+@@ -0,0 +1,1706 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -188,6 +188,9 @@ index 00000000..25532a38
 +}
 +
 +/// Everything a command needs: the game, its world and the local player
++/// Nodes along the border kept free of economy buildings, to be able to grow the territory ("reserve <n>")
++unsigned borderReserve = 0;
++
 +struct Context
 +{
 +    GameClient& client;
@@ -294,6 +297,35 @@ index 00000000..25532a38
 +        return result;
 +    }
 +
++    /// Buildings that may stand in the border reserve: military ones (to grow), mines, catapults...
++    static bool allowedNearBorder(BuildingType type)
++    {
++        return BuildingProperties::isMilitary(type) || BuildingProperties::isMine(type) || type == BuildingType::Catapult
++               || type == BuildingType::LookoutTower || type == BuildingType::HarborBuilding;
++    }
++
++    /// Is pt in the border reserve: at most borderReserve nodes from land or mountain owned by nobody?
++    /// (land next to another player is not a border to grow into)
++    bool inBorderReserve(MapPoint pt) const
++    {
++        if(borderReserve == 0)
++            return false;
++        const int r = static_cast<int>(borderReserve);
++        for(int dy = -r; dy <= r; ++dy)
++            for(int dx = -r; dx <= r; ++dx)
++            {
++                const MapPoint other = world.makeMapPoint(Position(pt.x + dx, pt.y + dy));
++                const MapNode& node = world.getNode(other);
++                if(node.owner != 0 || world.calcDistance(pt, other) > borderReserve)
++                    continue;
++                // only land we could grow into (not the sea or a lake)
++                const TerrainKind kind = world.getDescription().get(node.t1).kind;
++                if(kind == TerrainKind::Land || kind == TerrainKind::Mountain)
++                    return true;
++            }
++        return false;
++    }
++
 +    bool canBuild(MapPoint pt, BuildingType type) const
 +    {
 +        if(!world.getPlayer(player).isBuildingEnabled(type))
@@ -301,6 +333,8 @@ index 00000000..25532a38
 +        if(!canUseBq(world.getBQ(pt, player), BUILDING_SIZE[type]))
 +            return false;
 +        if(BuildingProperties::isMilitary(type) && world.isMilitaryBuildingNearNode(pt, player))
++            return false;
++        if(!allowedNearBorder(type) && inBorderReserve(pt))
 +            return false;
 +        return true;
 +    }
@@ -514,6 +548,8 @@ index 00000000..25532a38
 +               + "\",\"need\":\"" + bqKey(BUILDING_SIZE[type]) + "\"}";
 +    if(BuildingProperties::isMilitary(type) && c.world.isMilitaryBuildingNearNode(pt, c.player))
 +        return error("military_near");
++    if(!Context::allowedNearBorder(type) && c.inBorderReserve(pt))
++        return error("border_reserve");
 +    if(!c.client.SetBuildingSite(pt, type))
 +        return error("refused");
 +    return "{\"ok\":true,\"flag\":" + point(c.world.getNeighbour(pt, Direction::SouthEast)) + '}';
@@ -1078,6 +1114,51 @@ index 00000000..25532a38
 +    return out + "]}";
 +}
 +
++/// "reserve [n]": keep the n nodes along the border (next to land owned by nobody) free of economy buildings
++std::string cmdReserve(Context& c)
++{
++    const int n = c.readInt(-1);
++    if(n >= 0)
++        borderReserve = static_cast<unsigned>(std::min(n, 6));
++    return "{\"ok\":true,\"reserve\":" + std::to_string(borderReserve) + '}';
++}
++
++/// Enemy buildings we can attack: [x, y, player, building, our soldiers able to attack it, under attack],
++/// the most attackers first
++std::string cmdTargets(Context& c)
++{
++    std::vector<std::pair<unsigned, std::string>> found;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        const auto owner = c.world.getNode(pt).owner;
++        if(owner == 0 || owner == c.player + 1 || !c.isVisible(pt))
++            continue;
++        const auto* bld = c.world.getSpecObj<nobBaseMilitary>(pt);
++        if(!bld || bld->getPlayer() == c.player || !bld->isAttackable(c.player))
++            continue;
++        unsigned attackers = 0;
++        for(const nobBaseMilitary* mine : c.world.lookForMilitaryBuildings(pt, 3))
++        {
++            if(mine->getPlayer() != c.player || !BuildingProperties::isMilitary(mine->getBuildingType()))
++                continue;
++            attackers += static_cast<const nobMilitary*>(mine)->getNumSoldiersForAttack(pt);
++        }
++        found.emplace_back(attackers, '[' + std::to_string(pt.x) + ',' + std::to_string(pt.y) + ','
++                                        + std::to_string(bld->getPlayer()) + ",\""
++                                        + BUILDING_KEYS[static_cast<unsigned>(bld->getBuildingType())] + "\","
++                                        + std::to_string(attackers) + ',' + (bld->isUnderAttack() ? "1" : "0") + ']');
++    }
++    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
++    std::string out = "{\"ok\":true,\"list\":[";
++    for(unsigned i = 0; i < found.size() && i < 50; ++i)
++    {
++        if(i)
++            out += ',';
++        out += found[i].second;
++    }
++    return out + "]}";
++}
++
 +/// Other players seen on the map: explored nodes they own and their military buildings
 +std::string cmdEnemies(Context& c)
 +{
@@ -1590,6 +1671,10 @@ index 00000000..25532a38
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "reserve")
++        return cmdReserve(c);
++    if(cmd == "targets")
++        return cmdTargets(c);
 +    if(cmd == "soldiers")
 +        return cmdSoldiers(c);
 +    if(cmd == "enemies")

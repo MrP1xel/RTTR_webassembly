@@ -261,6 +261,7 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     no_path: 'aucun chemin libre trouvé pour la route',
     no_gain: 'le chemin actuel est déjà assez court',
     bad_setting: 'réglage militaire inconnu',
+    border_reserve: 'trop près du bord du territoire : cases gardées libres pour s\'agrandir (reserve_bord)',
     not_distributed: 'cette marchandise n\'est pas répartie vers ce bâtiment (voir repartition())',
     not_a_tool: 'ce n\'est pas un outil',
     no_shortcut: 'pas de raccourci utile à proximité',
@@ -856,6 +857,14 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const [p] = argPoint(args, 0, 'eclaireur');
       const r = await query('scout ' + p.x + ' ' + p.y);
       return r.ok || refused('éclaireur', r);
+    },
+    'cibles|targets': async () => {
+      const r = await query('targets');
+      return r.ok ? r.list.map(([x, y, joueur, b, attaquants, attaque]) => ({x, y, joueur, batiment: frBuilding(b), attaquants, sous_attaque: !!attaque})) : [];
+    },
+    'reserve_bord|border_reserve': async ([n]) => {
+      const r = await query('reserve' + (typeof n === 'number' ? ' ' + Math.max(0, Math.round(n)) : ''));
+      return r.ok ? r.reserve : 0;
     },
     'attaquer|attack': async args => {
       const [p, i] = argPoint(args, 0, 'attaquer');
@@ -1569,6 +1578,10 @@ route(q, p)
 #        frontières, et bière et armes passent en priorité
 #      - dès qu'on voit des ennemis : plus de soldats dans les
 #        bâtiments, deux armureries, brasseries, fonderies
+#      - attaquer l'ennemi seulement avec assez de soldats en réserve ET
+#        une économie solide
+#      - le bord du territoire (3 cases) reste libre pour les bâtiments
+#        militaires qui agrandissent le royaume
 #      - relier vite les points d'un grand territoire par des routes directes
 #      - relier automatiquement les routes qui ne sont plus connectées
 #      - entrepôts aux points stratégiques (bâtiments loin de tout entrepôt)
@@ -2672,6 +2685,64 @@ fonction armee()
   fin
 fin
 
+# ---------------------------------------------------------------- 3. attaques
+# On n'attaque l'ennemi que si l'armée est suffisante (des soldats en
+# réserve dans les entrepôts, pas de pénurie) ET si l'économie est solide
+# (toutes les priorités en place, des matériaux, de la nourriture, des
+# armes et de la bière qui se fabriquent). Une attaque à la fois, sur le
+# bâtiment ennemi où nos soldats sont assez nombreux.
+derniere_attaque = -100
+eco_fragile_dit = faux
+
+fonction economie_solide()
+  si etape < 4 alors retourner faux fin
+  si stock("planches") < 20 ou stock("pierres") < 15 alors retourner faux fin
+  si stock("pain") + stock("poisson") + stock("viande") < 10 alors retourner faux fin
+  retourner nombre("armurerie") >= 1 et nombre("brasserie") >= 1 et nombre("fonderie") >= 1
+fin
+
+# Soldats à envoyer selon le bâtiment visé
+fonction soldats_pour(b)
+  si b == "baraque" alors retourner 3 fin
+  si b == "poste de garde" alors retourner 4 fin
+  si b == "tour de guet" alors retourner 6 fin
+  si b == "forteresse" alors retourner 9 fin
+  retourner 10
+fin
+
+fonction attaquer_ennemi()
+  si penurie ou tour - derniere_attaque < 4 alors retourner rien fin
+  s = soldats()
+  si s == rien ou s.libres + s.recrues < 5 alors retourner rien fin
+  si non economie_solide() alors
+    si non eco_fragile_dit et ennemis_dit alors
+      afficher "Attaque : pas encore, l'économie doit d'abord être solide (planches, pierres, nourriture, armes, bière)"
+      eco_fragile_dit = vrai
+    fin
+    retourner rien
+  fin
+  eco_fragile_dit = faux
+  liste_c = cibles()
+  si longueur(liste_c) == 0 alors retourner rien fin
+  reglages = militaire()
+  si reglages.attaquants < 5 alors
+    regler_militaire("attaquants", 5)
+    afficher "Armée : attaquants réglé à 5 (armée et économie prêtes)"
+  fin
+  pour chaque c dans liste_c faire
+    besoin = soldats_pour(c.batiment)
+    si non c.sous_attaque et c.attaquants >= besoin alors
+      n = min(c.attaquants, besoin + 2)
+      si attaquer(c.x, c.y, n) alors
+        afficher "Attaque :", n, "soldats contre", c.batiment, "du joueur", c.joueur + 1, "en", pos(c.x, c.y), "(", s.libres + s.recrues, "soldats en réserve )"
+        derniere_attaque = tour
+        retourner vrai
+      fin
+    fin
+  fin
+  retourner rien
+fin
+
 # ---------------------------------------------------------------- 3. routes du territoire
 # Relier vite les points importants d'un grand territoire (bâtiments
 # militaires, entrepôts, QG) par des routes directes, quand le chemin
@@ -2806,12 +2877,18 @@ fin
 
 # ---------------------------------------------------------------- boucle
 afficher "=== 3. Économie, agrandissement, mines et routes (■ Arrêter pour finir) ==="
+# le bord du territoire reste libre pour les bâtiments militaires qui
+# agrandissent le royaume (côté terres sans maître)
+RESERVE = 3
+reserve_bord(RESERVE)
+afficher "Bord du territoire :", RESERVE, "cases gardées libres pour s'agrandir (seulement militaire, mines, catapultes)"
 tour = 0
 tant que vrai faire
   tour = tour + 1
   fermer_fenetre()
   armee()
   economie()
+  si tour % 2 == 0 alors attaquer_ennemi() fin
   si compter_chantiers(vrai) < chantiers_militaires_permis() alors agrandir() fin
   si etape >= 3 alors
     si prospecter() alors prospecter() fin
@@ -3266,6 +3343,8 @@ ${H('production(x, y, vrai/faux)', 'Arrête ou reprend la production d\'un bâti
 ${H('geologue(x, y)', 'Envoie un géologue au drapeau (ou au drapeau du bâtiment).')}
 ${H('eclaireur(x, y)', 'Envoie un éclaireur.')}
 ${H('attaquer(x, y, soldats)', 'Attaque le bâtiment ennemi (3 soldats par défaut).')}
+${H('cibles()', 'Les bâtiments ennemis visibles qu\'on peut attaquer : <code>{x, y, joueur, batiment, attaquants, sous_attaque}</code> ; <code>attaquants</code> : nos soldats qui peuvent y aller. Les plus attaquables d\'abord.')}
+${H('reserve_bord(n)', 'Garde libres les n cases au bord du territoire (côté terres sans maître) : seuls les bâtiments militaires, les mines et les catapultes peuvent y être construits, pour pouvoir s\'agrandir. 0 : pas de réserve. Sans n : la réserve actuelle.')}
 </table>
 
 <h3>Observer</h3>

@@ -308,6 +308,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `mer(x, y)` | Vrai au bord de la mer (pas d'un lac) |
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
+| `cibles()`, `reserve_bord(n)` | Bâtiments ennemis attaquables et nos soldats qui peuvent y aller ; cases gardées libres au bord du territoire pour s'agrandir |
 | `soldats()` | Soldats libres, recrues possibles et soldats de chaque bâtiment militaire |
 | `ennemis()`, `militaire()`, `regler_militaire(nom, valeur)` | Ennemis vus sur la carte ; réglages militaires du jeu (recrutement, occupation des bâtiments…) |
 | `relier_directement(a, b)` | Route directe entre deux points quand le chemin actuel fait un grand détour |

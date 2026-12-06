@@ -3,6 +3,18 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 6 décembre 2026 — console : attaques et bord du territoire libre
+
+- Nouvelle fonction `cibles()` : les bâtiments ennemis visibles qu'on peut attaquer, avec le nombre de nos soldats
+  qui peuvent y aller.
+- Nouvelle fonction `reserve_bord(n)` : les n cases au bord du territoire (côté terres sans maître, pas l'eau) restent
+  libres : seuls les bâtiments militaires, les mines, les catapultes et les tours d'observation peuvent y être
+  construits, pour pouvoir s'agrandir.
+- « Partie automatique » garde 3 cases libres au bord du territoire, et n'attaque l'ennemi que si l'armée est
+  suffisante (au moins 5 soldats en réserve, pas de pénurie) et l'économie solide (toutes les priorités en place,
+  planches, pierres, nourriture, armurerie, brasserie et fonderie qui tournent) : une attaque à la fois, sur le
+  bâtiment où nos soldats sont assez nombreux.
+
 ## 6 décembre 2026 — console : soldats pour les bâtiments militaires
 
 - Nouvelle fonction `soldats()` : soldats libres dans les entrepôts, recrues possibles (assistants, bière, épées,
