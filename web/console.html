@@ -1506,7 +1506,9 @@ route(q, p)
 #        outils qui manquent commandés en priorité à l'atelier (pioches
 #        pour les mines sans mineur, faux pour les fermes sans fermier...),
 #        industrie dès qu'il y a des mines (fonderie, armurerie, atelier),
-#        aliments (blé qui manque -> ferme, blé en trop -> moulin,
+#        fermes en priorité, partout où c'est possible, assez pour tous
+#        ceux qui consomment du blé,
+#        aliments (blé en trop -> moulin,
 #        farine qui manque -> moulin, farine en trop -> boulangerie, puits,
 #        pêcherie au bord de la mer seulement, chasseur, porcherie, abattoir),
 #        soldats (brasserie, charbonnier, monnaie :
@@ -1648,18 +1650,29 @@ fin
 # Une ferme là où il y a le plus de place pour les champs, loin des forestiers
 fonction poser_ferme(centre, rayon)
   si non disponible("ferme") alors retourner rien fin
+  fermes_la = batiments("ferme")
   notes = []
-  pour chaque l dans places("ferme", centre, rayon, 150) faire
-    si loin_de(l, "forestier") alors ajouter(notes, {lieu: l, nb: compter("libre", l, 4)}) fin
+  vus = 0
+  pour chaque l dans places("ferme", centre, rayon, 300) faire
+    # loin des forestiers, et pas collée à une autre ferme (les champs)
+    si vus < 40 et loin_de(l, "forestier") alors
+      assez_loin = vrai
+      pour chaque f dans fermes_la faire
+        si distance(f, l) < 4 alors assez_loin = faux fin
+      fin
+      si assez_loin alors
+        vus = vus + 1
+        ajouter(notes, {lieu: l, nb: compter("libre", l, 3)})
+      fin
+    fin
   fin
   pour chaque e dans trier(notes, fonction(e) retourner -e.nb fin) faire
     p = poser("ferme", e.lieu)
     si p alors
-      afficher "ferme en", p, "(", e.nb, "places libres autour, loin des forestiers )"
+      afficher "ferme en", p, "(", e.nb, "places libres autour pour les champs )"
       retourner p
     fin
   fin
-  manque_place = vrai
   retourner rien
 fin
 
@@ -1873,14 +1886,6 @@ fonction eco_aliments()
   ble = stock("blé")
   farine = stock("farine")
   eau = stock("eau")
-  si ble < 5 et chantiers("ferme") == 0 et non trop_tot("ferme") et total("ferme") < 8 alors
-    f = poser_ferme(pres_de("ferme"), 20)
-    si f alors
-      afficher "Économie : ferme en", f, "- il manque du blé (", ble, ")"
-      ajouter(derniers, {quoi: "ferme", tour: tour})
-      retourner f
-    fin
-  fin
   si ble >= 15 et ajouter_batiment("moulin", pres_de("ferme"), 4, "trop de blé (" + texte(ble) + ")") alors retourner vrai fin
   si farine < 5 et ble >= 5 et ajouter_batiment("moulin", pres_de("ferme"), 4, "il manque de la farine (" + texte(farine) + ")") alors retourner vrai fin
   si farine >= 15 et ajouter_batiment("boulangerie", pres_de("moulin"), 4, "trop de farine (" + texte(farine) + ")") alors retourner vrai fin
@@ -1930,6 +1935,34 @@ fonction eco_soldats()
   si total("fonderie") > 0 et charbon < 3 et total("mine de charbon") == 0 et ble >= 10 et ajouter_batiment("charbonnier", q, 1, "il manque du charbon et il n'y a pas de mine de charbon") alors retourner vrai fin
   # or
   retourner rien
+fin
+
+# Blé : assez de fermes pour tous ceux qui en consomment (moulins,
+# brasseries, porcheries, charbonniers), et une de plus quand le stock
+# baisse. Les fermes passent avant le reste de l'économie, partout où il
+# y a de la place pour les champs dans le territoire.
+fonction eco_ble()
+  si non disponible("ferme") ou chantiers("ferme") >= 2 alors retourner rien fin
+  ble = stock("blé")
+  conso = 2 * total("moulin") + total("brasserie") + 2 * total("porcherie") + total("charbonnier")
+  voulu = max(2, conso + 1)
+  si ble < 5 alors voulu = voulu + 1 fin
+  si ble > 30 alors retourner rien fin
+  voulu = min(voulu, 16)
+  si total("ferme") >= voulu alors retourner rien fin
+  # près des moulins s'il y en a, sinon n'importe où dans le territoire
+  f = poser_ferme(pres_de("moulin"), 20)
+  si f == rien alors f = poser_ferme(q, 40) fin
+  si f alors
+    afficher "Économie : ferme en", f, "-", total("ferme"), "fermes pour", conso, "consommateurs de blé ( blé en stock :", ble, ")"
+  sinon
+    manque_place = vrai
+    si non trop_tot("ferme sans place") alors
+      afficher "Économie : plus de place pour une ferme, il faut agrandir le territoire"
+      ajouter(derniers, {quoi: "ferme sans place", tour: tour})
+    fin
+  fin
+  retourner f
 fin
 
 # Industrie : dès qu'on a une mine de fer ou de charbon (ou du minerai,
@@ -1986,6 +2019,7 @@ fin
 fonction economie()
   # d'abord les outils qui manquent et l'industrie, sans limite
   eco_outils()
+  eco_ble()
   eco_industrie()
   eco_monnaie()
   pour chaque partie dans [eco_bois, eco_aliments, eco_soldats] faire

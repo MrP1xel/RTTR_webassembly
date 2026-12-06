@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 6 décembre 2026 — console : assez de fermes pour toute l'industrie du blé
+
+- « Partie automatique » construit des fermes en priorité, partout où il y a de la place pour les champs dans le
+  territoire (loin des forestiers et des autres fermes) : assez pour tous ceux qui consomment du blé (2 par moulin,
+  1 par brasserie, 2 par porcherie, 1 par charbonnier), une de plus quand le stock de blé baisse, 16 au plus.
+- Quand il n'y a plus de place pour une ferme, le programme le dit et s'agrandit.
+
 ## 4 décembre 2026 — console : routes coupées reliées automatiquement
 
 - « Partie automatique » relie automatiquement les routes qui ne rejoignent plus aucun entrepôt (après une
