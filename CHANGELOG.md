@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 7 décembre 2026 — bulle au survol des bâtiments
+
+- En laissant la souris un instant sur un bâtiment, une bulle indique ses ressources : marchandises en stock sur les
+  places (farine 3/6, eau 0/6…), ce qu'il produit, sa productivité et s'il manque l'ouvrier ; pour un chantier, les
+  planches et pierres livrées ; pour un bâtiment militaire, ses soldats et pièces d'or ; pour un entrepôt ou le QG,
+  ses principaux stocks. Les valeurs à zéro sont en rouge. À désactiver sur `/config` (« Bulle au survol »).
+
 ## 7 décembre 2026 — emplacements conseillés sur la carte
 
 - Nouveau bouton **📍** en haut à droite du jeu (et section « Emplacements conseillés » de `/config`) : l'icône de

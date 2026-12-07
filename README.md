@@ -350,6 +350,9 @@ la partie ni le programme de la console :
 - **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,
   nourriture, métaux, armée, ennemis, programme en cours), sa position, sa taille et son opacité ; aperçu sur la page.
   Le bouton **👁** en haut à droite du jeu affiche ou masque ce panneau d'un clic.
+- **Bulle au survol des bâtiments** (activée par défaut) : la souris posée un instant sur un bâtiment affiche ses
+  marchandises (en stock / places, avec une barre), ce qu'il produit, sa productivité et son ouvrier ; un chantier :
+  planches et pierres livrées ; un bâtiment militaire : soldats et pièces d'or ; un entrepôt : ses principaux stocks.
 - **Emplacements conseillés** : l'icône de chaque bâtiment est dessinée sur la carte à l'endroit idéal pour le
   construire (ferme : le plus de place pour les champs, jamais près d'un forestier ; bûcheron : le plus d'arbres ;
   forestier : loin des fermes, près des bûcherons ; carrière : le plus de pierres ; pêcherie : le plus de poisson ;

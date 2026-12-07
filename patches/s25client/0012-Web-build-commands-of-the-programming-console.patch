@@ -1,4 +1,4 @@
-From 673f8cc59104eafaea6639f319e0ed7168917a0e Mon Sep 17 00:00:00 2001
+From dd40b9ff58bfd39a15a27a600e081d630a81d079 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,10 +9,10 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt      |    3 +-
- libs/s25main/WebConsole.cpp        | 2158 ++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp        | 2251 ++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h  |    2 +
  libs/s25main/world/GameWorldView.h |    7 +
- 4 files changed, 2169 insertions(+), 1 deletion(-)
+ 4 files changed, 2262 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -31,10 +31,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..2c49f392
+index 00000000..ca575bfb
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2158 @@
+@@ -0,0 +1,2251 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -1563,6 +1563,97 @@ index 00000000..2c49f392
 +    return out + "]}";
 +}
 +
++/// "hover": the building under the mouse in the game window (or next to it), and what it holds, for the popup shown
++/// over the game. Our buildings: wares in stock and needed, production, worker; building sites: boards and stones;
++/// military buildings: soldiers and coins; warehouses: some wares. Other players' buildings: only their type.
++std::string cmdHover(Context& c)
++{
++    const dskGameInterface* gi = gameInterface();
++    if(!gi)
++        return error("no_view");
++    const MapPoint sel = gi->getView().getSelectedPt();
++    if(!sel.isValid())
++        return "{\"ok\":true,\"building\":null}";
++    const noBaseBuilding* bld = nullptr;
++    // the node itself, then the building of a flag, then the nodes around (big buildings)
++    const auto buildingAt = [&](MapPoint pt) -> const noBaseBuilding* {
++        const NodalObjectType t = c.world.getNO(pt)->getType();
++        if(t == NodalObjectType::Building || t == NodalObjectType::Buildingsite)
++            return static_cast<const noBaseBuilding*>(c.world.getNO(pt));
++        return nullptr;
++    };
++    bld = buildingAt(sel);
++    if(!bld && c.world.getNO(sel)->getType() == NodalObjectType::Flag)
++        bld = buildingAt(c.world.getNeighbour(sel, Direction::NorthWest));
++    for(const auto dir : {Direction::SouthEast, Direction::SouthWest, Direction::East, Direction::West})
++        if(!bld)
++            bld = buildingAt(c.world.getNeighbour(sel, dir));
++    if(!bld || !c.isVisible(bld->getPos()))
++        return "{\"ok\":true,\"building\":null}";
++    const MapPoint pos = bld->getPos();
++    std::string out = "{\"ok\":true,\"building\":\"";
++    out += BUILDING_KEYS[static_cast<unsigned>(bld->getBuildingType())];
++    out += "\",\"x\":" + std::to_string(pos.x) + ",\"y\":" + std::to_string(pos.y)
++           + ",\"player\":" + std::to_string(bld->getPlayer());
++    if(bld->getPlayer() != c.player)
++        return out + ",\"mine\":false}";
++    out += ",\"mine\":true";
++    if(const auto* site = dynamic_cast<const noBuildingSite*>(bld))
++    {
++        const BuildingCost cost = BUILDING_COSTS[site->getBuildingType()];
++        return out + ",\"site\":true,\"boards\":[" + std::to_string(site->getBoards() + site->getUsedBoards()) + ','
++               + std::to_string(cost.boards) + "],\"stones\":[" + std::to_string(site->getStones() + site->getUsedStones())
++               + ',' + std::to_string(cost.stones) + "]}";
++    }
++    if(const auto* usual = dynamic_cast<const nobUsual*>(bld))
++    {
++        const BldWorkDescription& desc = BLD_WORK_DESC[bld->getBuildingType()];
++        out += ",\"productivity\":" + std::to_string(usual->getProductivity())
++               + ",\"worker\":" + (usual->hasWorker() ? "true" : "false")
++               + ",\"stopped\":" + (usual->isProductionDisabled() ? "true" : "false")
++               + ",\"exhausted\":" + (usual->isOutOfResources() ? "true" : "false") + ",\"wares\":[";
++        for(unsigned i = 0; i < desc.waresNeeded.size(); ++i)
++        {
++            if(i)
++                out += ',';
++            out += '[' + std::to_string(static_cast<unsigned>(desc.waresNeeded[i])) + ','
++                   + std::to_string(usual->getNumWares(i)) + ',' + std::to_string(desc.numSpacesPerWare) + ']';
++        }
++        out += ']';
++        if(const auto* good = boost::variant2::get_if<GoodType>(&desc.producedWare))
++        {
++            if(*good != GoodType::Nothing)
++                out += ",\"produces\":" + std::to_string(static_cast<unsigned>(*good));
++        } else if(const auto* job = boost::variant2::get_if<Job>(&desc.producedWare))
++            out += ",\"producesJob\":" + std::to_string(static_cast<unsigned>(*job));
++        if(desc.job)
++            out += ",\"job\":" + std::to_string(static_cast<unsigned>(*desc.job));
++        return out + '}';
++    }
++    if(const auto* mil = dynamic_cast<const nobMilitary*>(bld))
++        return out + ",\"soldiers\":[" + std::to_string(mil->getNumTroops()) + ','
++               + std::to_string(mil->getMaxTroopsCt()) + "],\"coins\":" + std::to_string(mil->getNumCoins()) + '}';
++    if(const auto* wh = dynamic_cast<const nobBaseWarehouse*>(bld))
++    {
++        const Inventory& inv = wh->getInventory();
++        unsigned soldiers = 0;
++        for(const Job j : SOLDIER_JOBS)
++            soldiers += inv[j];
++        out += ",\"warehouse\":true,\"soldiers\":" + std::to_string(soldiers) + ",\"helpers\":"
++               + std::to_string(inv[Job::Helper]) + ",\"goods\":[";
++        bool first = true;
++        for(const auto g : helpers::enumRange<GoodType>())
++        {
++            if(!first)
++                out += ',';
++            first = false;
++            out += std::to_string(inv[g]);
++        }
++        return out + "]}";
++    }
++    return out + '}';
++}
++
 +/// "reserve [n]": keep the n nodes along the border (next to land owned by nobody) free of economy buildings
 +std::string cmdReserve(Context& c)
 +{
@@ -2126,6 +2217,8 @@ index 00000000..2c49f392
 +        return cmdReserve(c);
 +    if(cmd == "suggest")
 +        return cmdSuggest(c);
++    if(cmd == "hover")
++        return cmdHover(c);
 +    if(cmd == "targets")
 +        return cmdTargets(c);
 +    if(cmd == "soldiers")
