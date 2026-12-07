@@ -3,6 +3,17 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 7 décembre 2026 — réglages à la volée (`/config`)
+
+- Nouvelle page **Réglages à la volée** (`/config`, bouton ⚙ pendant la partie) : activer ou désactiver chaque
+  partie de la « Partie automatique » pendant qu'elle tourne (pause, agrandissement, mines, attaques, routes…), régler
+  quelques nombres (durée d'un tour, chantiers à la fois, bord du territoire, soldats pour attaquer), changer les
+  réglages militaires du jeu, et voir ce que fait le programme de la console.
+- **Panneau par-dessus le jeu**, à activer sur `/config` : matériaux, nourriture, métaux, armée, ennemis et programme
+  en cours, dans le coin de son choix.
+- Console : nouvelles fonctions `option(nom, défaut)` (lire un réglage de `/config`) et `statut(nom, valeur)`
+  (afficher une information sur `/config` et sur le jeu) ; bouton « ⚙ Réglages ».
+
 ## 7 décembre 2026 — console : montagnes épuisées, document de stratégie
 
 - Nouvelle fonction `nettoyer_montagne(x, y, rayon)` : supprime nos routes sur la montagne et les drapeaux qui ne

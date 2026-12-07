@@ -157,6 +157,23 @@ Alors :
 2. **Souvenirs d'une partie à l'autre** : les endroits interdits aux fermes sont gardés dans le navigateur pour la
    carte.
 
+## 12. Tout régler pendant la partie (`/config`)
+
+Sur la page **Réglages à la volée** (`/config`, bouton ⚙ du jeu), chaque partie de cette stratégie peut être activée
+ou désactivée pendant que le script tourne, au tour suivant :
+
+1. **Général** : mettre le script en pause, fermer les fenêtres d'information, stocks dans le journal.
+2. **Économie** : outils, répartition en temps réel, carrières, démolition des bâtiments épuisés, fermes à 0 %.
+3. **Territoire** : agrandissement, éclaireurs, géologues et mines, montagnes épuisées.
+4. **Armée** : réglages automatiques de l'armée (désactivés, c'est vous qui réglez l'armée sur la page), forteresses
+   et catapultes, attaques.
+5. **Routes** : optimisation, routes coupées et territoire reliés, entrepôts.
+6. **Nombres** : durée d'un tour (15 s), chantiers de l'économie à la fois (4), cases libres au bord du territoire
+   (3), soldats en réserve pour attaquer (5).
+
+La même page choisit les données affichées par-dessus le jeu (matériaux, nourriture, métaux, armée, ennemis,
+programme en cours).
+
 ## Mettre à jour le script
 
 Après une nouvelle version : installer la version, relancer `serve.py`, recharger l'onglet du jeu et celui de la

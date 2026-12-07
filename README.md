@@ -89,6 +89,7 @@ utilisé tel quel (version testée : **7.0.1**).
 | `index.html` | Page de lancement (choix des fichiers S2, chargement, démarrage) |
 | `stats.html` | Tableau de bord de la partie (2ᵉ écran) |
 | `console.html`, `rttr-script.js` | Console de programmation (`/console`) et son langage |
+| `config.html`, `rttr-hud.js` | Réglages à la volée (`/config`) et données affichées par-dessus le jeu |
 | `s25client.js`, `s25client.wasm` | Le moteur du jeu (~7 Mo) |
 | `data/manifest.json`, `data/part*.bin` | Données RTTR (cartes, musiques, traductions, ~100 Mo) compressées et découpées (~29 Mo) |
 | `VERSION.txt` | Commit de RTTR compilé |
@@ -309,6 +310,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
 | `cibles()`, `reserve_bord(n)` | Bâtiments ennemis attaquables et nos soldats qui peuvent y aller ; cases gardées libres au bord du territoire pour s'agrandir |
+| `option(nom, défaut)`, `statut(nom, valeur)` | Un réglage de la page `/config` (modifiable pendant que le programme tourne) ; une information affichée sur `/config` et par-dessus le jeu |
 | `nettoyer_montagne(x, y, rayon)` | Supprime nos routes et drapeaux inutiles sur une montagne (place pour de nouvelles mines) |
 | `soldats()` | Soldats libres, recrues possibles et soldats de chaque bâtiment militaire |
 | `ennemis()`, `militaire()`, `regler_militaire(nom, valeur)` | Ennemis vus sur la carte ; réglages militaires du jeu (recrutement, occupation des bâtiments…) |
@@ -332,6 +334,24 @@ territoire »…) : un programme peut donc essayer, puis faire autre chose.
 
 Ce sont des commandes normales du joueur : elles respectent les règles du jeu (territoire, place, pause) et les
 replays restent justes. La console ne voit que la partie explorée de la carte.
+
+### Réglages à la volée (`/config`)
+
+Une page à garder ouverte à côté du jeu (bouton **⚙** en haut à droite pendant la partie, lien « Réglages à la
+volée » de l'écran de lancement, ou `http://localhost:8000/config`). Tout s'applique **tout de suite**, sans arrêter
+la partie ni le programme de la console :
+
+- **Partie automatique** : un interrupteur par partie de la stratégie (pause du script, fenêtres d'information,
+  outils, répartition, carrières, démolitions, fermes à 0 %, agrandissement, éclaireurs, mines, montagnes épuisées,
+  réglages automatiques de l'armée, forteresses et catapultes, attaques, routes, entrepôts, stocks dans le journal) et
+  quelques nombres (durée d'un tour, chantiers à la fois, cases libres au bord du territoire, soldats en réserve pour
+  attaquer). Vos programmes lisent ces réglages avec `option("nom", défaut)`.
+- **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,
+  nourriture, métaux, armée, ennemis, programme en cours), sa position, sa taille et son opacité ; aperçu sur la page.
+- **Armée** : les réglages de la fenêtre militaire du jeu (recrutement, occupation des bâtiments…), changés en direct.
+- **Programme en cours** : ce que fait le programme de la console (priorité, tour, dernière action).
+
+Les réglages sont gardés dans le navigateur (même navigateur que le jeu et la console).
 
 ### Pack d'images personnalisé
 
@@ -717,6 +737,8 @@ web/index.html         Page de lancement
 web/stats.html         Tableau de bord de la partie (2ᵉ écran)
 web/console.html       Console de programmation (/console)
 web/rttr-script.js     Le langage de la console (interpréteur)
+web/config.html        Réglages à la volée pendant la partie (/config)
+web/rttr-hud.js        Données affichées par-dessus le jeu (partagé par le jeu et /config)
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation

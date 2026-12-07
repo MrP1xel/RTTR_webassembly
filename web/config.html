@@ -1,0 +1,380 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Réglages RTTR</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23221c14'/%3E%3Ctext x='32' y='45' font-size='38' text-anchor='middle' fill='%23d9a441'%3E⚙%3C/text%3E%3C/svg%3E">
+<style>
+/* Settings changed on the fly during a game: switches of the automatic game, the army, data shown over the game.
+   Same colours as the console: dark brown, parchment ink, gold accent. */
+:root{color-scheme:dark;--bg:#14110d;--panel:#1f1912;--panel2:#2a2219;--line:#4a3d2a;--ink:#efe6d4;--muted:#b3a688;--gold:#d9a441;
+  --ok:#7cc47f;--warn:#e8b04a;--bad:#ff8577}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+button,select,input{font:inherit;color:inherit}
+button,select{background:var(--panel2);border:1px solid var(--line);border-radius:7px;padding:5px 10px;cursor:pointer}
+button:hover,select:hover{border-color:var(--gold)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+header{position:sticky;top:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;padding:9px 16px;border-bottom:1px solid var(--line);background:var(--panel)}
+h1{margin:0;font-size:18px}
+h1 span{color:var(--gold)}
+.live{margin-left:auto;display:inline-flex;align-items:center;gap:7px;font-size:13px;color:var(--muted)}
+.live i{width:9px;height:9px;border-radius:50%;background:#776a55}
+.live.on i{background:var(--ok);box-shadow:0 0 0 3px #7cc47f33}
+main{max-width:1100px;margin:0 auto;padding:14px 16px 40px;display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));align-items:start}
+section{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+section.wide{grid-column:1/-1}
+h2{margin:0 0 4px;font-size:15px;color:var(--gold)}
+h3{margin:12px 0 4px;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
+.sw{display:flex;align-items:flex-start;gap:10px;padding:5px 0;border-top:1px solid #4a3d2a66;cursor:pointer}
+.sw:first-of-type{border-top:0}
+.sw input[type=checkbox]{appearance:none;flex:none;width:36px;height:20px;border-radius:10px;background:#3b3226;border:1px solid var(--line);position:relative;cursor:pointer;margin-top:1px;transition:background .15s}
+.sw input[type=checkbox]::after{content:"";position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#a89a80;transition:left .15s}
+.sw input[type=checkbox]:checked{background:#3f6b33;border-color:var(--ok)}
+.sw input[type=checkbox]:checked::after{left:18px;background:#e9f5e1}
+.sw b{font-weight:600}
+.sw small{display:block;color:var(--muted);font-size:12.5px}
+.sw.pause input[type=checkbox]:checked{background:#7a3a2a;border-color:var(--bad)}
+.num{display:flex;align-items:center;gap:10px;padding:6px 0;border-top:1px solid #4a3d2a66}
+.num label{flex:1}
+.num input[type=range]{width:160px;accent-color:var(--gold)}
+.num output{width:44px;text-align:right;font-variant-numeric:tabular-nums;color:#fff}
+.status{font-size:13px}
+.status .line{color:var(--muted);font-style:italic;margin-top:4px}
+.status .items span{display:inline-block;margin-right:12px}
+.preview{background:#000;border:1px solid var(--line);border-radius:8px;padding:8px;min-height:40px}
+.preview .rttr-hud{position:static;max-width:none;opacity:1!important}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
+.warn{color:var(--warn)}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>⚙</span> Réglages à la volée</h1>
+  <a href="console.html" target="rttr-console" style="color:var(--gold)">Console</a>
+  <span class="live" id="live"><i></i><span id="liveText">Recherche du jeu…</span></span>
+</header>
+
+<main>
+  <section class="wide" aria-labelledby="st-title">
+    <h2 id="st-title">Programme en cours</h2>
+    <div class="status" id="status">Aucun programme lancé dans la console.</div>
+  </section>
+
+  <section aria-labelledby="auto-title">
+    <h2 id="auto-title">Partie automatique</h2>
+    <p class="note">Chaque interrupteur s'applique tout de suite au script « Partie automatique » de la console, sans
+      l'arrêter (au tour suivant). Vos propres programmes peuvent lire ces réglages avec <code>option("nom", défaut)</code>.</p>
+    <div id="autoSwitches"></div>
+    <h3>Nombres</h3>
+    <div id="autoNumbers"></div>
+    <div class="row"><button type="button" id="resetAuto">Tout remettre par défaut</button></div>
+  </section>
+
+  <section aria-labelledby="hud-title">
+    <h2 id="hud-title">Affichage par-dessus le jeu</h2>
+    <p class="note">Un petit panneau dans un coin de l'écran du jeu, mis à jour toutes les 2,5 secondes. Les valeurs
+      à zéro (ou trop basses) sont en rouge.</p>
+    <div id="hudSwitches"></div>
+    <div class="num"><label for="hudPos">Position</label>
+      <select id="hudPos">
+        <option value="haut-gauche">en haut à gauche</option>
+        <option value="haut-droite">en haut à droite</option>
+        <option value="bas-gauche">en bas à gauche</option>
+        <option value="bas-droite">en bas à droite</option>
+      </select></div>
+    <div class="num"><label for="hudSize">Taille</label>
+      <select id="hudSize">
+        <option value="petite">petite</option>
+        <option value="normale">normale</option>
+        <option value="grande">grande</option>
+      </select></div>
+    <div class="num"><label for="hudOpacity">Opacité</label>
+      <input type="range" id="hudOpacity" min="20" max="100" step="5"><output id="hudOpacityOut"></output></div>
+    <h3>Aperçu</h3>
+    <div class="preview" id="preview"><span class="note">Lancez une partie pour voir les données.</span></div>
+  </section>
+
+  <section aria-labelledby="mil-title">
+    <h2 id="mil-title">Armée (réglages du jeu)</h2>
+    <p class="note">Les réglages de la fenêtre militaire du jeu, changés tout de suite.
+      <span class="warn" id="milWarn">« Réglages de l'armée automatiques » est activé : la partie automatique peut
+      les changer à nouveau.</span></p>
+    <div id="military"><span class="note">Lancez une partie pour voir les réglages.</span></div>
+  </section>
+</main>
+
+<script src="rttr-hud.js"></script>
+<script>
+{
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const H = window.RttrHud;
+
+  // ---- Switches of the automatic game (names read by option() in the script) ---------------------------------------
+  const AUTO = [
+    ['Général', [
+      ['pause', false, 'Mettre le script en pause', 'Plus aucune action jusqu\'à ce que vous le désactiviez (le script continue de tourner).'],
+      ['fenetres', true, 'Fermer les fenêtres d\'information', 'Messages de mission, « nouveau territoire »… (jamais les questions).'],
+      ['journal_stocks', true, 'Stocks dans le journal', 'Toutes les 10 tours, les stocks et les soldats libres dans le journal de la console.'],
+    ]],
+    ['Économie', [
+      ['outils', true, 'Commander les outils qui manquent', 'Pioches, faux, haches… commandés en priorité à l\'atelier.'],
+      ['repartition', true, 'Répartition en temps réel', 'Blé, eau, fer, charbon, planches et nourriture des mines selon ce qui manque.'],
+      ['carrieres', true, 'Carrières sur les pierres découvertes', '1 ou 2 par gisement selon sa taille.'],
+      ['nettoyage', true, 'Démolir les bâtiments épuisés', 'Carrières sans pierres, bûcherons à 0 %.'],
+      ['fermes_surveillance', true, 'Démolir les fermes à 0 %', 'Après 6 minutes à 0 %, et plus jamais de ferme à cet endroit.'],
+    ]],
+    ['Territoire', [
+      ['agrandir', true, 'Agrandir le territoire', 'Bâtiments militaires au bord, quand l\'économie et les soldats suivent.'],
+      ['eclaireurs', true, 'Éclaireur avant chaque agrandissement', 'Sinon, on s\'agrandit sans explorer d\'abord.'],
+      ['mines', true, 'Géologues et mines', 'Prospection des montagnes et une mine sur chaque gisement (à partir de la priorité 3).'],
+      ['montagnes_epuisees', true, 'Montagnes épuisées', 'Routes supprimées, 2 géologues, puis nouvelles mines.'],
+    ]],
+    ['Armée', [
+      ['armee_auto', true, 'Réglages de l\'armée automatiques', 'Recrutement, occupation des bâtiments selon les soldats libres. Désactivé : c\'est vous qui réglez (ci-contre).'],
+      ['securite', true, 'Forteresses et catapultes', 'Face à l\'ennemi et au milieu du territoire.'],
+      ['attaques', true, 'Attaquer l\'ennemi', 'Seulement avec assez de soldats en réserve et une économie solide.'],
+    ]],
+    ['Routes', [
+      ['routes', true, 'Optimiser les routes', 'Raccourcis, drapeaux, routes de secours, champs dégagés.'],
+      ['relier', true, 'Relier les routes coupées et le territoire', 'Routes reconnectées, routes directes entre les points éloignés.'],
+      ['entrepots', true, 'Entrepôts aux points stratégiques', 'Là où des bâtiments sont loin de tout entrepôt.'],
+    ]],
+  ];
+  const NUMBERS = [
+    ['duree_tour', 15, 3, 60, 1, 'Durée d\'un tour (secondes)'],
+    ['chantiers_max', 4, 1, 10, 1, 'Chantiers de l\'économie à la fois'],
+    ['reserve_bord', 3, 0, 6, 1, 'Cases libres au bord du territoire'],
+    ['attaque_reserve', 5, 1, 30, 1, 'Soldats en réserve pour attaquer'],
+  ];
+  const HUD_ROWS = [
+    ['on', 'Afficher le panneau sur le jeu', 'Le panneau entier ; les lignes ci-dessous choisissent ce qu\'il montre.'],
+    ['materiaux', 'Matériaux', 'Bois, planches, pierres.'],
+    ['nourriture', 'Nourriture', 'Blé, farine, pain, poisson, viande, eau.'],
+    ['metaux', 'Métaux', 'Minerai, charbon, fer, or, pièces.'],
+    ['armee', 'Armée', 'Soldats libres, recrues possibles, soldats dans les bâtiments, bâtiments vides, armes, bière.'],
+    ['ennemis', 'Ennemis', 'Bâtiments militaires et terres ennemies vus.'],
+    ['programme', 'Programme de la console', 'Ce que fait le programme en cours (priorité, tour, dernière action).'],
+  ];
+
+  const cfg = () => H.readConfig();
+  function setOpt(name, value) {
+    const c = cfg();
+    c.opts = c.opts || {};
+    c.opts[name] = value;
+    H.writeConfig(c);
+  }
+  function setHud(name, value) {
+    const c = cfg();
+    c.hud = Object.assign({}, H.HUD_DEFAULTS, c.hud || {});
+    c.hud[name] = value;
+    H.writeConfig(c);
+    refreshPreview();
+  }
+  const opt = (name, def) => { const o = (cfg().opts || {})[name]; return o === undefined ? def : o; };
+
+  function switchEl(id, title, desc, checked, onChange, extraClass) {
+    const lab = document.createElement('label');
+    lab.className = 'sw' + (extraClass ? ' ' + extraClass : '');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.id = id;
+    box.checked = checked;
+    box.addEventListener('change', () => onChange(box.checked));
+    const text = document.createElement('span');
+    text.innerHTML = '<b></b><small></small>';
+    text.querySelector('b').textContent = title;
+    text.querySelector('small').textContent = desc;
+    lab.append(box, text);
+    return lab;
+  }
+  function buildAuto() {
+    const sw = $('autoSwitches');
+    sw.textContent = '';
+    for (const [group, list] of AUTO) {
+      const h = document.createElement('h3');
+      h.textContent = group;
+      sw.append(h);
+      for (const [name, def, title, desc] of list)
+        sw.append(switchEl('o-' + name, title, desc, !!opt(name, def), v => { setOpt(name, v); updateWarn(); }, name === 'pause' ? 'pause' : ''));
+    }
+    const nums = $('autoNumbers');
+    nums.textContent = '';
+    for (const [name, def, min, max, step, title] of NUMBERS) {
+      const row = document.createElement('div');
+      row.className = 'num';
+      row.innerHTML = '<label></label><input type="range"><output></output>';
+      const [lab, input, out] = row.children;
+      lab.textContent = title;
+      lab.htmlFor = input.id = 'n-' + name;
+      Object.assign(input, {min, max, step, value: opt(name, def)});
+      out.textContent = input.value;
+      input.addEventListener('input', () => { out.textContent = input.value; });
+      input.addEventListener('change', () => setOpt(name, Number(input.value)));
+      nums.append(row);
+    }
+  }
+  $('resetAuto').addEventListener('click', () => {
+    const c = cfg();
+    c.opts = {};
+    H.writeConfig(c);
+    buildAuto();
+    updateWarn();
+  });
+  function updateWarn() { $('milWarn').hidden = !opt('armee_auto', true); }
+
+  function buildHud() {
+    const h = H.hudSettings();
+    const sw = $('hudSwitches');
+    sw.textContent = '';
+    for (const [name, title, desc] of HUD_ROWS) sw.append(switchEl('h-' + name, title, desc, !!h[name], v => setHud(name, v)));
+    $('hudPos').value = h.position;
+    $('hudSize').value = h.taille;
+    $('hudOpacity').value = h.opacite;
+    $('hudOpacityOut').textContent = h.opacite + ' %';
+  }
+  $('hudPos').addEventListener('change', e => setHud('position', e.target.value));
+  $('hudSize').addEventListener('change', e => setHud('taille', e.target.value));
+  $('hudOpacity').addEventListener('input', e => { $('hudOpacityOut').textContent = e.target.value + ' %'; });
+  $('hudOpacity').addEventListener('change', e => setHud('opacite', Number(e.target.value)));
+
+  // ---- Connection to the game tab (same "rttr-console" channel as the console; our ids are strings) ----------------
+  const channel = 'BroadcastChannel' in window ? new BroadcastChannel('rttr-console') : null;
+  const tabs = new Map();
+  const pending = new Map();
+  let seq = 0;
+  function target() {
+    let best = null;
+    for (const [id, t] of tabs) {
+      if (Date.now() - t.seen > 10000) { tabs.delete(id); continue; }
+      const score = (t.running ? 2 : 0) + (t.engine ? 1 : 0);
+      if (!best || score > best.score) best = {id, t, score};
+    }
+    return best;
+  }
+  function gameCmd(cmd) {
+    const t = target();
+    if (!channel || !t || !t.t.running) return Promise.resolve(null);
+    const id = 'cfg-' + (++seq);
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { pending.delete(id); resolve(null); }, 5000);
+      pending.set(id, {resolve, timer});
+      channel.postMessage({type: 'cmd', id, tab: t.id, cmd});
+    });
+  }
+  function updateLive() {
+    const t = target();
+    $('live').className = 'live' + (t && t.t.running ? ' on' : '');
+    $('liveText').textContent = !t ? 'Jeu introuvable : ouvrez le jeu dans ce navigateur'
+      : t.t.running ? 'Partie en cours' + (t.t.map ? ' — ' + t.t.map : '') : 'Jeu ouvert, pas de partie en cours';
+  }
+  if (channel) {
+    channel.onmessage = e => {
+      const m = e.data || {};
+      if (m.type === 'game') { tabs.set(m.tab, {running: !!m.running, engine: !!m.engine, map: m.map, seen: Date.now()}); updateLive(); }
+      else if (m.type === 'gone') { tabs.delete(m.tab); updateLive(); }
+      else if (m.type === 'result' && pending.has(m.id)) {
+        const p = pending.get(m.id);
+        pending.delete(m.id);
+        clearTimeout(p.timer);
+        p.resolve(m.result || null);
+      }
+    };
+    channel.postMessage({type: 'hello'});
+    setInterval(() => { channel.postMessage({type: 'hello'}); updateLive(); }, 4000);
+  } else $('liveText').textContent = 'Navigateur trop ancien pour se relier au jeu';
+
+  // ---- Military settings of the game ---------------------------------------------------------------------------------
+  const MILITARY = [
+    ['Recrutement', 'part des assistants recrutés quand il y a bière, épée et bouclier'],
+    ['Grade des soldats envoyés', 'faibles … forts'],
+    ['Défenseurs', 'soldats qui sortent défendre un bâtiment attaqué'],
+    ['Attaquants', 'part des soldats de chaque bâtiment qui peuvent attaquer'],
+    ['Occupation : intérieur', 'soldats dans les bâtiments loin des frontières'],
+    ['Occupation : milieu', 'soldats dans les bâtiments entre les deux'],
+    ['Occupation : frontière', 'soldats dans les bâtiments à la frontière'],
+    ['Occupation : ports', 'soldats dans les bâtiments près d\'un port'],
+  ];
+  let milBuilt = false, milEditing = 0;
+  async function refreshMilitary() {
+    if (Date.now() - milEditing < 3000) return;
+    const r = await gameCmd('military');
+    const box = $('military');
+    if (!r || !r.ok) { if (milBuilt) return; box.innerHTML = '<span class="note">Lancez une partie pour voir les réglages.</span>'; return; }
+    if (!milBuilt) {
+      box.textContent = '';
+      r.list.forEach(([v, max], i) => {
+        const row = document.createElement('div');
+        row.className = 'num';
+        row.innerHTML = '<label><span></span><small style="display:block;color:var(--muted);font-size:12px"></small></label><input type="range" step="1"><output></output>';
+        const lab = row.querySelector('label'), input = row.querySelector('input'), out = row.querySelector('output');
+        lab.querySelector('span').textContent = MILITARY[i][0];
+        lab.querySelector('small').textContent = MILITARY[i][1];
+        lab.htmlFor = input.id = 'm-' + i;
+        Object.assign(input, {min: 0, max, value: v});
+        input.addEventListener('input', () => { milEditing = Date.now(); out.textContent = input.value + '/' + max; });
+        input.addEventListener('change', async () => { milEditing = Date.now(); await gameCmd('military set ' + i + ' ' + input.value); });
+        box.append(row);
+      });
+      milBuilt = true;
+    }
+    r.list.forEach(([v, max], i) => {
+      const input = $('m-' + i);
+      if (!input) return;
+      input.value = v;
+      input.nextElementSibling.textContent = v + '/' + max;
+    });
+  }
+
+  // ---- Program status and preview of the panel shown over the game --------------------------------------------------
+  const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+  function refreshStatus() {
+    const s = H.readStatus();
+    const el = $('status');
+    if (!s || !s.running) {
+      el.textContent = s && s.prog ? '« ' + s.prog + ' » est arrêté.' : 'Aucun programme lancé dans la console.';
+      return;
+    }
+    const items = Object.entries(s.items || {}).map(([k, v]) => '<span><b>' + esc(k) + '</b> : ' + esc(v) + '</span>').join('');
+    el.innerHTML = '<div><b style="color:var(--ok)">▶ ' + esc(s.prog) + '</b>' + (opt('pause', false) ? ' <span class="warn">(en pause)</span>' : '')
+      + '</div><div class="items">' + items + '</div>' + (s.line ? '<div class="line">' + esc(s.line) + '</div>' : '');
+  }
+  let previewBusy = false;
+  async function refreshPreview() {
+    if (previewBusy) return;
+    previewBusy = true;
+    try {
+      const h = Object.assign(H.hudSettings(), {on: true});
+      const data = await H.collect(gameCmd, h);
+      const inner = H.html(data, h, H.readStatus());
+      $('preview').innerHTML = inner ? '<div class="rttr-hud s-' + h.taille + '">' + inner + '</div>'
+        : '<span class="note">' + (target() && target().t.running ? 'Aucune ligne choisie.' : 'Lancez une partie pour voir les données.') + '</span>';
+    } finally {
+      previewBusy = false;
+    }
+  }
+
+  const style = document.createElement('style');
+  style.textContent = H.CSS;
+  document.head.append(style);
+  // Another tab (or another settings page) changed the settings
+  window.addEventListener('storage', e => {
+    if (e.key === 'rttr-config') { buildAuto(); buildHud(); updateWarn(); }
+    if (e.key === 'rttr-status') refreshStatus();
+  });
+  buildAuto();
+  buildHud();
+  updateWarn();
+  refreshStatus();
+  setInterval(refreshStatus, 2000);
+  setInterval(refreshPreview, 3000);
+  setInterval(refreshMilitary, 3000);
+  setTimeout(() => { refreshPreview(); refreshMilitary(); }, 600);
+}
+</script>
+</body>
+</html>

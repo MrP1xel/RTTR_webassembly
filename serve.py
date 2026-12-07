@@ -693,9 +693,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_GET()
 
     def _console_redirect(self):
-        """Programming console: /console -> console.html of the site (next to the game, it talks to its tab)"""
+        """Programming console and settings: /console -> console.html, /config -> config.html of the site (next to
+        the game, they talk to its tab)"""
         page = urllib.parse.urlsplit(self.path).path.rstrip('/')
-        if not page.endswith('/console'):
+        if not (page.endswith('/console') or page.endswith('/config')):
             return False
         self.send_response(302)
         self.send_header('Location', page + '.html')

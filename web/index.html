@@ -22,6 +22,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-app
 .fs-btn:hover,.fs-btn:focus-visible{opacity:1}
 .stats-btn{right:calc(60px + env(safe-area-inset-right,0px));font-size:20px}
 .console-btn{right:calc(112px + env(safe-area-inset-right,0px));font-size:18px;font-family:ui-monospace,monospace;font-weight:bold}
+.config-btn{right:calc(164px + env(safe-area-inset-right,0px));font-size:20px}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:6;max-width:min(92vw,520px);background:#000d;color:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px}
 #overlay{position:fixed;inset:0;display:flex;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
 .panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
@@ -94,6 +95,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <button type="button" id="fs" class="fs-btn" hidden aria-label="Plein écran" title="Plein écran">⛶</button>
 <button type="button" id="statsBtn" class="fs-btn stats-btn" hidden aria-label="Tableau de bord de la partie (2e écran)" title="Tableau de bord de la partie (2e écran)">📊</button>
 <button type="button" id="consoleBtn" class="fs-btn console-btn" hidden aria-label="Console de programmation" title="Console de programmation : programmer la partie">&gt;_</button>
+<button type="button" id="configBtn" class="fs-btn config-btn" hidden aria-label="Réglages à la volée" title="Réglages à la volée : partie automatique, armée, données affichées sur le jeu">⚙</button>
+<div id="hud" class="rttr-hud" hidden aria-live="off"></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="changelog" aria-labelledby="changelog-title">
   <header><h2 id="changelog-title">Nouveautés</h2><button type="button" id="changelogClose">Fermer</button></header>
@@ -185,6 +188,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
           <li><a href="console.html" target="_blank" rel="noopener">Console de programmation</a> (bouton
             <code>&gt;_</code> pendant la partie) : un petit langage pour placer bâtiments, drapeaux et routes, avec
             conditions et boucles, exécuté en direct dans la partie.</li>
+          <li><a href="config.html" target="_blank" rel="noopener">Réglages à la volée</a> (bouton ⚙ pendant la
+            partie) : activer ou désactiver les parties de la partie automatique, régler l'armée, choisir les données
+            affichées par-dessus le jeu.</li>
         </ul>
       </details>
     </div>
@@ -194,6 +200,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 </div>
 <div id="sync" role="status" hidden></div>
 
+<script src="rttr-hud.js"></script>
 <script>
 {
   const GAME_DIR = '/rttr/share/s25rttr/S2';
@@ -960,6 +967,37 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     setInterval(announceGame, 3000);
     window.addEventListener('pagehide', () => consoleChannel.postMessage({type: 'gone', tab: consoleTab}));
   }
+  // ---- Data over the game (rttr-hud.js), chosen on the settings page (config.html, same browser) ----------------------
+  if (window.RttrHud) {
+    const hudStyle = document.createElement('style');
+    hudStyle.textContent = RttrHud.CSS;
+    document.head.append(hudStyle);
+  }
+  let hudBusy = false;
+  async function refreshHud() {
+    const el = $('hud');
+    if (!window.RttrHud || hudBusy) return;
+    const h = RttrHud.hudSettings();
+    if (!gameRunning || !h.on || !Module._rttr_console) { el.hidden = true; return; }
+    hudBusy = true;
+    try {
+      const data = await RttrHud.collect(async cmd => runConsoleCommand(cmd), h);
+      const inner = RttrHud.html(data, h, RttrHud.readStatus());
+      el.className = 'rttr-hud p-' + h.position + ' s-' + h.taille;
+      el.style.opacity = Math.max(20, Math.min(100, Number(h.opacite) || 80)) / 100;
+      el.innerHTML = inner;
+      el.hidden = !inner;
+    } finally {
+      hudBusy = false;
+    }
+  }
+  setInterval(refreshHud, 2500);
+  window.addEventListener('storage', e => { if (e.key === 'rttr-config') refreshHud(); });
+  $('configBtn').addEventListener('click', () => {
+    const w = window.open('config.html', 'rttr-config', 'popup,width=900,height=860');
+    if (!w) toast('Le navigateur a bloqué la fenêtre : utilisez le lien « Réglages à la volée » de l\'écran de lancement.');
+    canvas.focus();
+  });
   $('consoleBtn').addEventListener('click', () => {
     const w = window.open('console.html', 'rttr-console', 'popup,width=1280,height=860');
     if (!w) toast('Le navigateur a bloqué la fenêtre : utilisez le lien « Console de programmation » de l\'écran de lancement.');
@@ -1008,6 +1046,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     $('fs').hidden = false;
     $('statsBtn').hidden = !statsChannel;
     $('consoleBtn').hidden = !consoleChannel;
+    $('configBtn').hidden = false;
     announceGame();
     fitGame();
     startBackgroundTicks();
@@ -1081,6 +1120,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       $('fs').hidden = true;
       $('statsBtn').hidden = true;
       $('consoleBtn').hidden = true;
+      $('configBtn').hidden = true;
+      $('hud').hidden = true;
       announceGame();
       if (statsChannel) { saveStatsHistory(); statsChannel.postMessage({type: 'ended'}); }
       if (fullscreenElement()) (document.exitFullscreen || document.webkitExitFullscreen).call(document).catch(() => {});
