@@ -3,6 +3,11 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 7 décembre 2026 — bouton 👁 sur le jeu
+
+- Nouveau bouton **👁** en haut à droite du jeu : affiche ou masque d'un clic le panneau de données par-dessus le
+  jeu (le contenu du panneau se choisit sur `/config`).
+
 ## 7 décembre 2026 — réglages à la volée (`/config`)
 
 - Nouvelle page **Réglages à la volée** (`/config`, bouton ⚙ pendant la partie) : activer ou désactiver chaque

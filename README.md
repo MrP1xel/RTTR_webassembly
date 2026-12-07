@@ -348,6 +348,7 @@ la partie ni le programme de la console :
   attaquer). Vos programmes lisent ces réglages avec `option("nom", défaut)`.
 - **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,
   nourriture, métaux, armée, ennemis, programme en cours), sa position, sa taille et son opacité ; aperçu sur la page.
+  Le bouton **👁** en haut à droite du jeu affiche ou masque ce panneau d'un clic.
 - **Armée** : les réglages de la fenêtre militaire du jeu (recrutement, occupation des bâtiments…), changés en direct.
 - **Programme en cours** : ce que fait le programme de la console (priorité, tour, dernière action).
 

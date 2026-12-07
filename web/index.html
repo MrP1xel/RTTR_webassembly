@@ -23,6 +23,8 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-app
 .stats-btn{right:calc(60px + env(safe-area-inset-right,0px));font-size:20px}
 .console-btn{right:calc(112px + env(safe-area-inset-right,0px));font-size:18px;font-family:ui-monospace,monospace;font-weight:bold}
 .config-btn{right:calc(164px + env(safe-area-inset-right,0px));font-size:20px}
+.hud-btn{right:calc(216px + env(safe-area-inset-right,0px));font-size:19px}
+.hud-btn.on{border-color:#d9a441!important;opacity:.8}
 .toast{position:fixed;left:50%;bottom:calc(16px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);z-index:6;max-width:min(92vw,520px);background:#000d;color:#fff;border:1px solid var(--line);border-radius:8px;padding:10px 14px;font-size:14px}
 #overlay{position:fixed;inset:0;display:flex;background:var(--bg);padding-block:16px;padding-left:max(5vw,16px,env(safe-area-inset-left,0px));padding-right:max(5vw,16px,env(safe-area-inset-right,0px));overflow-y:auto}
 .panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
@@ -96,6 +98,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <button type="button" id="statsBtn" class="fs-btn stats-btn" hidden aria-label="Tableau de bord de la partie (2e écran)" title="Tableau de bord de la partie (2e écran)">📊</button>
 <button type="button" id="consoleBtn" class="fs-btn console-btn" hidden aria-label="Console de programmation" title="Console de programmation : programmer la partie">&gt;_</button>
 <button type="button" id="configBtn" class="fs-btn config-btn" hidden aria-label="Réglages à la volée" title="Réglages à la volée : partie automatique, armée, données affichées sur le jeu">⚙</button>
+<button type="button" id="hudBtn" class="fs-btn hud-btn" hidden aria-pressed="false" aria-label="Afficher les données par-dessus le jeu" title="Afficher les données par-dessus le jeu">👁</button>
 <div id="hud" class="rttr-hud" hidden aria-live="off"></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="changelog" aria-labelledby="changelog-title">
@@ -991,8 +994,29 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       hudBusy = false;
     }
   }
+  // Button over the game: show or hide the panel (same setting as "Afficher le panneau sur le jeu" of config.html)
+  function updateHudBtn() {
+    if (!window.RttrHud) return;
+    const on = !!RttrHud.hudSettings().on;
+    const btn = $('hudBtn');
+    btn.classList.toggle('on', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = (on ? 'Masquer' : 'Afficher') + ' les données par-dessus le jeu (à choisir avec le bouton ⚙)';
+    btn.setAttribute('aria-label', btn.title);
+  }
+  $('hudBtn').addEventListener('click', () => {
+    const cfg = RttrHud.readConfig();
+    cfg.hud = Object.assign({}, RttrHud.HUD_DEFAULTS, cfg.hud || {});
+    cfg.hud.on = !cfg.hud.on;
+    RttrHud.writeConfig(cfg);
+    updateHudBtn();
+    if (!cfg.hud.on) $('hud').hidden = true;
+    refreshHud();
+    canvas.focus();
+  });
+  updateHudBtn();
   setInterval(refreshHud, 2500);
-  window.addEventListener('storage', e => { if (e.key === 'rttr-config') refreshHud(); });
+  window.addEventListener('storage', e => { if (e.key === 'rttr-config') { updateHudBtn(); refreshHud(); } });
   $('configBtn').addEventListener('click', () => {
     const w = window.open('config.html', 'rttr-config', 'popup,width=900,height=860');
     if (!w) toast('Le navigateur a bloqué la fenêtre : utilisez le lien « Réglages à la volée » de l\'écran de lancement.');
@@ -1047,6 +1071,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     $('statsBtn').hidden = !statsChannel;
     $('consoleBtn').hidden = !consoleChannel;
     $('configBtn').hidden = false;
+    $('hudBtn').hidden = !window.RttrHud;
     announceGame();
     fitGame();
     startBackgroundTicks();
@@ -1121,6 +1146,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       $('statsBtn').hidden = true;
       $('consoleBtn').hidden = true;
       $('configBtn').hidden = true;
+      $('hudBtn').hidden = true;
       $('hud').hidden = true;
       announceGame();
       if (statsChannel) { saveStatsHistory(); statsChannel.postMessage({type: 'ended'}); }
