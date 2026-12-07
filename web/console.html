@@ -878,6 +878,13 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const r = await query('clearmountain ' + p.x + ' ' + p.y + ' ' + radius);
       return r.ok ? {routes: r.roads, drapeaux: r.flags} : refused('nettoyer_montagne', r);
     },
+    'meilleures_places|best_places': async ([name, n]) => {
+      const k = key(name === undefined ? '' : String(name));
+      const type = k === 'militaire' || k === 'military' ? 'military' : argBuilding(name, 'meilleures_places');
+      const count = typeof n === 'number' ? Math.max(1, Math.min(5, Math.round(n))) : 3;
+      const r = await query('suggest list ' + count + ' ' + type);
+      return r.ok ? r.list.map(([x, y, b, rang, note]) => ({x, y, batiment: frBuilding(b), rang, note})) : [];
+    },
     'cibles|targets': async () => {
       const r = await query('targets');
       return r.ok ? r.list.map(([x, y, joueur, b, attaquants, attaque]) => ({x, y, joueur, batiment: frBuilding(b), attaquants, sous_attaque: !!attaque})) : [];
@@ -3459,6 +3466,7 @@ ${H('attaquer(x, y, soldats)', 'Attaque le bâtiment ennemi (3 soldats par défa
 ${H('option(nom, défaut)', 'Un réglage de la page <a href="config.html" target="rttr-config">/config</a> (interrupteur ou nombre), modifiable pendant que le programme tourne ; <code>défaut</code> s\'il n\'a jamais été réglé. Exemple : <code>si option("attaques", vrai) alors … fin</code>.')}
 ${H('statut(nom, valeur)', 'Affiche une information sur le programme dans la page /config et par-dessus le jeu (si l\'affichage « Programme » est activé).')}
 ${H('nettoyer_montagne(x, y, rayon)', 'Supprime nos routes et nos drapeaux sur la montagne autour du point (rayon 8) : toutes les routes qui passent sur la montagne, et les drapeaux qui ne servent à aucun bâtiment. Pour faire de la place aux nouvelles mines. Renvoie <code>{routes, drapeaux}</code>.')}
+${H('meilleures_places(type, n)', 'Les n meilleurs emplacements (3 par défaut) pour ce bâtiment, les meilleurs d\'abord : <code>{x, y, batiment, rang, note}</code>. Ferme : place pour les champs, loin des forestiers ; bûcheron : arbres ; carrière : pierres ; pêcherie : poisson ; mines : panneaux des géologues ; <code>"militaire"</code> : terres gagnées ; les autres : près d\'un entrepôt et de leurs fournisseurs. Le bouton 📍 du jeu les dessine sur la carte.')}
 ${H('cibles()', 'Les bâtiments ennemis visibles qu\'on peut attaquer : <code>{x, y, joueur, batiment, attaquants, sous_attaque}</code> ; <code>attaquants</code> : nos soldats qui peuvent y aller. Les plus attaquables d\'abord.')}
 ${H('reserve_bord(n)', 'Garde libres les n cases au bord du territoire (côté terres sans maître) : seuls les bâtiments militaires, les mines et les catapultes peuvent y être construits, pour pouvoir s\'agrandir. 0 : pas de réserve. Sans n : la réserve actuelle.')}
 </table>

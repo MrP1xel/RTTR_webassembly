@@ -25,6 +25,31 @@
   function hudSettings() {
     return Object.assign({}, HUD_DEFAULTS, readConfig().hud || {});
   }
+  // Places suggested for buildings, drawn over the game by the engine ("suggest")
+  const PLACE_GROUPS = [
+    ['fermes', 'Fermes', ['farm'], 'Là où il y a le plus de place pour les champs, jamais près d\'un forestier.'],
+    ['bois', 'Bois', ['woodcutter', 'forester', 'sawmill'], 'Bûcheron au milieu des arbres, forestier loin des fermes et près des bûcherons, scierie entre bûcherons et entrepôt.'],
+    ['pierres', 'Pierres', ['quarry'], 'Carrière là où il y a le plus de pierres à portée.'],
+    ['nourriture', 'Nourriture', ['fishery', 'well', 'mill', 'bakery', 'pigfarm', 'slaughterhouse'], 'Pêcherie là où il y a du poisson, puits, moulin, boulangerie, porcherie et abattoir près de leurs fournisseurs.'],
+    ['mines', 'Mines', ['coalmine', 'ironmine', 'goldmine', 'granitemine'], 'Sur les panneaux des géologues (charbon, fer, or, granite).'],
+    ['industrie', 'Industrie et armée', ['ironsmelter', 'armory', 'metalworks', 'mint', 'brewery'], 'Fonderie, armurerie, atelier, monnaie et brasserie près des mines, des fermes et d\'un entrepôt.'],
+    ['militaire', 'Agrandir le territoire', ['military'], 'Le bâtiment militaire qui gagne le plus de terres libres.'],
+    ['entrepot', 'Entrepôts', ['storehouse'], 'Là où beaucoup de bâtiments sont loin de tout entrepôt.'],
+  ];
+  const PLACES_DEFAULTS = {on: false, fermes: true, bois: true, pierres: true, nourriture: true, mines: true,
+    industrie: false, militaire: true, entrepot: false, nombre: 1};
+  function placesSettings() {
+    return Object.assign({}, PLACES_DEFAULTS, readConfig().places || {});
+  }
+  /** Engine command drawing the places chosen in settings p ("suggest off" when nothing is wanted) */
+  function placesCommand(p) {
+    if (!p.on) return 'suggest off';
+    const types = [];
+    for (const [key, , list] of PLACE_GROUPS) if (p[key]) types.push(...list);
+    if (!types.length) return 'suggest off';
+    return 'suggest ' + Math.max(1, Math.min(3, Number(p.nombre) || 1)) + ' ' + types.join(' ');
+  }
+
   function readStatus() {
     try { return JSON.parse(localStorage.getItem('rttr-status')) || null; } catch (e) { return null; }
   }
@@ -106,5 +131,6 @@
     + '.rttr-hud .hr{display:flex;flex-wrap:wrap;gap:0 10px}.rttr-hud .ht{color:#d9a441;font-weight:600;min-width:84px}'
     + '.rttr-hud .hv b{color:#fff}.rttr-hud .low b{color:#ff8577}.rttr-hud .hl{color:#b3a688;font-style:italic}';
 
-  root.RttrHud = {HUD_DEFAULTS, readConfig, writeConfig, hudSettings, readStatus, collect, html, CSS};
+  root.RttrHud = {HUD_DEFAULTS, PLACE_GROUPS, PLACES_DEFAULTS, readConfig, writeConfig, hudSettings, placesSettings,
+    placesCommand, readStatus, collect, html, CSS};
 })(typeof self !== 'undefined' ? self : this);

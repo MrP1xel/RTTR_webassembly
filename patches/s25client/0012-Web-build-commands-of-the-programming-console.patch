@@ -1,4 +1,4 @@
-From d13778d89376415eccc767dbf8ea3272d187ff8f Mon Sep 17 00:00:00 2001
+From 673f8cc59104eafaea6639f319e0ed7168917a0e Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -8,10 +8,11 @@ queries of the running game (node at a point, places to build, buildings, stock,
 local player (build, flag, road with path finding, connect to the road network, destroy, production, geologist,
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
- libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1763 +++++++++++++++++++++++++++++
- libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1767 insertions(+), 1 deletion(-)
+ libs/s25client/CMakeLists.txt      |    3 +-
+ libs/s25main/WebConsole.cpp        | 2158 ++++++++++++++++++++++++++++
+ libs/s25main/buildings/nobUsual.h  |    2 +
+ libs/s25main/world/GameWorldView.h |    7 +
+ 4 files changed, 2169 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +31,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..dfac93e2
+index 00000000..2c49f392
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1763 @@
+@@ -0,0 +1,2158 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -80,6 +81,16 @@ index 00000000..dfac93e2
 +#    include "gameData/TerrainDesc.h"
 +#    include "helpers/EnumRange.h"
 +#    include "RttrForeachPt.h"
++#    include "Loader.h"
++#    include "Window.h"
++#    include "figures/nofFarmer.h"
++#    include "mygettext/mygettext.h"
++#    include "ogl/FontStyle.h"
++#    include "ogl/glArchivItem_Bitmap.h"
++#    include "ogl/glFont.h"
++#    include "s25util/colors.h"
++#    include <climits>
++#    include <unordered_map>
 +#    include <emscripten.h>
 +#    include <algorithm>
 +#    include <cstdlib>
@@ -1169,6 +1180,389 @@ index 00000000..dfac93e2
 +    return out + "]}";
 +}
 +
++// ---- Places suggested for buildings, drawn over the game ("suggest") ------------------------------------------------
++
++struct SuggestedPlace
++{
++    MapPoint pt;
++    BuildingType type;
++    unsigned rank;
++    int score;
++};
++
++/// Draws the icon of the suggested building (and its rank) over the nodes of the suggested places
++class SuggestionOverlay : public IDrawNodeCallback
++{
++public:
++    std::vector<SuggestedPlace> places;
++    std::unordered_map<unsigned, size_t> byNode;
++    unsigned width = 0;
++    Nation nation = Nation::Romans;
++
++    void set(std::vector<SuggestedPlace> newPlaces, unsigned mapWidth, Nation playerNation)
++    {
++        places = std::move(newPlaces);
++        width = mapWidth;
++        nation = playerNation;
++        byNode.clear();
++        for(size_t i = 0; i < places.size(); ++i)
++            byNode[places[i].pt.y * width + places[i].pt.x] = i;
++    }
++    void clear() { set({}, width, nation); }
++
++    void onDraw(const MapPoint& pt, const DrawPoint& displayPt) override
++    {
++        if(byNode.empty())
++            return;
++        const auto it = byNode.find(pt.y * width + pt.x);
++        if(it == byNode.end())
++            return;
++        const SuggestedPlace& place = places[it->second];
++        const DrawPoint origin = displayPt - DrawPoint(17, 40);
++        const unsigned gold = place.rank == 1 ? 0xFFD9A441 : 0xFFB3A688;
++        Window::drawRectangle(Rect(origin, Extent(34, 34)), 0xA0000000);
++        Window::drawRectangle(Rect(origin, Extent(34, 2)), gold);
++        Window::drawRectangle(Rect(origin + DrawPoint(0, 32), Extent(34, 2)), gold);
++        Window::drawRectangle(Rect(origin, Extent(2, 34)), gold);
++        Window::drawRectangle(Rect(origin + DrawPoint(32, 0), Extent(2, 34)), gold);
++        if(glArchivItem_Bitmap* icon = LOADER.getNationIcon(nation, place.type))
++            icon->drawFull(Rect(origin + DrawPoint(3, 3), Extent(28, 28)), COLOR_WHITE);
++        std::string label = _(BUILDING_NAMES[place.type]);
++        if(place.rank > 1)
++            label += " " + std::to_string(place.rank);
++        SmallFont->draw(displayPt + DrawPoint(0, 2), label, FontStyle::CENTER | FontStyle::TOP,
++                        place.rank == 1 ? COLOR_YELLOW : COLOR_WHITE);
++    }
++};
++SuggestionOverlay suggestionOverlay;
++
++/// Positions of our buildings and building sites of each type (warehouses and HQ included)
++struct OwnBuildings
++{
++    helpers::EnumArray<std::vector<MapPoint>, BuildingType> pos;
++    std::vector<MapPoint> warehouses;
++    std::vector<MapPoint> all;
++
++    explicit OwnBuildings(const Context& c)
++    {
++        const BuildingRegister& reg = c.world.getPlayer(c.player).getBuildingRegister();
++        for(const auto type : helpers::enumRange<BuildingType>())
++            for(const nobUsual* b : reg.getBuildings(type))
++                pos[type].push_back(b->getPos());
++        for(const noBuildingSite* site : reg.getBuildingSites())
++            pos[site->getBuildingType()].push_back(site->getPos());
++        for(const nobMilitary* m : reg.getMilitaryBuildings())
++            pos[m->getBuildingType()].push_back(m->getPos());
++        for(const nobBaseWarehouse* wh : reg.getStorehouses())
++        {
++            warehouses.push_back(wh->getPos());
++            pos[wh->getBuildingType()].push_back(wh->getPos());
++        }
++        for(const auto type : helpers::enumRange<BuildingType>())
++            all.insert(all.end(), pos[type].begin(), pos[type].end());
++    }
++};
++
++unsigned nearestOf(const Context& c, const std::vector<MapPoint>& list, MapPoint pt)
++{
++    unsigned best = 1000;
++    for(const MapPoint other : list)
++        best = std::min(best, c.world.calcDistance(pt, other));
++    return best;
++}
++unsigned countWithin(const Context& c, const std::vector<MapPoint>& list, MapPoint pt, unsigned radius)
++{
++    unsigned n = 0;
++    for(const MapPoint other : list)
++        if(c.world.calcDistance(pt, other) <= radius)
++            n++;
++    return n;
++}
++/// Calls f(point) for the nodes at most radius from center
++template<typename F>
++void forAround(const Context& c, MapPoint center, unsigned radius, F&& f)
++{
++    const int r = static_cast<int>(radius);
++    for(int dy = -r; dy <= r; ++dy)
++        for(int dx = -r; dx <= r; ++dx)
++        {
++            const MapPoint pt = c.world.makeMapPoint(Position(center.x + dx, center.y + dy));
++            if(c.world.calcDistance(center, pt) <= radius)
++                f(pt);
++        }
++}
++
++/// Buildings that bring the wares a building needs (to put it near them)
++std::vector<BuildingType> suppliersOf(BuildingType type)
++{
++    switch(type)
++    {
++        case BuildingType::Sawmill: return {BuildingType::Woodcutter};
++        case BuildingType::Mill: return {BuildingType::Farm};
++        case BuildingType::Bakery: return {BuildingType::Mill, BuildingType::Well};
++        case BuildingType::Brewery: return {BuildingType::Farm, BuildingType::Well};
++        case BuildingType::PigFarm: return {BuildingType::Farm, BuildingType::Well};
++        case BuildingType::Slaughterhouse: return {BuildingType::PigFarm};
++        case BuildingType::Ironsmelter: return {BuildingType::IronMine, BuildingType::CoalMine};
++        case BuildingType::Armory: return {BuildingType::Ironsmelter, BuildingType::CoalMine};
++        case BuildingType::Metalworks: return {BuildingType::Ironsmelter, BuildingType::Sawmill};
++        case BuildingType::Mint: return {BuildingType::GoldMine, BuildingType::CoalMine};
++        case BuildingType::Charburner: return {BuildingType::Woodcutter, BuildingType::Farm};
++        case BuildingType::DonkeyBreeder: return {BuildingType::Farm, BuildingType::Well};
++        default: return {};
++    }
++}
++
++/// Score of a place for a building (higher is better), INT_MIN when the place is not worth it
++int placeScore(const Context& c, const OwnBuildings& own, BuildingType type, MapPoint pt)
++{
++    const GlobalGameSettings& ggs = c.world.getGGS();
++    const unsigned toWarehouse = nearestOf(c, own.warehouses, pt);
++    // a big place used for a small building is wasted
++    const BuildingQuality bq = c.world.getBQ(pt, c.player);
++    const BuildingQuality need = BUILDING_SIZE[type];
++    int waste = 0;
++    if(need == BuildingQuality::Hut && bq == BuildingQuality::House)
++        waste = 1;
++    else if(need == BuildingQuality::Hut && bq == BuildingQuality::Castle)
++        waste = 2;
++    else if(need == BuildingQuality::House && bq == BuildingQuality::Castle)
++        waste = 1;
++    const auto isVitalFree = [&](MapPoint p) {
++        const NodalObjectType o = c.world.getNO(p)->getType();
++        return (o == NodalObjectType::Nothing || o == NodalObjectType::Environment) && !c.hasRoad(p)
++               && c.world.isOfTerrain(p, [](const auto& desc) { return desc.isVital(); });
++    };
++    switch(type)
++    {
++        case BuildingType::Farm:
++        {
++            // never next to a forester (its trees would take the fields), not on the fields of another farm
++            if(nearestOf(c, own.pos[BuildingType::Forester], pt) < 9 || nearestOf(c, own.pos[BuildingType::Farm], pt) < 4)
++                return INT_MIN;
++            unsigned fields = 0;
++            forAround(c, pt, nofFarmhand::getWorkRadius(ggs, Job::Farmer), [&](MapPoint p) {
++                if(p != pt && nofFarmer::getNewFieldPointQuality(c.world, p) != nofFarmhand::PointQuality::NotPossible)
++                    fields++;
++            });
++            if(fields < 5)
++                return INT_MIN;
++            return static_cast<int>(fields) * 10 - static_cast<int>(toWarehouse);
++        }
++        case BuildingType::Woodcutter:
++        {
++            const unsigned radius = nofFarmhand::getWorkRadius(ggs, Job::Woodcutter);
++            unsigned trees = 0;
++            forAround(c, pt, radius, [&](MapPoint p) {
++                if(c.world.getNO(p)->getType() == NodalObjectType::Tree)
++                    trees++;
++            });
++            if(trees < 4)
++                return INT_MIN;
++            return static_cast<int>(trees) * 10 - 40 * static_cast<int>(countWithin(c, own.pos[type], pt, radius))
++                   - static_cast<int>(toWarehouse) - waste * 15;
++        }
++        case BuildingType::Forester:
++        {
++            if(nearestOf(c, own.pos[BuildingType::Farm], pt) < 9)
++                return INT_MIN;
++            unsigned freeNodes = 0;
++            forAround(c, pt, nofFarmhand::getWorkRadius(ggs, Job::Forester), [&](MapPoint p) {
++                if(isVitalFree(p))
++                    freeNodes++;
++            });
++            if(freeNodes < 10)
++                return INT_MIN;
++            const bool woodcutterNear = nearestOf(c, own.pos[BuildingType::Woodcutter], pt) <= 6;
++            return static_cast<int>(freeNodes) * 3 + (woodcutterNear ? 60 : 0)
++                   - 60 * static_cast<int>(countWithin(c, own.pos[type], pt, 7)) - waste * 15;
++        }
++        case BuildingType::Quarry:
++        {
++            const unsigned radius = nofFarmhand::getWorkRadius(ggs, Job::Stonemason);
++            unsigned stones = 0;
++            forAround(c, pt, radius, [&](MapPoint p) {
++                if(const auto* granite = c.world.getSpecObj<noGranite>(p))
++                    stones += granite->getSize() + 1;
++            });
++            if(stones < 4)
++                return INT_MIN;
++            return static_cast<int>(stones) * 8 - 50 * static_cast<int>(countWithin(c, own.pos[type], pt, radius))
++                   - static_cast<int>(toWarehouse) - waste * 15;
++        }
++        case BuildingType::Fishery:
++        {
++            const unsigned radius = nofFarmhand::getWorkRadius(ggs, Job::Fisher);
++            unsigned fish = 0;
++            forAround(c, pt, radius, [&](MapPoint p) {
++                if(c.isVisible(p) && c.world.getNode(p).resources.has(ResourceType::Fish))
++                    fish += c.world.getNode(p).resources.getAmount();
++            });
++            if(fish < 10)
++                return INT_MIN;
++            return static_cast<int>(fish) * 2 - 60 * static_cast<int>(countWithin(c, own.pos[type], pt, radius))
++                   - static_cast<int>(toWarehouse) - waste * 15;
++        }
++        case BuildingType::CoalMine:
++        case BuildingType::IronMine:
++        case BuildingType::GoldMine:
++        case BuildingType::GraniteMine:
++        {
++            const ResourceType wanted = type == BuildingType::CoalMine  ? ResourceType::Coal :
++                                        type == BuildingType::IronMine  ? ResourceType::Iron :
++                                        type == BuildingType::GoldMine  ? ResourceType::Gold :
++                                                                          ResourceType::Granite;
++            if(nearestOf(c, own.pos[type], pt) < 2)
++                return INT_MIN;
++            int best = INT_MIN;
++            forAround(c, pt, 2, [&](MapPoint p) {
++                if(const auto* sign = c.world.getSpecObj<noSign>(p))
++                    if(sign->getResource().getType() == wanted && sign->getResource().getAmount() > 0)
++                        best = std::max(best, static_cast<int>(sign->getResource().getAmount()) * 20
++                                                - 10 * static_cast<int>(c.world.calcDistance(pt, p)));
++            });
++            return best;
++        }
++        case BuildingType::Storehouse:
++        {
++            if(toWarehouse < 12)
++                return INT_MIN;
++            const unsigned around = countWithin(c, own.all, pt, 9);
++            if(around < 4)
++                return INT_MIN;
++            return static_cast<int>(around) * 10 + static_cast<int>(toWarehouse) - waste * 5;
++        }
++        default: break;
++    }
++    if(BuildingProperties::isMilitary(type))
++    {
++        // land (not water) owned by nobody around: what the building would add to the territory
++        unsigned gain = 0;
++        forAround(c, pt, 8, [&](MapPoint p) {
++            const MapNode& node = c.world.getNode(p);
++            if(node.owner != 0)
++                return;
++            const TerrainKind kind = c.world.getDescription().get(node.t1).kind;
++            if(kind == TerrainKind::Land || kind == TerrainKind::Mountain)
++                gain++;
++        });
++        if(gain < 12)
++            return INT_MIN;
++        return static_cast<int>(gain) * 4 - waste * 10;
++    }
++    if(type == BuildingType::Well)
++    {
++        unsigned toUser = 1000;
++        for(const BuildingType user : {BuildingType::Bakery, BuildingType::Brewery, BuildingType::PigFarm})
++            toUser = std::min(toUser, nearestOf(c, own.pos[user], pt));
++        if(toUser == 1000)
++            toUser = toWarehouse;
++        return -10 * static_cast<int>(toUser) - waste * 15;
++    }
++    // workshops: near a warehouse and near the buildings that bring their wares
++    int score = -2 * static_cast<int>(toWarehouse) - waste * 15;
++    for(const BuildingType supplier : suppliersOf(type))
++    {
++        const unsigned d = nearestOf(c, own.pos[supplier], pt);
++        if(d < 1000)
++            score -= static_cast<int>(d);
++    }
++    return score;
++}
++
++/// "suggest off": nothing drawn any more. "suggest list ...": only the answer, nothing drawn. "suggest <n> <building>...": the n best places for each building (building
++/// names as in "build", or "military" for the best military building to grow the territory), drawn over the game
++/// with the icon of the building. Returns [x, y, building, rank, score].
++std::string cmdSuggest(Context& c)
++{
++    std::string first;
++    c.args >> first;
++    // "suggest list <n> ...": the same places, without changing what is drawn
++    const bool draw = first != "list";
++    if(!draw)
++        c.args >> first;
++    if(first.empty() || first == "off")
++    {
++        suggestionOverlay.clear();
++        return "{\"ok\":true,\"list\":[]}";
++    }
++    const unsigned perType = static_cast<unsigned>(std::max(1, std::min(std::atoi(first.c_str()), 5)));
++    std::vector<BuildingType> types;
++    std::string name;
++    while(c.args >> name)
++    {
++        BuildingType type;
++        if(name == "military")
++        {
++            bool found = false;
++            for(const BuildingType m : {BuildingType::Guardhouse, BuildingType::Barracks, BuildingType::Watchtower,
++                                        BuildingType::Fortress})
++                if(!found && c.world.getPlayer(c.player).isBuildingEnabled(m))
++                {
++                    types.push_back(m);
++                    found = true;
++                }
++        } else if(parseBuilding(name, type))
++            types.push_back(type);
++    }
++    // our nodes where something can be built at all
++    std::vector<MapPoint> candidates;
++    RTTR_FOREACH_PT(MapPoint, c.world.getSize())
++    {
++        if(c.isMine(pt) && c.world.getBQ(pt, c.player) >= BuildingQuality::Mine)
++            candidates.push_back(pt);
++    }
++    const OwnBuildings own(c);
++    std::vector<SuggestedPlace> chosen;
++    const auto tooClose = [&](MapPoint pt) {
++        for(const SuggestedPlace& s : chosen)
++            if(c.world.calcDistance(s.pt, pt) < 3)
++                return true;
++        return false;
++    };
++    for(const BuildingType type : types)
++    {
++        std::vector<std::pair<int, MapPoint>> scored;
++        for(const MapPoint pt : candidates)
++        {
++            if(!c.canBuild(pt, type))
++                continue;
++            const int score = placeScore(c, own, type, pt);
++            if(score != INT_MIN)
++                scored.emplace_back(score, pt);
++        }
++        std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
++        unsigned rank = 0;
++        for(const auto& s : scored)
++        {
++            if(rank >= perType)
++                break;
++            if(tooClose(s.second))
++                continue;
++            chosen.push_back({s.second, type, ++rank, s.first});
++        }
++    }
++    std::string out = "{\"ok\":true,\"list\":[";
++    for(size_t i = 0; i < chosen.size(); ++i)
++    {
++        if(i)
++            out += ',';
++        out += '[' + std::to_string(chosen[i].pt.x) + ',' + std::to_string(chosen[i].pt.y) + ",\""
++               + BUILDING_KEYS[static_cast<unsigned>(chosen[i].type)] + "\"," + std::to_string(chosen[i].rank) + ','
++               + std::to_string(chosen[i].score) + ']';
++    }
++    if(!draw)
++        return out + "]}";
++    suggestionOverlay.set(std::move(chosen), c.world.getWidth(), c.world.getPlayer(c.player).nation);
++    if(dskGameInterface* gi = gameInterface())
++    {
++        auto& view = const_cast<GameWorldView&>(gi->getView());
++        if(!view.hasDrawNodeCallback(&suggestionOverlay))
++            view.addDrawNodeCallback(&suggestionOverlay);
++    }
++    return out + "]}";
++}
++
 +/// "reserve [n]": keep the n nodes along the border (next to land owned by nobody) free of economy buildings
 +std::string cmdReserve(Context& c)
 +{
@@ -1730,6 +2124,8 @@ index 00000000..dfac93e2
 +        return cmdClearMountain(c);
 +    if(cmd == "reserve")
 +        return cmdReserve(c);
++    if(cmd == "suggest")
++        return cmdSuggest(c);
 +    if(cmd == "targets")
 +        return cmdTargets(c);
 +    if(cmd == "soldiers")
@@ -1810,6 +2206,24 @@ index c0155a99..dc03d833 100644
      /// Called when there are no more resources
      void onOutOfResources();
      /// Fängt an NICHT zu arbeiten (wird gemessen fürs Ausrechnen der Produktivität)
+diff --git a/libs/s25main/world/GameWorldView.h b/libs/s25main/world/GameWorldView.h
+index 1839efc8..a6bde2c5 100644
+--- a/libs/s25main/world/GameWorldView.h
++++ b/libs/s25main/world/GameWorldView.h
+@@ -133,6 +133,13 @@ public:
+     /// Add a debug node printer
+     void addDrawNodeCallback(IDrawNodeCallback* newCallback);
+     void removeDrawNodeCallback(IDrawNodeCallback* callbackToRemove);
++    bool hasDrawNodeCallback(const IDrawNodeCallback* callback) const
++    {
++        for(const IDrawNodeCallback* cb : drawNodeCallbacks)
++            if(cb == callback)
++                return true;
++        return false;
++    }
+ 
+     /// Show a radius preview outline on the map
+     void showRadiusPreview(MapPoint center, unsigned radius);
 -- 
 2.43.0
 

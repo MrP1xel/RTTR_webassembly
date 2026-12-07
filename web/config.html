@@ -98,6 +98,15 @@ p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
     <div class="preview" id="preview"><span class="note">Lancez une partie pour voir les données.</span></div>
   </section>
 
+  <section aria-labelledby="pl-title">
+    <h2 id="pl-title">Emplacements conseillés sur le jeu</h2>
+    <p class="note">L'icône du bâtiment est dessinée sur la carte, à l'endroit idéal pour le construire (cadre doré : le
+      meilleur ; numéroté : les suivants). Recalculé toutes les 8 secondes. Aussi avec le bouton 📍 du jeu.</p>
+    <div id="placeSwitches"></div>
+    <div class="num"><label for="plCount">Emplacements par bâtiment</label>
+      <input type="range" id="plCount" min="1" max="3" step="1"><output id="plCountOut"></output></div>
+  </section>
+
   <section aria-labelledby="mil-title">
     <h2 id="mil-title">Armée (réglages du jeu)</h2>
     <p class="note">Les réglages de la fenêtre militaire du jeu, changés tout de suite.
@@ -237,6 +246,24 @@ p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
     $('hudOpacity').value = h.opacite;
     $('hudOpacityOut').textContent = h.opacite + ' %';
   }
+  function setPlaces(name, value) {
+    const c = cfg();
+    c.places = Object.assign({}, H.PLACES_DEFAULTS, c.places || {});
+    c.places[name] = value;
+    H.writeConfig(c);
+  }
+  function buildPlaces() {
+    const p = H.placesSettings();
+    const sw = $('placeSwitches');
+    sw.textContent = '';
+    sw.append(switchEl('p-on', 'Afficher les emplacements sur le jeu', 'Les groupes ci-dessous choisissent les bâtiments.', !!p.on, v => setPlaces('on', v)));
+    for (const [key, title, , desc] of H.PLACE_GROUPS)
+      sw.append(switchEl('p-' + key, title, desc, !!p[key], v => setPlaces(key, v)));
+    $('plCount').value = p.nombre;
+    $('plCountOut').textContent = p.nombre;
+  }
+  $('plCount').addEventListener('input', e => { $('plCountOut').textContent = e.target.value; });
+  $('plCount').addEventListener('change', e => setPlaces('nombre', Number(e.target.value)));
   $('hudPos').addEventListener('change', e => setHud('position', e.target.value));
   $('hudSize').addEventListener('change', e => setHud('taille', e.target.value));
   $('hudOpacity').addEventListener('input', e => { $('hudOpacityOut').textContent = e.target.value + ' %'; });
@@ -363,11 +390,12 @@ p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
   document.head.append(style);
   // Another tab (or another settings page) changed the settings
   window.addEventListener('storage', e => {
-    if (e.key === 'rttr-config') { buildAuto(); buildHud(); updateWarn(); }
+    if (e.key === 'rttr-config') { buildAuto(); buildHud(); buildPlaces(); updateWarn(); }
     if (e.key === 'rttr-status') refreshStatus();
   });
   buildAuto();
   buildHud();
+  buildPlaces();
   updateWarn();
   refreshStatus();
   setInterval(refreshStatus, 2000);

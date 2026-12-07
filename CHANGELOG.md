@@ -3,6 +3,17 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 7 décembre 2026 — emplacements conseillés sur la carte
+
+- Nouveau bouton **📍** en haut à droite du jeu (et section « Emplacements conseillés » de `/config`) : l'icône de
+  chaque bâtiment est dessinée sur la carte, à l'endroit idéal pour le construire. Ferme : le plus de place pour les
+  champs, jamais près d'un forestier ; bûcheron : le plus d'arbres à portée ; forestier : loin des fermes, près des
+  bûcherons ; carrière : le plus de pierres ; pêcherie : le plus de poisson ; mines : sur les panneaux des géologues ;
+  bâtiment militaire : le plus de terres gagnées ; scierie, moulin, boulangerie, fonderie… : près d'un entrepôt et de
+  leurs fournisseurs, sans gâcher une grande place. Cadre doré : le meilleur ; numérotés : les suivants (1 à 3 par
+  bâtiment), recalculés toutes les 8 secondes.
+- Console : nouvelle fonction `meilleures_places(type, n)`.
+
 ## 7 décembre 2026 — bouton 👁 sur le jeu
 
 - Nouveau bouton **👁** en haut à droite du jeu : affiche ou masque d'un clic le panneau de données par-dessus le

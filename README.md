@@ -309,6 +309,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `mer(x, y)` | Vrai au bord de la mer (pas d'un lac) |
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
+| `meilleures_places(type, n)` | Les meilleurs emplacements pour un bâtiment (ceux que dessine le bouton 📍) |
 | `cibles()`, `reserve_bord(n)` | Bâtiments ennemis attaquables et nos soldats qui peuvent y aller ; cases gardées libres au bord du territoire pour s'agrandir |
 | `option(nom, défaut)`, `statut(nom, valeur)` | Un réglage de la page `/config` (modifiable pendant que le programme tourne) ; une information affichée sur `/config` et par-dessus le jeu |
 | `nettoyer_montagne(x, y, rayon)` | Supprime nos routes et drapeaux inutiles sur une montagne (place pour de nouvelles mines) |
@@ -349,6 +350,12 @@ la partie ni le programme de la console :
 - **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,
   nourriture, métaux, armée, ennemis, programme en cours), sa position, sa taille et son opacité ; aperçu sur la page.
   Le bouton **👁** en haut à droite du jeu affiche ou masque ce panneau d'un clic.
+- **Emplacements conseillés** : l'icône de chaque bâtiment est dessinée sur la carte à l'endroit idéal pour le
+  construire (ferme : le plus de place pour les champs, jamais près d'un forestier ; bûcheron : le plus d'arbres ;
+  forestier : loin des fermes, près des bûcherons ; carrière : le plus de pierres ; pêcherie : le plus de poisson ;
+  mines : sur les panneaux des géologues ; bâtiment militaire : le plus de terres gagnées ; ateliers : près d'un
+  entrepôt et de leurs fournisseurs). Groupes au choix, 1 à 3 emplacements par bâtiment, recalculés toutes les
+  8 secondes. Le bouton **📍** du jeu les affiche ou les masque.
 - **Armée** : les réglages de la fenêtre militaire du jeu (recrutement, occupation des bâtiments…), changés en direct.
 - **Programme en cours** : ce que fait le programme de la console (priorité, tour, dernière action).
 
