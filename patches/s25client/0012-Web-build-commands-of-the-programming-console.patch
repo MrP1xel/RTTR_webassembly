@@ -1,4 +1,4 @@
-From 59108feb8616e99faab8658d91b5895843baceeb Mon Sep 17 00:00:00 2001
+From d13778d89376415eccc767dbf8ea3272d187ff8f Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,9 +9,9 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt     |    3 +-
- libs/s25main/WebConsole.cpp       | 1706 +++++++++++++++++++++++++++++
+ libs/s25main/WebConsole.cpp       | 1763 +++++++++++++++++++++++++++++
  libs/s25main/buildings/nobUsual.h |    2 +
- 3 files changed, 1710 insertions(+), 1 deletion(-)
+ 3 files changed, 1767 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -30,10 +30,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..33dfdeb3
+index 00000000..dfac93e2
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,1706 @@
+@@ -0,0 +1,1763 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -643,6 +643,61 @@ index 00000000..33dfdeb3
 +            return c.client.DestroyFlag(pt) ? "{\"ok\":true}" : error("refused");
 +        default: return error("nothing");
 +    }
++}
++
++/// "clearmountain x y radius": removes our roads and flags on the mountain around a point (to make room for new
++/// mines once the old ones are exhausted). Every road with a node on mountain terrain within the radius goes, and
++/// every flag there that no building uses. Returns how many roads and flags were removed.
++std::string cmdClearMountain(Context& c)
++{
++    MapPoint center;
++    if(!c.readPoint(center))
++        return error("bad_point");
++    const unsigned radius = static_cast<unsigned>(std::max(1, std::min(c.readInt(8), 20)));
++    const auto onMountain = [&](MapPoint pt) {
++        if(c.world.calcDistance(center, pt) > radius)
++            return false;
++        const MapNode& node = c.world.getNode(pt);
++        const auto& desc = c.world.getDescription();
++        return desc.get(node.t1).kind == TerrainKind::Mountain || desc.get(node.t2).kind == TerrainKind::Mountain;
++    };
++    unsigned roads = 0, flags = 0;
++    // roads: each one once, from its first flag (roads into a building are left to the building)
++    for(const MapPoint pt : c.pointsAround(center, static_cast<int>(radius) + 12))
++    {
++        const noFlag* flag = c.myFlag(pt);
++        if(!flag)
++            continue;
++        for(const auto dir : helpers::EnumRange<Direction>{})
++        {
++            const RoadSegment* road = flag->getRoute(dir);
++            if(!road || road->getF1() != flag || road->getLength() == 0
++               || road->getF2()->getGOT() != GO_Type::Flag)
++                continue;
++            bool hit = onMountain(pt);
++            MapPoint cur = pt;
++            for(unsigned i = 0; i < road->getLength() && !hit; ++i)
++            {
++                cur = c.world.getNeighbour(cur, road->getRoute(i));
++                hit = onMountain(cur);
++            }
++            if(hit && c.client.DestroyRoad(pt, road->getRoute(0)))
++                roads++;
++        }
++    }
++    // flags on the mountain that no building uses
++    for(const MapPoint pt : c.pointsAround(center, static_cast<int>(radius)))
++    {
++        const noFlag* flag = c.myFlag(pt);
++        if(!flag || !onMountain(pt))
++            continue;
++        const RoadSegment* toBuilding = flag->getRoute(Direction::NorthWest);
++        if(toBuilding && toBuilding->getF2()->getGOT() != GO_Type::Flag)
++            continue;
++        if(c.client.DestroyFlag(pt))
++            flags++;
++    }
++    return "{\"ok\":true,\"roads\":" + std::to_string(roads) + ",\"flags\":" + std::to_string(flags) + '}';
 +}
 +
 +/// Flags on roads of the player wherever the game allows one (at best every second node), like placing them by
@@ -1671,6 +1726,8 @@ index 00000000..33dfdeb3
 +        return cmdFlags(c);
 +    if(cmd == "stones")
 +        return cmdStones(c);
++    if(cmd == "clearmountain")
++        return cmdClearMountain(c);
 +    if(cmd == "reserve")
 +        return cmdReserve(c);
 +    if(cmd == "targets")

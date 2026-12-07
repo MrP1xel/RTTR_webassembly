@@ -309,6 +309,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
 | `cibles()`, `reserve_bord(n)` | Bâtiments ennemis attaquables et nos soldats qui peuvent y aller ; cases gardées libres au bord du territoire pour s'agrandir |
+| `nettoyer_montagne(x, y, rayon)` | Supprime nos routes et drapeaux inutiles sur une montagne (place pour de nouvelles mines) |
 | `soldats()` | Soldats libres, recrues possibles et soldats de chaque bâtiment militaire |
 | `ennemis()`, `militaire()`, `regler_militaire(nom, valeur)` | Ennemis vus sur la carte ; réglages militaires du jeu (recrutement, occupation des bâtiments…) |
 | `relier_directement(a, b)` | Route directe entre deux points quand le chemin actuel fait un grand détour |
@@ -321,6 +322,9 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `stock("planches")`, `habitants("soldats")` | Marchandises et habitants des entrepôts |
 | `attendre(s)`, `attendre_construction(x, y)`, `attendre_stock(nom, n)` | Attentes |
 | `distance`, `voisin`, `drapeau_de`, `temps`, `carte`, `regarder`, `marquer` | Outils |
+
+La stratégie complète du script d'exemple « Partie automatique » est expliquée point par point dans
+[STRATEGIE-PARTIE-AUTOMATIQUE.md](STRATEGIE-PARTIE-AUTOMATIQUE.md).
 
 Partout, une position s'écrit `x, y` ou avec une variable (`p`). Les actions renvoient `vrai` si le jeu les a faites
 et `faux` sinon, en affichant la raison (« pas assez de place à cet endroit », « ce point n'est pas dans votre

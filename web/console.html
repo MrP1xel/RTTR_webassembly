@@ -858,6 +858,12 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const r = await query('scout ' + p.x + ' ' + p.y);
       return r.ok || refused('éclaireur', r);
     },
+    'nettoyer_montagne|clear_mountain': async args => {
+      const [p, i] = argPoint(args, 0, 'nettoyer_montagne');
+      const radius = typeof args[i] === 'number' ? Math.round(args[i]) : 8;
+      const r = await query('clearmountain ' + p.x + ' ' + p.y + ' ' + radius);
+      return r.ok ? {routes: r.roads, drapeaux: r.flags} : refused('nettoyer_montagne', r);
+    },
     'cibles|targets': async () => {
       const r = await query('targets');
       return r.ok ? r.list.map(([x, y, joueur, b, attaquants, attaque]) => ({x, y, joueur, batiment: frBuilding(b), attaquants, sous_attaque: !!attaque})) : [];
@@ -1560,7 +1566,9 @@ route(q, p)
 #      - géologues dans toutes les montagnes, une mine sur chaque
 #        gisement découvert, autant que la place le permet ; drapeaux des
 #        géologues retirés ensuite pour laisser la place aux mines ; quand
-#        toutes les mines d'une montagne sont épuisées, nouveaux géologues
+#        toutes les mines d'une montagne sont épuisées : ses routes et
+#        drapeaux sont supprimés, 2 géologues y reviennent, puis les
+#        nouvelles mines sont construites partout où c'est possible
 #      - nourriture des mines répartie selon la matière qui manque
 #      - démolir les carrières qui n'ont plus de pierres
 #      - des bûcherons dans toutes les forêts ; démolir ceux qui restent
@@ -2307,7 +2315,7 @@ fonction prospecter()
       si distance(m, z.lieu) < 6 alors deja = vrai fin
     fin
     si non deja alors
-      z = {lieu: m, tour_geo: tour, drapeau: rien, avait_mines: faux}
+      z = {lieu: m, tour_geo: tour, drapeau: rien, avait_mines: faux, a_reprospecter: faux}
       ajouter(zones, z)
       si envoyer_geologues(m) alors
         z.drapeau = m
@@ -2322,8 +2330,12 @@ fin
 # Suivi des montagnes :
 #  - 2 minutes après les géologues, leur drapeau est retiré pour laisser
 #    la place aux mines (sauf s'il sert déjà de drapeau à une mine)
-#  - quand toutes les mines d'une montagne ont été détruites (épuisées),
-#    on y renvoie des géologues pour trouver d'autres filons
+#  - quand toutes les mines d'une montagne ont été détruites (épuisées) :
+#    1. on supprime toutes nos routes et nos drapeaux sur cette montagne,
+#    2. au tour suivant, 2 géologues y reviennent chercher d'autres filons,
+#    3. les mines sont construites partout où c'est possible sur les
+#       nouveaux panneaux (construire_mines), puis le drapeau des
+#       géologues est retiré
 fonction suivre_montagnes()
   pour chaque z dans zones faire
     mines_ici = 0
@@ -2341,13 +2353,29 @@ fonction suivre_montagnes()
         z.drapeau = rien
       fin
     fin
-    si z.avait_mines et mines_ici == 0 et tour - z.tour_geo >= 8 alors
-      afficher "Montagne en", z.lieu, ": toutes les mines sont épuisées, on y renvoie des géologues"
-      z.avait_mines = faux
-      z.tour_geo = tour
+    # 2. montagne nettoyée au tour précédent : 2 géologues
+    si z.a_reprospecter et mines_ici == 0 alors
       pour chaque p dans montagnes(z.lieu, 6) faire
         si z.drapeau == rien et envoyer_geologues(p) alors z.drapeau = p fin
       fin
+      si z.drapeau != rien alors
+        z.a_reprospecter = faux
+        z.tour_geo = tour
+        afficher "Montagne en", z.lieu, ": 2 géologues envoyés en", z.drapeau, "pour trouver de nouveaux filons"
+      fin
+    fin
+    # 1. toutes les mines épuisées : on retire routes et drapeaux de la montagne
+    si z.avait_mines et mines_ici == 0 et tour - z.tour_geo >= 8 alors
+      z.avait_mines = faux
+      z.drapeau = rien
+      n = nettoyer_montagne(z.lieu, 8)
+      si n alors
+        afficher "Montagne en", z.lieu, ": toutes les mines sont épuisées ;", n.routes, "route(s) et", n.drapeaux, "drapeau(x) supprimés, les géologues viennent ensuite"
+      sinon
+        afficher "Montagne en", z.lieu, ": toutes les mines sont épuisées, les géologues viennent ensuite"
+      fin
+      z.a_reprospecter = vrai
+      z.tour_geo = tour
     fin
   fin
 fin
@@ -3343,6 +3371,7 @@ ${H('production(x, y, vrai/faux)', 'Arrête ou reprend la production d\'un bâti
 ${H('geologue(x, y)', 'Envoie un géologue au drapeau (ou au drapeau du bâtiment).')}
 ${H('eclaireur(x, y)', 'Envoie un éclaireur.')}
 ${H('attaquer(x, y, soldats)', 'Attaque le bâtiment ennemi (3 soldats par défaut).')}
+${H('nettoyer_montagne(x, y, rayon)', 'Supprime nos routes et nos drapeaux sur la montagne autour du point (rayon 8) : toutes les routes qui passent sur la montagne, et les drapeaux qui ne servent à aucun bâtiment. Pour faire de la place aux nouvelles mines. Renvoie <code>{routes, drapeaux}</code>.')}
 ${H('cibles()', 'Les bâtiments ennemis visibles qu\'on peut attaquer : <code>{x, y, joueur, batiment, attaquants, sous_attaque}</code> ; <code>attaquants</code> : nos soldats qui peuvent y aller. Les plus attaquables d\'abord.')}
 ${H('reserve_bord(n)', 'Garde libres les n cases au bord du territoire (côté terres sans maître) : seuls les bâtiments militaires, les mines et les catapultes peuvent y être construits, pour pouvoir s\'agrandir. 0 : pas de réserve. Sans n : la réserve actuelle.')}
 </table>

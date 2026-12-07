@@ -3,6 +3,15 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 7 décembre 2026 — console : montagnes épuisées, document de stratégie
+
+- Nouvelle fonction `nettoyer_montagne(x, y, rayon)` : supprime nos routes sur la montagne et les drapeaux qui ne
+  servent à aucun bâtiment.
+- « Partie automatique » : quand toutes les mines d'une montagne sont détruites, toutes les routes de cette montagne
+  sont supprimées, 2 géologues y reviennent, puis les nouvelles mines sont construites partout où c'est possible.
+- Nouveau document [STRATEGIE-PARTIE-AUTOMATIQUE.md](STRATEGIE-PARTIE-AUTOMATIQUE.md) : la stratégie du script, point
+  par point.
+
 ## 6 décembre 2026 — console : attaques et bord du territoire libre
 
 - Nouvelle fonction `cibles()` : les bâtiments ennemis visibles qu'on peut attaquer, avec le nombre de nos soldats
