@@ -173,6 +173,8 @@ Côté joueur :
   jeu la reprend.
 - **Mines épuisées** : quand une de vos mines n'a plus de minerai, elle est **détruite automatiquement** (le
   mineur et sa nourriture servent ailleurs). C'est une commande normale du joueur : les replays restent justes.
+  L'interrupteur **Démolitions automatiques** de `/config` arrête toutes les démolitions automatiques (mines
+  épuisées, puits taris avec l'option du jeu « Démolir les bâtiments sans ressources », et celles du script).
 - **Cycle jour/nuit** : option de partie à activer avant de lancer la partie (fenêtre des addons,
   *Day/night cycle*). La carte s'assombrit la nuit, avec les couleurs du coucher et du lever du soleil.
   Durée d'une journée : 10 min, 20 min, 40 min ou 1 h de jeu (à vitesse normale). La partie commence le matin.
@@ -233,6 +235,18 @@ Côté joueur :
   (voir « Comptes joueurs »). Sur un hébergement statique (GitHub Pages…), il n'y a pas de comptes : la page
   fonctionne comme avant.
 - Un **pack d'images** personnalisé peut remplacer des images du jeu : voir ci-dessous.
+- **Écran de lancement** : seulement l'essentiel (choisir les fichiers, puis **Jouer**). Les sauvegardes, le pack
+  d'images et le changement de fichiers sont dans **Options**, l'aide et les liens vers les pages (tableau de bord,
+  console, réglages) dans **Aide et commandes**. En haut : la version servie et le bouton **Nouveautés**
+  (`CHANGELOG.md`). Avec `serve.py`, l'écran peut aussi montrer un **lien de téléchargement** proposé par
+  l'administrateur et, à l'ouverture, une fenêtre avec le **message d'accueil** du serveur (voir « Administration »).
+- **Pages au style du jeu original** : `/config`, le tableau de bord, `/admin` et `/graphs` reprennent les cadres
+  et barres de titre des fenêtres de Settlers II, le fond de bois, les boutons, les cases à cocher et le texte jaune
+  du jeu, avec les icônes des marchandises et des bâtiments (stocks et chaînes du tableau de bord). Les images
+  viennent de **vos** fichiers du jeu : l'onglet du jeu les extrait une fois, dès qu'une partie est chargée, et les
+  garde dans ce navigateur (`rttr-theme.js`). Avant cela, les pages ont déjà les couleurs du jeu, sans les images.
+- **Icônes d'onglet** : chaque page a la sienne dans l'onglet du navigateur (le jeu : une maison, le tableau de
+  bord : des barres, `/admin` : un engrenage, `/graphs` : une courbe).
 
 ### Console de programmation (`/console`)
 
@@ -269,7 +283,12 @@ La page contient :
 - un **éditeur** avec coloration, numéros de ligne et indentation automatique. **Ctrl+Entrée** exécute, **Échap**
   arrête. La ligne en cours d'exécution est surlignée (vitesse rapide, normale ou lente), une erreur est signalée
   sur sa ligne avec un message en français ;
-- plusieurs **programmes**, gardés dans le navigateur, et des **exemples** prêts à lancer ;
+- plusieurs **programmes**, gardés dans le navigateur, et des **exemples** prêts à lancer : « Premiers pas »,
+  « Bûcherons et forestier », « Début de partie », « Économie de base », « Agrandir le territoire », « Surveiller
+  les stocks », « Bâtiments qui ne produisent pas », « Route vers la souris », « Chemin de drapeaux », « Mes
+  fonctions » (une bibliothèque : `poser`, `poser_pres`, `poser_qg`, `poser_riche`, `poser_loin`, `avoir`, `total`,
+  `absent`, `relier_tout`, `manque`, `rapport`, `improductifs`, `plus_proche`, `plus_loin`, `prospecter`) et
+  « Partie automatique » (une partie complète, voir plus bas) ;
 - la **sortie** du programme, et une ligne de commande pour exécuter une instruction tout de suite
   (`construire "scierie", curseur()`), avec historique ;
 - une **mini-carte** de la partie : territoire, bâtiments, chantiers, drapeaux, routes, arbres, pierres, et en
@@ -286,6 +305,7 @@ Le langage :
 | Fonctions | `fonction nom(a, b) … retourner … fin`, et sans nom : `fonction(p) retourner p.x fin` |
 | Valeurs | nombres, textes `"…"`, `vrai`, `faux`, `rien`, listes `[1, 2]` (numérotées à partir de 1), positions `pos(x, y)` (`p.x`, `p.y`), objets `{nom: "x"}` |
 | Opérateurs | `+ - * / %`, `== != < <= > >=` (dans une condition, `=` compare aussi), `et ou non` |
+| Fonctions générales | `afficher`, `attendre(s)`, `longueur`, `ajouter`, `retirer`, `contient`, `trier(liste, clé)`, `inverser`, `liste(n, v)`, `intervalle(a, b)`, `aleatoire(a, b)`, `abs`, `min`, `max`, `somme`, `arrondi`, `plancher`, `plafond`, `racine`, `texte`, `en_nombre`, `type`, `erreur(message)`, `maintenant()` |
 
 Les commentaires commencent par `#` (ou `//`) ; le bouton « # Commenter » (Ctrl+/) commente ou décommente les
 lignes sélectionnées. Les fonctions d'un programme restent utilisables dans la ligne de commande après son
@@ -310,8 +330,10 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `sonder(x, y, rayon)` | Ce qu'il y a autour d'un point : cases inconnues, terre, eau, montagne, arbres, pierres, ennemi |
 | `gisements_pierres()` | Gisements de pierres découverts, les plus gros d'abord |
 | `liste_drapeaux()`, `bouchons(n)`, `raccourci(x, y)` | Vos drapeaux et leurs marchandises en attente ; route directe là où le réseau fait un grand détour |
-| `sans_ouvrier()`, `commander_outil(nom, n)` | Bâtiments sans ouvrier et l'outil qui leur manque ; commander des outils à l'atelier |
-| `mer(x, y)` | Vrai au bord de la mer (pas d'un lac) |
+| `drapeaux_isoles()` | Drapeaux qui ne rejoignent plus aucun entrepôt (route coupée) |
+| `disponible(type)`, `batiments_disponibles()` | Bâtiment débloqué dans cette partie (cartes et campagnes qui les débloquent peu à peu) |
+| `sans_ouvrier()`, `commander_outil(nom, n)`, `outils_commandes()` | Bâtiments sans ouvrier et l'outil qui leur manque ; commander des outils à l'atelier ; commandes d'outils en cours |
+| `mer(x, y)`, `etendue_eau(x, y, rayon)` | Vrai au bord de la mer (pas d'un lac) ; taille de l'étendue d'eau voisine |
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
 | `meilleures_places(type, n)` | Les meilleurs emplacements pour un bâtiment (ceux que dessine le bouton 📍) |
@@ -329,7 +351,8 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `batiments(type)`, `nombre(type)`, `chantiers(type)` | Vos bâtiments |
 | `stock("planches")`, `habitants("soldats")` | Marchandises et habitants des entrepôts |
 | `attendre(s)`, `attendre_construction(x, y)`, `attendre_stock(nom, n)` | Attentes |
-| `distance`, `voisin`, `drapeau_de`, `temps`, `carte`, `regarder`, `marquer` | Outils |
+| `distance`, `voisin`, `drapeau_de`, `temps`, `carte`, `joueur`, `regarder`, `marquer`, `effacer_marques` | Outils (`marquer` dessine un repère sur la mini-carte) |
+| `derniere_erreur()`, `fonctions()`, `utiliser("programme")` | Raison du dernier échec ; vos fonctions disponibles ; reprendre les fonctions d'un autre programme |
 
 La stratégie complète du script d'exemple « Partie automatique » est expliquée point par point dans
 [STRATEGIE-PARTIE-AUTOMATIQUE.md](STRATEGIE-PARTIE-AUTOMATIQUE.md).
@@ -347,9 +370,11 @@ Une page à garder ouverte à côté du jeu (bouton **⚙** en haut à droite pe
 volée » de l'écran de lancement, ou `http://localhost:8000/config`). Tout s'applique **tout de suite**, sans arrêter
 la partie ni le programme de la console :
 
-- **Partie automatique** : un interrupteur par partie de la stratégie (pause du script, fenêtres d'information,
-  outils, répartition, carrières, démolitions, fermes à 0 %, agrandissement, éclaireurs, mines, montagnes épuisées,
-  réglages automatiques de l'armée, forteresses et catapultes, attaques, routes, entrepôts, stocks dans le journal) et
+- **Partie automatique** : un interrupteur par partie de la stratégie (pause du script, fermer les fenêtres
+  d'information, stocks dans le journal, outils, répartition en temps réel, carrières, **Démolitions automatiques**
+  (interrupteur général : éteint, plus aucun bâtiment n'est démoli tout seul, ni par le script ni par le jeu),
+  bâtiments épuisés, fermes à 0 %, agrandissement, éclaireurs, géologues et mines, montagnes épuisées, réglages
+  automatiques de l'armée, forteresses et catapultes, attaques, routes, routes coupées, entrepôts) et
   quelques nombres (durée d'un tour, chantiers à la fois, cases libres au bord du territoire, soldats en réserve pour
   attaquer). Vos programmes lisent ces réglages avec `option("nom", défaut)`.
 - **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,
@@ -366,6 +391,7 @@ la partie ni le programme de la console :
   mines : sur les panneaux des géologues ; bâtiment militaire : le plus de terres gagnées ; ateliers : près d'un
   entrepôt et de leurs fournisseurs). Groupes au choix, 1 à 3 emplacements par bâtiment, recalculés toutes les
   8 secondes. Le bouton **📍** du jeu les affiche ou les masque.
+- **Contrôle par un agent (MCP)** : autoriser un agent IA à jouer, et ses dernières commandes (voir ci-dessous).
 - **Armée** : les réglages de la fenêtre militaire du jeu (recrutement, occupation des bâtiments…), changés en direct.
 - **Programme en cours** : ce que fait le programme de la console (priorité, tour, dernière action).
 
@@ -459,6 +485,10 @@ en premier).
 | `python3 serve.py --accounts chemin` | Dossier des comptes et des sauvegardes (défaut : `accounts/`) |
 | `python3 serve.py --quota 500` | Espace de stockage par joueur, en Mo (défaut : 200) |
 | `python3 serve.py --no-accounts` | Pas de comptes : chaque joueur garde ses données dans son navigateur |
+| `python3 serve.py --download FICHIER --download-label "Texte"` | Propose un fichier à télécharger sur l'écran de lancement (voir « Administration ») |
+| `python3 serve.py --mcp` | Ouvre le serveur MCP `/mcp` pour un agent IA ; `--mcp-token JETON` choisit le jeton (voir « Contrôle par un agent ») |
+| `python3 serve.py --quiet` | N'affiche pas chaque requête dans le terminal |
+| `python3 serve.py --repo PROPRIÉTAIRE/DÉPÔT` | Dépôt GitHub d'où viennent les versions publiées (défaut : celui-ci) |
 
 Sous Windows, remplacez `python3` par `py`. Arrêt avec `Ctrl+C`.
 
@@ -520,6 +550,11 @@ Côté serveur, tout est dans le dossier `accounts/` (à sauvegarder pour ne rie
 accounts/users.json        joueurs et mots de passe (hachés : PBKDF2-SHA256, sel aléatoire)
 accounts/sessions.json     sessions ouvertes (seule une empreinte du jeton est stockée)
 accounts/files/<joueur>/   réglages, sauvegardes et replays de chaque joueur
+accounts/activity.json     temps de jeu et dernière activité
+accounts/history/<joueur>/ historique des parties (page /graphs)
+accounts/logs/             journaux : connexions, événements (fichiers tournants de 8 Mo)
+accounts/download/         fichier proposé sur l'écran de lancement
+accounts/server.json       message d'accueil et port choisis sur /admin
 ```
 
 Sécurité :
@@ -577,7 +612,8 @@ D'où viennent les informations :
 La page `/admin` (comptes administrateurs : `--admin NOM`, ou cochés « Administrateur » sur la page) a six onglets :
 
 - **Vue d'ensemble** : joueurs, temps de jeu, parties en cours, sauvegardes.
-- **En ligne** : qui est connecté maintenant, avec son **adresse IP**, son **navigateur**, sa **version du jeu**,
+- **En ligne** (la page du jeu signale chaque minute que le joueur est en ligne, et avec quelle version ; un joueur
+  déconnecté ou banni en est averti) : qui est connecté maintenant, avec son **adresse IP**, son **navigateur**, sa **version du jeu**,
   depuis combien de temps, l'heure de sa connexion et de sa dernière activité. Boutons **Déconnecter** (ferme sa
   session) et **Bannir…** (pour une durée ou définitivement, avec une raison montrée au joueur, et au choix son
   adresse IP). Liste des adresses IP bannies : une adresse bannie n'accède plus du tout au serveur.
@@ -817,11 +853,12 @@ web/rttr-script.js     Le langage de la console (interpréteur)
 web/config.html        Réglages à la volée pendant la partie (/config)
 web/rttr-theme.js      Style du jeu original pour les pages (images tirées des fichiers du jeu du joueur)
 web/rttr-hud.js        Données affichées par-dessus le jeu (partagé par le jeu et /config)
-web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
+web/admin.html         Administration du serveur (servie par serve.py sur /admin)
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)
 tools/package_web.py   Assemble dist/ à partir de la compilation
 tools/pack_s2.py       Joint (optionnellement) vos fichiers Settlers II à dist/
 CHANGELOG.md           Nouveautés de chaque version (affichées sur l'écran de lancement)
+STRATEGIE-PARTIE-AUTOMATIQUE.md   La stratégie du script « Partie automatique », point par point
 ```
 
 ## Licence
