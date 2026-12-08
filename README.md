@@ -353,6 +353,8 @@ la partie ni le programme de la console :
 - **Bulle au survol des bâtiments** (activée par défaut) : la souris posée un instant sur un bâtiment affiche ses
   marchandises (en stock / places, avec une barre), ce qu'il produit, sa productivité et son ouvrier ; un chantier :
   planches et pierres livrées ; un bâtiment militaire : soldats et pièces d'or ; un entrepôt : ses principaux stocks.
+  Elle est dessinée par le jeu lui-même, comme ses fenêtres : cadre, barre de titre, fond de bois, police et icônes
+  des marchandises du jeu, emplacements comme dans la fenêtre du bâtiment.
 - **Emplacements conseillés** : l'icône de chaque bâtiment est dessinée sur la carte à l'endroit idéal pour le
   construire (ferme : le plus de place pour les champs, jamais près d'un forestier ; bûcheron : le plus d'arbres ;
   forestier : loin des fermes, près des bûcherons ; carrière : le plus de pierres ; pêcherie : le plus de poisson ;

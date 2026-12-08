@@ -102,7 +102,6 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <button type="button" id="hudBtn" class="fs-btn hud-btn" hidden aria-pressed="false" aria-label="Afficher les données par-dessus le jeu" title="Afficher les données par-dessus le jeu">👁</button>
 <button type="button" id="placesBtn" class="fs-btn places-btn" hidden aria-pressed="false" aria-label="Afficher les emplacements conseillés" title="Afficher les emplacements conseillés">📍</button>
 <div id="hud" class="rttr-hud" hidden aria-live="off"></div>
-<div id="bldPop" class="rttr-pop" hidden aria-live="off"></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <dialog id="changelog" aria-labelledby="changelog-title">
   <header><h2 id="changelog-title">Nouveautés</h2><button type="button" id="changelogClose">Fermer</button></header>
@@ -1020,32 +1019,14 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   updateHudBtn();
   setInterval(refreshHud, 2500);
 
-  // Popup over the building under the mouse (what it holds), after the mouse rests 0.3 s on it; setting "survol"
-  let popTimer = null, popX = 0, popY = 0;
-  function hidePop() { $('bldPop').hidden = true; }
-  function showPop() {
-    popTimer = null;
-    if (!window.RttrHud || !gameRunning || !Module._rttr_console || !RttrHud.hudSettings().survol) return hidePop();
-    const inner = RttrHud.popupHtml(runConsoleCommand('hover'));
-    const el = $('bldPop');
-    if (!inner) return hidePop();
-    el.innerHTML = inner;
-    el.hidden = false;
-    // next to the mouse, inside the window
-    const w = el.offsetWidth, h = el.offsetHeight;
-    el.style.left = Math.min(popX + 18, window.innerWidth - w - 6) + 'px';
-    el.style.top = (popY + 18 + h > window.innerHeight ? Math.max(6, popY - h - 12) : popY + 18) + 'px';
+  // Popup over the building under the mouse: drawn by the engine like the game windows; setting "survol" turns it
+  // on or off (sent again every 2.5 s, the engine keeps it while the game runs)
+  function syncHoverPopup() {
+    if (!window.RttrHud || !gameRunning || !Module._rttr_console) return;
+    runConsoleCommand('hoverpopup ' + (RttrHud.hudSettings().survol ? 'on' : 'off'));
   }
-  canvas.addEventListener('mousemove', e => {
-    popX = e.clientX;
-    popY = e.clientY;
-    if (!$('bldPop').hidden && popTimer === null) hidePop();
-    clearTimeout(popTimer);
-    popTimer = setTimeout(showPop, 300);
-  });
-  canvas.addEventListener('mouseleave', () => { clearTimeout(popTimer); popTimer = null; hidePop(); });
-  canvas.addEventListener('mousedown', () => { clearTimeout(popTimer); popTimer = null; hidePop(); });
-  canvas.addEventListener('wheel', hidePop, {passive: true});
+  setInterval(syncHoverPopup, 2500);
+  window.addEventListener('storage', e => { if (e.key === 'rttr-config') syncHoverPopup(); });
 
   // Places suggested for the buildings, drawn on the map by the engine; button 📍 or config.html
   let placesSent = '';
@@ -1214,7 +1195,6 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       $('configBtn').hidden = true;
       $('hudBtn').hidden = true;
       $('placesBtn').hidden = true;
-      $('bldPop').hidden = true;
       $('hud').hidden = true;
       announceGame();
       if (statsChannel) { saveStatsHistory(); statsChannel.postMessage({type: 'ended'}); }

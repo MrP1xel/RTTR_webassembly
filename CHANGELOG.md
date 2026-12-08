@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — la bulle au survol a le style des fenêtres du jeu
+
+- La bulle au survol d'un bâtiment est maintenant dessinée par le jeu avec ses propres images : cadre et barre de
+  titre des fenêtres, fond de bois, police du jeu, icônes des marchandises dans leurs emplacements (sombres quand ils
+  sont vides), comme dans la fenêtre du bâtiment ; barre de productivité du jeu ; soldats par grade et pièces d'or
+  pour les bâtiments militaires ; grille des stocks pour les entrepôts. Elle reste sous les fenêtres ouvertes.
+
 ## 7 décembre 2026 — bulle au survol des bâtiments
 
 - En laissant la souris un instant sur un bâtiment, une bulle indique ses ressources : marchandises en stock sur les

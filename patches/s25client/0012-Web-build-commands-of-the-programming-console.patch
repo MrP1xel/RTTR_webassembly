@@ -1,4 +1,4 @@
-From dd40b9ff58bfd39a15a27a600e081d630a81d079 Mon Sep 17 00:00:00 2001
+From c8ce9059549a63397d6e20899a9eb57caa38f77d Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -8,11 +8,12 @@ queries of the running game (node at a point, places to build, buildings, stock,
 local player (build, flag, road with path finding, connect to the road network, destroy, production, geologist,
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
- libs/s25client/CMakeLists.txt      |    3 +-
- libs/s25main/WebConsole.cpp        | 2251 ++++++++++++++++++++++++++++
- libs/s25main/buildings/nobUsual.h  |    2 +
- libs/s25main/world/GameWorldView.h |    7 +
- 4 files changed, 2262 insertions(+), 1 deletion(-)
+ libs/s25client/CMakeLists.txt              |    3 +-
+ libs/s25main/WebConsole.cpp                | 2640 ++++++++++++++++++++
+ libs/s25main/buildings/nobUsual.h          |    2 +
+ libs/s25main/desktops/dskGameInterface.cpp |    8 +
+ libs/s25main/world/GameWorldView.h         |    7 +
+ 5 files changed, 2659 insertions(+), 1 deletion(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -31,10 +32,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..ca575bfb
+index 00000000..f9b168dc
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2251 @@
+@@ -0,0 +1,2640 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -84,6 +85,11 @@ index 00000000..ca575bfb
 +#    include "Loader.h"
 +#    include "Window.h"
 +#    include "figures/nofFarmer.h"
++#    include "figures/nofPassiveSoldier.h"
++#    include "drivers/VideoDriverWrapper.h"
++#    include "gameData/GoodConsts.h"
++#    include "gameData/MilitaryConsts.h"
++#    include <chrono>
 +#    include "mygettext/mygettext.h"
 +#    include "ogl/FontStyle.h"
 +#    include "ogl/glArchivItem_Bitmap.h"
@@ -1563,6 +1569,24 @@ index 00000000..ca575bfb
 +    return out + "]}";
 +}
 +
++/// The building at a node: the node itself, then the building of a flag, then the nodes around (big buildings)
++const noBaseBuilding* buildingNear(const GameWorld& world, MapPoint sel)
++{
++    const auto buildingAt = [&](MapPoint pt) -> const noBaseBuilding* {
++        const NodalObjectType t = world.getNO(pt)->getType();
++        if(t == NodalObjectType::Building || t == NodalObjectType::Buildingsite)
++            return static_cast<const noBaseBuilding*>(world.getNO(pt));
++        return nullptr;
++    };
++    const noBaseBuilding* bld = buildingAt(sel);
++    if(!bld && world.getNO(sel)->getType() == NodalObjectType::Flag)
++        bld = buildingAt(world.getNeighbour(sel, Direction::NorthWest));
++    for(const auto dir : {Direction::SouthEast, Direction::SouthWest, Direction::East, Direction::West})
++        if(!bld)
++            bld = buildingAt(world.getNeighbour(sel, dir));
++    return bld;
++}
++
 +/// "hover": the building under the mouse in the game window (or next to it), and what it holds, for the popup shown
 +/// over the game. Our buildings: wares in stock and needed, production, worker; building sites: boards and stones;
 +/// military buildings: soldiers and coins; warehouses: some wares. Other players' buildings: only their type.
@@ -1574,20 +1598,7 @@ index 00000000..ca575bfb
 +    const MapPoint sel = gi->getView().getSelectedPt();
 +    if(!sel.isValid())
 +        return "{\"ok\":true,\"building\":null}";
-+    const noBaseBuilding* bld = nullptr;
-+    // the node itself, then the building of a flag, then the nodes around (big buildings)
-+    const auto buildingAt = [&](MapPoint pt) -> const noBaseBuilding* {
-+        const NodalObjectType t = c.world.getNO(pt)->getType();
-+        if(t == NodalObjectType::Building || t == NodalObjectType::Buildingsite)
-+            return static_cast<const noBaseBuilding*>(c.world.getNO(pt));
-+        return nullptr;
-+    };
-+    bld = buildingAt(sel);
-+    if(!bld && c.world.getNO(sel)->getType() == NodalObjectType::Flag)
-+        bld = buildingAt(c.world.getNeighbour(sel, Direction::NorthWest));
-+    for(const auto dir : {Direction::SouthEast, Direction::SouthWest, Direction::East, Direction::West})
-+        if(!bld)
-+            bld = buildingAt(c.world.getNeighbour(sel, dir));
++    const noBaseBuilding* bld = buildingNear(c.world, sel);
 +    if(!bld || !c.isVisible(bld->getPos()))
 +        return "{\"ok\":true,\"building\":null}";
 +    const MapPoint pos = bld->getPos();
@@ -2168,6 +2179,373 @@ index 00000000..ca575bfb
 +           + ",\"text\":" + jsonString(text) + ",\"closed\":" + (close ? "true" : "false") + '}';
 +}
 +
++// ---- Popup over the building under the mouse, drawn by the engine with the game's own window assets ----
++
++/// One line of the popup: a row of ware slots (like the building windows), a text, a productivity bar or a grid of
++/// wares with their counts (warehouses)
++struct PopSlot
++{
++    ITexture* tex;
++    bool lit;
++    ITexture* overlay = nullptr;
++};
++struct PopRow
++{
++    enum class Kind
++    {
++        Slots,
++        Text,
++        Percent,
++        Grid
++    } kind;
++    explicit PopRow(Kind k) : kind(k) {}
++    std::vector<PopSlot> slots; // Slots, and Grid (lit = has some)
++    std::vector<unsigned> counts; // Grid
++    unsigned step = 24;
++    std::string text; // Slots: count drawn over them; Text: the line
++    unsigned color = COLOR_YELLOW;
++    ITexture* icon = nullptr; // Text: icon in a frame on its left
++    unsigned percent = 0;
++};
++
++constexpr unsigned POP_GRID_COLS = 6;
++constexpr unsigned POP_GRID_STEP = 34;
++constexpr unsigned POP_MARGIN = 12;
++
++unsigned rowHeight(const PopRow& r)
++{
++    switch(r.kind)
++    {
++        case PopRow::Kind::Slots: return 29;
++        case PopRow::Kind::Text: return r.icon ? 36 : 18;
++        case PopRow::Kind::Percent: return 26;
++        case PopRow::Kind::Grid:
++            return 38 * ((static_cast<unsigned>(r.slots.size()) + POP_GRID_COLS - 1) / POP_GRID_COLS) + 2;
++    }
++    return 0;
++}
++
++unsigned rowWidth(const PopRow& r)
++{
++    switch(r.kind)
++    {
++        case PopRow::Kind::Slots: return r.step * static_cast<unsigned>(r.slots.size());
++        case PopRow::Kind::Text: return NormalFont->getWidth(r.text) + (r.icon ? 40 : 0);
++        case PopRow::Kind::Percent: return 160;
++        case PopRow::Kind::Grid:
++            return POP_GRID_STEP * std::min<unsigned>(POP_GRID_COLS, static_cast<unsigned>(r.slots.size()));
++    }
++    return 0;
++}
++
++/// An image repeated along a line, the last one cut
++void tiled(glArchivItem_Bitmap& img, DrawPoint pos, unsigned length, bool vertical)
++{
++    const unsigned step = vertical ? img.getHeight() : img.getWidth();
++    if(!step)
++        return;
++    unsigned done = 0;
++    for(; done + step <= length; done += step)
++        img.drawFull(pos + (vertical ? DrawPoint(0, done) : DrawPoint(done, 0)));
++    if(done < length)
++    {
++        const DrawPoint at = pos + (vertical ? DrawPoint(0, done) : DrawPoint(done, 0));
++        img.drawPart(vertical ? Rect(at, img.getWidth(), length - done) : Rect(at, length - done, img.getHeight()));
++    }
++}
++
++/// The frame of an ingame window (as IngameWindow draws it, without its buttons) around the given outer rectangle
++void drawWindowFrame(const Rect& r, const std::string& title)
++{
++    glArchivItem_Bitmap& leftUpper = *LOADER.getImageN("resource", 36);
++    glArchivItem_Bitmap& rightUpper = *LOADER.getImageN("resource", 37);
++    glArchivItem_Bitmap& left = *LOADER.getImageN("resource", 38);
++    glArchivItem_Bitmap& right = *LOADER.getImageN("resource", 39);
++    glArchivItem_Bitmap& bottom = *LOADER.getImageN("resource", 40);
++    glArchivItem_Bitmap& titleBar = *LOADER.getImageN("resource", 43);
++    glArchivItem_Bitmap& bottomCorner = *LOADER.getImageN("resource", 45);
++    const DrawPoint pos = r.getOrigin();
++    const Extent size = r.getSize();
++    const DrawPoint contentPos = pos + DrawPoint(left.getWidth(), titleBar.getHeight());
++    const Extent contentSize(size.x - left.getWidth() - right.getWidth(),
++                             size.y - titleBar.getHeight() - bottom.getHeight());
++    // wooden background of the windows
++    LOADER.getImageN("resource", 41)->drawPart(Rect(contentPos, contentSize));
++    // black border
++    Window::drawRectangle(Rect(pos - DrawPoint(1, 1), size.x + 2, 1), COLOR_BLACK);
++    Window::drawRectangle(Rect(pos - DrawPoint(1, 1), 1, size.y + 2), COLOR_BLACK);
++    Window::drawRectangle(Rect(pos + DrawPoint(size.x, -1), 1, size.y + 2), COLOR_BLACK);
++    Window::drawRectangle(Rect(pos + DrawPoint(-1, size.y), size.x + 2, 1), COLOR_BLACK);
++    leftUpper.drawFull(pos);
++    rightUpper.drawFull(pos + DrawPoint(size.x - rightUpper.getWidth(), 0));
++    tiled(titleBar, pos + DrawPoint(leftUpper.getWidth(), 0), size.x - leftUpper.getWidth() - rightUpper.getWidth(),
++          false);
++    NormalFont->draw(pos + DrawPoint(size.x, titleBar.getHeight()) / 2, title, FontStyle::CENTER | FontStyle::VCENTER,
++                     COLOR_YELLOW);
++    const unsigned sideHeight = size.y - leftUpper.getHeight() - bottomCorner.getHeight();
++    tiled(left, pos + DrawPoint(0, leftUpper.getHeight()), sideHeight, true);
++    tiled(right, pos + DrawPoint(size.x - right.getWidth(), leftUpper.getHeight()), sideHeight, true);
++    tiled(bottom, pos + DrawPoint(bottomCorner.getWidth(), size.y - bottom.getHeight()),
++          size.x - bottomCorner.getWidth() * 2, false);
++    bottomCorner.drawFull(pos + DrawPoint(0, size.y - bottomCorner.getHeight()));
++    bottomCorner.drawFull(pos + DrawPoint(size) - DrawPoint(bottomCorner.getSize()));
++}
++
++void drawRow(const PopRow& r, DrawPoint top, unsigned width)
++{
++    const DrawPoint center = top + DrawPoint(width / 2, 0);
++    switch(r.kind)
++    {
++        case PopRow::Kind::Slots:
++        {
++            // as the building windows: black frame, the wares (dark when missing), the count over them
++            const unsigned w = r.step * static_cast<unsigned>(r.slots.size());
++            DrawPoint p = center - DrawPoint(w / 2, 0);
++            Window::drawRectangle(Rect(p, Extent(w, 24)), 0x80000000);
++            p += DrawPoint(12, 12);
++            for(const PopSlot& s : r.slots)
++            {
++                if(s.tex)
++                    s.tex->drawFull(p, s.lit ? COLOR_WHITE : 0xFF404040);
++                if(s.overlay)
++                    s.overlay->drawFull(p);
++                p.x += r.step;
++            }
++            if(!r.text.empty())
++                NormalFont->draw(center + DrawPoint(0, 12), r.text, FontStyle::CENTER | FontStyle::VCENTER);
++            break;
++        }
++        case PopRow::Kind::Text:
++            if(r.icon)
++            {
++                const unsigned w = rowWidth(r);
++                const DrawPoint iconPos = center + DrawPoint(-static_cast<int>(w) / 2 + 16, 17);
++                LOADER.getMapTexture(2298)->drawFull(iconPos);
++                r.icon->drawFull(iconPos);
++                NormalFont->draw(iconPos + DrawPoint(24, 0), r.text, FontStyle::LEFT | FontStyle::VCENTER, r.color);
++            } else
++                NormalFont->draw(center + DrawPoint(0, 8), r.text, FontStyle::CENTER | FontStyle::VCENTER, r.color);
++            break;
++        case PopRow::Kind::Percent:
++        {
++            // as the productivity bar of the building windows
++            const Rect box(center - DrawPoint(80, 0), Extent(160, 22));
++            Window::draw3D(box, TextureColor::Grey, false);
++            const unsigned pct = std::min(r.percent, 100u);
++            const unsigned color = pct >= 60 ? COLOR_60_PERCENT :
++                                   pct >= 30 ? COLOR_30_PERCENT :
++                                   pct >= 20 ? COLOR_20_PERCENT :
++                                               COLOR_0_PERCENT;
++            Extent bar = box.getSize() - Extent(8, 8);
++            bar.x = bar.x * pct / 100;
++            Window::drawRectangle(Rect(box.getOrigin() + DrawPoint(4, 4), bar), color);
++            NormalFont->draw(center + DrawPoint(0, 11), std::to_string(pct) + "%",
++                             FontStyle::CENTER | FontStyle::VCENTER, COLOR_YELLOW);
++            break;
++        }
++        case PopRow::Kind::Grid:
++        {
++            const unsigned cols = std::min<unsigned>(POP_GRID_COLS, static_cast<unsigned>(r.slots.size()));
++            const DrawPoint origin = center - DrawPoint(POP_GRID_STEP * cols / 2, 0);
++            for(unsigned i = 0; i < r.slots.size(); ++i)
++            {
++                const DrawPoint cell = origin + DrawPoint(POP_GRID_STEP * (i % cols), 38 * (i / cols));
++                const DrawPoint iconPos = cell + DrawPoint(POP_GRID_STEP / 2, 12);
++                Window::drawRectangle(Rect(cell + DrawPoint(2, 0), Extent(POP_GRID_STEP - 4, 24)), 0x80000000);
++                r.slots[i].tex->drawFull(iconPos, r.slots[i].lit ? COLOR_WHITE : 0xFF404040);
++                NormalFont->draw(iconPos + DrawPoint(0, 20), std::to_string(r.counts[i]),
++                                 FontStyle::CENTER | FontStyle::VCENTER, r.slots[i].lit ? COLOR_YELLOW : COLOR_RED);
++            }
++            break;
++        }
++    }
++}
++
++PopRow slotsRow(ITexture* tex, unsigned have, unsigned total, unsigned used = 0)
++{
++    PopRow r(PopRow::Kind::Slots);
++    for(unsigned i = 0; i < total; ++i)
++        r.slots.push_back({tex, i < have, i < used ? LOADER.getWareTex(GoodType::Hammer) : nullptr});
++    r.text = std::to_string(have) + "/" + std::to_string(total);
++    return r;
++}
++
++PopRow textRow(std::string text, unsigned color = COLOR_YELLOW, ITexture* icon = nullptr)
++{
++    PopRow r(PopRow::Kind::Text);
++    r.text = std::move(text);
++    r.color = color;
++    r.icon = icon;
++    return r;
++}
++
++/// What the popup shows for a building (the same as the "hover" command)
++std::vector<PopRow> popupRows(const GameWorld& world, const noBaseBuilding& bld, unsigned player)
++{
++    std::vector<PopRow> rows;
++    if(bld.getPlayer() != player)
++    {
++        rows.push_back(textRow(world.getPlayer(bld.getPlayer()).name));
++        return rows;
++    }
++    if(const auto* site = dynamic_cast<const noBuildingSite*>(&bld))
++    {
++        const BuildingCost cost = BUILDING_COSTS[site->getBuildingType()];
++        rows.push_back(textRow("Chantier"));
++        if(cost.boards)
++            rows.push_back(slotsRow(LOADER.getWareTex(GoodType::Boards), site->getBoards() + site->getUsedBoards(),
++                                    cost.boards, site->getUsedBoards()));
++        if(cost.stones)
++            rows.push_back(slotsRow(LOADER.getWareTex(GoodType::Stones), site->getStones() + site->getUsedStones(),
++                                    cost.stones, site->getUsedStones()));
++        return rows;
++    }
++    if(const auto* usual = dynamic_cast<const nobUsual*>(&bld))
++    {
++        const BldWorkDescription& desc = BLD_WORK_DESC[bld.getBuildingType()];
++        for(unsigned i = 0; i < desc.waresNeeded.size(); ++i)
++            rows.push_back(slotsRow(LOADER.getWareTex(desc.waresNeeded[i]), usual->getNumWares(i),
++                                    desc.numSpacesPerWare));
++        ITexture* produced = nullptr;
++        if(const auto* good = boost::variant2::get_if<GoodType>(&desc.producedWare))
++        {
++            if(*good != GoodType::Nothing)
++                produced = LOADER.getWareTex(*good);
++        } else if(const auto* job = boost::variant2::get_if<Job>(&desc.producedWare))
++            produced = LOADER.getJobTex(*job);
++        if(produced)
++            rows.push_back(textRow("Produit", COLOR_YELLOW, produced));
++        if(bld.getBuildingType() != BuildingType::LookoutTower)
++        {
++            PopRow pct(PopRow::Kind::Percent);
++            pct.percent = usual->getProductivity();
++            rows.push_back(pct);
++        }
++        if(!usual->hasWorker())
++            rows.push_back(textRow("Pas d'ouvrier", COLOR_RED, desc.job ? LOADER.getJobTex(*desc.job) : nullptr));
++        if(usual->isProductionDisabled())
++            rows.push_back(textRow("Production arrêtée", COLOR_RED));
++        if(usual->isOutOfResources())
++            rows.push_back(textRow("Plus de ressources", COLOR_RED));
++        return rows;
++    }
++    if(const auto* mil = dynamic_cast<const nobMilitary*>(&bld))
++    {
++        // as the military building window: the soldiers by rank, then the coins
++        PopRow troops(PopRow::Kind::Slots);
++        troops.step = 22;
++        for(const auto& soldier : mil->getTroops())
++            troops.slots.push_back({LOADER.getMapTexture(2321 + soldier.getRank()), true});
++        for(unsigned i = mil->getNumTroops(); i < mil->getMaxTroopsCt(); ++i)
++            troops.slots.push_back({LOADER.getMapTexture(2321), false});
++        rows.push_back(troops);
++        PopRow coins(PopRow::Kind::Slots);
++        coins.step = 22;
++        for(unsigned i = 0; i < mil->getMaxCoinCt(); ++i)
++            coins.slots.push_back({LOADER.getMapTexture(2278), i < mil->getNumCoins()});
++        if(!coins.slots.empty())
++            rows.push_back(coins);
++        return rows;
++    }
++    if(const auto* wh = dynamic_cast<const nobBaseWarehouse*>(&bld))
++    {
++        const Inventory& inv = wh->getInventory();
++        PopRow grid(PopRow::Kind::Grid);
++        for(const GoodType g : {GoodType::Boards, GoodType::Stones, GoodType::Wood, GoodType::Grain, GoodType::Flour,
++                                GoodType::Bread, GoodType::Fish, GoodType::Meat, GoodType::Water, GoodType::IronOre,
++                                GoodType::Coal, GoodType::Gold, GoodType::Iron, GoodType::Coins, GoodType::Sword,
++                                GoodType::ShieldRomans, GoodType::Beer, GoodType::Hammer})
++        {
++            grid.slots.push_back({LOADER.getWareTex(g), inv[g] > 0});
++            grid.counts.push_back(inv[g]);
++        }
++        unsigned soldiers = 0;
++        for(const Job j : SOLDIER_JOBS)
++            soldiers += inv[j];
++        grid.slots.push_back({LOADER.getJobTex(Job::Private), soldiers > 0});
++        grid.counts.push_back(soldiers);
++        grid.slots.push_back({LOADER.getJobTex(Job::Helper), inv[Job::Helper] > 0});
++        grid.counts.push_back(inv[Job::Helper]);
++        rows.push_back(grid);
++    }
++    return rows;
++}
++
++struct HoverPopupState
++{
++    bool enabled = true;
++    Position lastMouse{-1, -1};
++    std::chrono::steady_clock::time_point stillSince;
++} hoverPopup;
++
++/// "hoverpopup on|off": the popup drawn by the engine over the building under the mouse
++std::string cmdHoverPopup(Context& c)
++{
++    std::string what;
++    if(c.args >> what)
++        hoverPopup.enabled = what != "off" && what != "0";
++    return std::string("{\"ok\":true,\"on\":") + (hoverPopup.enabled ? "true" : "false") + '}';
++}
++
++void paintHoverPopup(dskGameInterface& gi)
++{
++    const Position mouse = VIDEODRIVER.getMousePos();
++    const auto now = std::chrono::steady_clock::now();
++    if(mouse != hoverPopup.lastMouse)
++    {
++        hoverPopup.lastMouse = mouse;
++        hoverPopup.stillSince = now;
++        return;
++    }
++    // after the mouse rests 0.3 s on the map (not over a window)
++    if(!hoverPopup.enabled || now - hoverPopup.stillSince < std::chrono::milliseconds(300)
++       || WINDOWMANAGER.findWindowAtPos(mouse))
++        return;
++    GameClient& client = GAMECLIENT;
++    const std::shared_ptr<const Game> game = client.getGameForWeb();
++    if(client.getState() != ClientState::Game || !game)
++        return;
++    const GameWorld& world = game->world_;
++    const unsigned player = client.getPlayerId();
++    const MapPoint sel = gi.getView().getSelectedPt();
++    if(!sel.isValid())
++        return;
++    const noBaseBuilding* bld = buildingNear(world, sel);
++    if(!bld || world.getNode(bld->getPos()).fow[player].visibility == Visibility::Invisible)
++        return;
++    const std::vector<PopRow> rows = popupRows(world, *bld, player);
++    const std::string title = _(BUILDING_NAMES[bld->getBuildingType()]);
++
++    const unsigned left = LOADER.getImageN("resource", 38)->getWidth();
++    const unsigned right = LOADER.getImageN("resource", 39)->getWidth();
++    const unsigned top = LOADER.getImageN("resource", 43)->getHeight();
++    const unsigned bottom = LOADER.getImageN("resource", 40)->getHeight();
++    unsigned contentW = NormalFont->getWidth(title) + 40;
++    unsigned contentH = 2 * 8;
++    for(const PopRow& r : rows)
++    {
++        contentW = std::max(contentW, rowWidth(r) + 2 * POP_MARGIN);
++        contentH += rowHeight(r) + 4;
++    }
++    contentW = std::max(contentW, 170u);
++    const Extent size(contentW + left + right, contentH + top + bottom);
++    const Extent screen = VIDEODRIVER.getRenderSize();
++    // right of the mouse, vertically centered on it (like the windows opened at the mouse), inside the screen
++    DrawPoint pos = mouse + DrawPoint(24, -static_cast<int>(size.y) / 2);
++    if(pos.x + static_cast<int>(size.x) > static_cast<int>(screen.x))
++        pos.x = mouse.x - 24 - static_cast<int>(size.x);
++    pos.x = std::max(1, std::min(pos.x, static_cast<int>(screen.x) - static_cast<int>(size.x) - 1));
++    pos.y = std::max(1, std::min(pos.y, static_cast<int>(screen.y) - static_cast<int>(size.y) - 1));
++
++    drawWindowFrame(Rect(pos, size), title);
++    DrawPoint rowPos = pos + DrawPoint(left, top + 8);
++    for(const PopRow& r : rows)
++    {
++        drawRow(r, rowPos, contentW);
++        rowPos.y += rowHeight(r) + 4;
++    }
++}
++
 +std::string run(const std::string& line)
 +{
 +    std::istringstream args(line);
@@ -2219,6 +2597,8 @@ index 00000000..ca575bfb
 +        return cmdSuggest(c);
 +    if(cmd == "hover")
 +        return cmdHover(c);
++    if(cmd == "hoverpopup")
++        return cmdHoverPopup(c);
 +    if(cmd == "targets")
 +        return cmdTargets(c);
 +    if(cmd == "soldiers")
@@ -2270,6 +2650,16 @@ index 00000000..ca575bfb
 +
 +} // namespace
 +
++/// Called by the game interface after drawing itself (under the ingame windows): what the console draws over the game
++void webConsolePaintOverlay(dskGameInterface& gi)
++{
++    try
++    {
++        paintHoverPopup(gi);
++    } catch(const std::exception&)
++    {}
++}
++
 +/// Called by the web page (Module.ccall): runs a command of the programming console, returns JSON.
 +/// The string stays valid until the next call.
 +extern "C" EMSCRIPTEN_KEEPALIVE const char* rttr_console(const char* command)
@@ -2299,6 +2689,32 @@ index c0155a99..dc03d833 100644
      /// Called when there are no more resources
      void onOutOfResources();
      /// Fängt an NICHT zu arbeiten (wird gemessen fürs Ausrechnen der Produktivität)
+diff --git a/libs/s25main/desktops/dskGameInterface.cpp b/libs/s25main/desktops/dskGameInterface.cpp
+index 60a54b02..a3453307 100644
+--- a/libs/s25main/desktops/dskGameInterface.cpp
++++ b/libs/s25main/desktops/dskGameInterface.cpp
+@@ -94,6 +94,10 @@
+ #    include <emscripten/html5.h>
+ #endif
+ 
++#ifdef __EMSCRIPTEN__
++void webConsolePaintOverlay(dskGameInterface& gi); // WebConsole.cpp
++#endif
++
+ namespace {
+ enum
+ {
+@@ -493,6 +497,10 @@ void dskGameInterface::msgPaintAfter()
+                          COLOR_YELLOW);
+         iconPos -= DrawPoint(magnifierImg->getWidth() + 4, 0);
+     }
++#ifdef __EMSCRIPTEN__
++    // web build: the popup of the programming console over the building under the mouse
++    webConsolePaintOverlay(*this);
++#endif
+ }
+ 
+ bool dskGameInterface::contextClick(const MouseCoords& mc)
 diff --git a/libs/s25main/world/GameWorldView.h b/libs/s25main/world/GameWorldView.h
 index 1839efc8..a6bde2c5 100644
 --- a/libs/s25main/world/GameWorldView.h
