@@ -164,6 +164,8 @@ ou désactivée pendant que le script tourne, au tour suivant :
 
 1. **Général** : mettre le script en pause, fermer les fenêtres d'information, stocks dans le journal.
 2. **Économie** : outils, répartition en temps réel, carrières, démolition des bâtiments épuisés, fermes à 0 %.
+   L'interrupteur général « Démolitions automatiques » coupe d'un coup toutes les démolitions : celles du script
+   (bûcherons et fermes à 0 %, carrières vides) et celles du jeu (mines épuisées, puits taris).
 3. **Territoire** : agrandissement, éclaireurs, géologues et mines, montagnes épuisées.
 4. **Armée** : réglages automatiques de l'armée (désactivés, c'est vous qui réglez l'armée sur la page), forteresses
    et catapultes, attaques.

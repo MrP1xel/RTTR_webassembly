@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — interrupteur des démolitions automatiques
+
+- `/config`, section Économie : nouvel interrupteur « Démolitions automatiques ». Désactivé, plus aucun bâtiment
+  n'est démoli tout seul : ni par le script (bûcherons et fermes à 0 %, carrières vides), ni par le jeu (mines
+  épuisées, puits taris quand l'option du jeu « Démolir les bâtiments sans ressources » est activée).
+  Pris en compte en quelques secondes, pendant la partie.
+
 ## 8 décembre 2026 — la bulle au survol a le style des fenêtres du jeu
 
 - La bulle au survol d'un bâtiment est maintenant dessinée par le jeu avec ses propres images : cadre et barre de

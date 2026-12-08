@@ -1,4 +1,4 @@
-From c8ce9059549a63397d6e20899a9eb57caa38f77d Mon Sep 17 00:00:00 2001
+From ae2093abe6a8a0a0e6fe463dca692bc281b0c7ae Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,11 +9,12 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt              |    3 +-
- libs/s25main/WebConsole.cpp                | 2640 ++++++++++++++++++++
+ libs/s25main/WebConsole.cpp                | 2660 ++++++++++++++++++++
+ libs/s25main/buildings/nobUsual.cpp        |   14 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
  libs/s25main/desktops/dskGameInterface.cpp |    8 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 5 files changed, 2659 insertions(+), 1 deletion(-)
+ 6 files changed, 2691 insertions(+), 3 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -32,10 +33,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..f9b168dc
+index 00000000..e8c25d21
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2640 @@
+@@ -0,0 +1,2660 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -2471,6 +2472,18 @@ index 00000000..f9b168dc
 +    return rows;
 +}
 +
++/// Automatic demolition of the buildings out of resources (exhausted mines, dried out wells with the addon)
++bool autoDemolish = true;
++
++/// "autodemolish [on|off]": the game demolishes (or not) the buildings that run out of resources
++std::string cmdAutoDemolish(Context& c)
++{
++    std::string what;
++    if(c.args >> what)
++        autoDemolish = what != "off" && what != "0";
++    return std::string("{\"ok\":true,\"on\":") + (autoDemolish ? "true" : "false") + '}';
++}
++
 +struct HoverPopupState
 +{
 +    bool enabled = true;
@@ -2599,6 +2612,8 @@ index 00000000..f9b168dc
 +        return cmdHover(c);
 +    if(cmd == "hoverpopup")
 +        return cmdHoverPopup(c);
++    if(cmd == "autodemolish")
++        return cmdAutoDemolish(c);
 +    if(cmd == "targets")
 +        return cmdTargets(c);
 +    if(cmd == "soldiers")
@@ -2650,6 +2665,12 @@ index 00000000..f9b168dc
 +
 +} // namespace
 +
++/// Called by nobUsual when a building runs out of resources: demolish it automatically?
++bool webAutoDemolishEnabled()
++{
++    return autoDemolish;
++}
++
 +/// Called by the game interface after drawing itself (under the ingame windows): what the console draws over the game
 +void webConsolePaintOverlay(dskGameInterface& gi)
 +{
@@ -2676,6 +2697,45 @@ index 00000000..f9b168dc
 +}
 +
 +#endif
+diff --git a/libs/s25main/buildings/nobUsual.cpp b/libs/s25main/buildings/nobUsual.cpp
+index a22b6d88..6bfb42ba 100644
+--- a/libs/s25main/buildings/nobUsual.cpp
++++ b/libs/s25main/buildings/nobUsual.cpp
+@@ -27,6 +27,10 @@
+ #include "gameData/BuildingProperties.h"
+ #include <numeric>
+ 
++#ifdef __EMSCRIPTEN__
++bool webAutoDemolishEnabled(); // WebConsole.cpp
++#endif
++
+ /// Number of GFs after which the productivity is recalculated, i.e. productivity is averaged over intervals of this
+ /// length
+ constexpr unsigned numProductivityGFs = 400u;
+@@ -559,7 +563,13 @@ void nobUsual::onOutOfResources()
+       player, std::make_unique<PostMsgWithBuilding>(getEvMgr().getCurrentGF(), error, PostCategory::Economy, *this));
+     world->getNotifications().publish(BuildingNote(BuildingNote::NoRessources, player, getPos(), getBuildingType()));
+ 
+-    if(GAMECLIENT.getPlayerId() == player && world->getGGS().isEnabled(AddonId::DEMOLISH_BLD_WO_RES))
++#ifdef __EMSCRIPTEN__
++    // Web build: the page can turn off the automatic demolitions (setting of /config)
++    const bool autoDemolish = webAutoDemolishEnabled();
++#else
++    const bool autoDemolish = true;
++#endif
++    if(autoDemolish && GAMECLIENT.getPlayerId() == player && world->getGGS().isEnabled(AddonId::DEMOLISH_BLD_WO_RES))
+     {
+         GAMECLIENT.DestroyBuilding(getPos());
+     }
+@@ -567,7 +577,7 @@ void nobUsual::onOutOfResources()
+     // Web build: exhausted mines of the local player are always demolished (they would only block the miner, his
+     // food and the building site). Like the addon above, this is a normal command of the player, so all clients and
+     // replays stay in sync.
+-    else if(GAMECLIENT.getPlayerId() == player && BuildingProperties::isMine(getBuildingType())
++    else if(autoDemolish && GAMECLIENT.getPlayerId() == player && BuildingProperties::isMine(getBuildingType())
+             && !GAMECLIENT.isReplayModeOn())
+     {
+         GAMECLIENT.DestroyBuilding(getPos());
 diff --git a/libs/s25main/buildings/nobUsual.h b/libs/s25main/buildings/nobUsual.h
 index c0155a99..dc03d833 100644
 --- a/libs/s25main/buildings/nobUsual.h

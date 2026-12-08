@@ -1024,6 +1024,9 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   function syncHoverPopup() {
     if (!window.RttrHud || !gameRunning || !Module._rttr_console) return;
     runConsoleCommand('hoverpopup ' + (RttrHud.hudSettings().survol ? 'on' : 'off'));
+    // automatic demolitions by the game (exhausted mines, dried out wells): general switch "demolir_zero"
+    const opts = RttrHud.readConfig().opts || {};
+    runConsoleCommand('autodemolish ' + (opts.demolir_zero === false ? 'off' : 'on'));
   }
   setInterval(syncHoverPopup, 2500);
   window.addEventListener('storage', e => { if (e.key === 'rttr-config') syncHoverPopup(); });

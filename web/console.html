@@ -2962,7 +2962,10 @@ fonction un_tour()
     construire_mines()
   fin
   si option("carrieres", vrai) alors carrieres(2) fin
-  si option("nettoyage", vrai) alors
+  # demolir_zero : interrupteur général des démolitions automatiques
+  # (bâtiments à 0 %, carrières vides ; le jeu, lui, démolit les mines épuisées)
+  demolition_auto = option("demolir_zero", vrai)
+  si demolition_auto et option("nettoyage", vrai) alors
     nettoyer_carrieres()
     si tour % 2 == 0 alors nettoyer_bucherons() fin
   fin
@@ -2978,7 +2981,7 @@ fonction un_tour()
     relier_routes()
     si tour % 2 == 0 alors relier_tout() fin
   fin
-  si option("fermes_surveillance", vrai) et tour % 2 == 1 alors surveiller_fermes() fin
+  si demolition_auto et option("fermes_surveillance", vrai) et tour % 2 == 1 alors surveiller_fermes() fin
   si option("routes", vrai) alors
     si tour % 4 == 1 alors liberer_champs() fin
     optimiser_reseau()
