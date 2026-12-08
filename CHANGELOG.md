@@ -3,6 +3,14 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — message d'accueil et port du serveur
+
+- `/admin`, nouvel onglet **Serveur** :
+  - un **message d'accueil**, affiché dans une fenêtre à chaque joueur qui ouvre le jeu (aussi
+    `serve.py --welcome "Texte"`) ;
+  - le **port d'écoute** du serveur, changé tout de suite (la page d'administration suit la nouvelle adresse) ou au
+    prochain démarrage. `--port` au lancement reste prioritaire.
+
 ## 8 décembre 2026 — administration complète du serveur
 
 - `/admin`, onglet **En ligne** : les joueurs connectés avec leur adresse IP, leur navigateur, leur version du jeu,

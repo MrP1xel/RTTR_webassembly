@@ -629,6 +629,81 @@ class DownloadOffer:
                 self._write(raw)
 
 
+class ServerSettings:
+    """Settings changed from the admin page (accounts/server.json): listening port and welcome message"""
+    WELCOME_MAX = 4000
+
+    def __init__(self, folder, cli_port=None, cli_welcome=None):
+        self.path = os.path.join(folder, 'server.json') if folder else None
+        self.cli_port = cli_port
+        self.cli_welcome = cli_welcome
+        self.lock = threading.Lock()
+        self.port = None                # port actually listened to
+
+    def raw(self):
+        if not self.path:
+            return {}
+        try:
+            with open(self.path, encoding='utf-8') as f:
+                raw = json.load(f)
+            return raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def save(self, **changes):
+        if not self.path:
+            raise ApiError(400, 'Réglages impossibles à enregistrer sans comptes.')
+        with self.lock:
+            raw = self.raw()
+            raw.update(changes)
+            tmp = self.path + '.tmp'
+            with open(tmp, 'w', encoding='utf-8') as f:
+                json.dump(raw, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, self.path)
+            return raw
+
+    def start_port(self):
+        """Port at start: --port, else the one chosen on the admin page, else 8080"""
+        if self.cli_port:
+            return self.cli_port
+        port = self.raw().get('port')
+        return port if isinstance(port, int) and 0 < port < 65536 else 8080
+
+    def welcome(self):
+        """The message shown to each player who opens the game, or None"""
+        raw = self.raw()
+        text = raw.get('welcome') if 'welcome' in raw else self.cli_welcome
+        if not text or not raw.get('welcomeEnabled', True):
+            return None
+        return {'text': text, 'updated': raw.get('welcomeUpdated', 0)}
+
+    def admin_info(self):
+        raw = self.raw()
+        return {'port': self.port, 'savedPort': raw.get('port'), 'cliPort': self.cli_port,
+                'welcome': raw.get('welcome', self.cli_welcome or ''), 'welcomeEnabled': raw.get('welcomeEnabled', True),
+                'welcomeUpdated': raw.get('welcomeUpdated', 0), 'shown': self.welcome() is not None}
+
+
+def switch_port(old, port):
+    """Listen on another port: the new server takes over the shared state, the old one stops once this answer left.
+    Raises ApiError when the port cannot be opened (used, or reserved to the administrator of the computer)."""
+    if getattr(old, 'next', None):
+        raise ApiError(409, 'Changement de port déjà en cours.')
+    try:
+        new = http.server.ThreadingHTTPServer((old.server_address[0], port), old.RequestHandlerClass)
+    except OSError as e:
+        raise ApiError(409, 'Impossible d\'écouter sur le port %d : %s' % (port, e.strerror or e)) from None
+    for name in ('quiet', 'accounts', 'log', 'download', 'mcp', 'settings', 'banner'):
+        setattr(new, name, getattr(old, name, None))
+    new.settings.port = port
+    old.next = new
+
+    def stop():
+        time.sleep(1.5)
+        old.shutdown()
+    threading.Thread(target=stop, daemon=True).start()
+
+
 class Accounts:
     def __init__(self, root, signup=True, quota_mb=200, admins=()):
         self.root = os.path.abspath(root)
@@ -1526,6 +1601,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(200, {'download': self.server.download.info()})
             if route.startswith('download/file/') and method in ('GET', 'HEAD'):
                 return self._send_download()
+            if route == 'welcome' and method == 'GET':
+                return self._send(200, {'welcome': self.server.settings.welcome()})
             if accounts is None:
                 raise ApiError(404, 'Comptes désactivés sur ce serveur.')
             # Requests that change something must come from the page itself: a custom header cannot be sent by
@@ -1793,6 +1870,38 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.server.download.remove()
             log.event('admin', 'Fichier proposé au téléchargement retiré par %s' % who, who, ip)
             return {'ok': True, 'info': self.server.download.admin_info()}
+        settings = self.server.settings
+        if route == 'server' and method == 'GET':
+            return settings.admin_info()
+        if route == 'server' and method == 'POST':
+            data = self._json()
+            if 'welcome' in data or 'welcomeEnabled' in data:
+                changes = {}
+                if 'welcome' in data:
+                    text = str(data['welcome'] or '').replace('\r\n', '\n').strip()
+                    if len(text) > settings.WELCOME_MAX:
+                        raise ApiError(400, 'Message trop long (%d caractères au plus).' % settings.WELCOME_MAX)
+                    changes.update(welcome=text, welcomeUpdated=int(time.time()))
+                if 'welcomeEnabled' in data:
+                    changes['welcomeEnabled'] = bool(data['welcomeEnabled'])
+                settings.save(**changes)
+                log.event('admin', 'Message d\'accueil modifié par %s' % who, who, ip)
+            out = {'ok': True}
+            if 'port' in data:
+                try:
+                    port = int(data['port'])
+                except (TypeError, ValueError):
+                    port = 0
+                if not 0 < port < 65536:
+                    raise ApiError(400, 'Port invalide (1 à 65535).')
+                if data.get('apply') and port != settings.port:
+                    switch_port(self.server, port)
+                    out['moved'] = port
+                settings.save(port=port)
+                log.event('admin', 'Port d\'écoute : %d%s (par %s)' % (port, ', appliqué tout de suite' if out.get('moved')
+                                                                       else ', au prochain démarrage', who), who, ip)
+            out['info'] = settings.admin_info()
+            return out
         return None
 
 
@@ -1814,7 +1923,8 @@ def local_addresses():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--dir', help='Folder to serve (default: ./dist if it exists, else ./site with the downloaded build)')
-    ap.add_argument('--port', type=int, default=8080)
+    ap.add_argument('--port', type=int,
+                    help='Port to listen on (default: the one chosen on the admin page, else 8080)')
     ap.add_argument('--host', default='0.0.0.0', help='Address to listen on (127.0.0.1: this computer only)')
     ap.add_argument('--update', action='store_true',
                     help='Serve the published version (not ./dist) and download it again even if up to date')
@@ -1825,6 +1935,8 @@ def main():
     ap.add_argument('--repo', default=DEFAULT_REPO, help='GitHub repository publishing the builds')
     ap.add_argument('--s2', metavar='PATH', help='Attach YOUR Settlers II files (folder or .zip) for a private server')
     ap.add_argument('--quiet', action='store_true', help='Do not log every request')
+    ap.add_argument('--welcome', metavar='TEXT',
+                    help='Message shown to each player opening the game (can be changed on the admin page)')
     ap.add_argument('--download', metavar='FILE', help='File offered for download on the home page')
     ap.add_argument('--download-label', metavar='TEXT', help='Text shown next to that link')
     ap.add_argument('--mcp', action='store_true',
@@ -1893,42 +2005,60 @@ def main():
                                '--encoding', manifest.get('encoding', 'binary')])
         print('WARNING: everyone who can open this server can download these Settlers II files. Keep it private.')
 
-    server = http.server.ThreadingHTTPServer((args.host, args.port), partial(Handler, directory=site))
+    accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota, args.admin)
+    settings = ServerSettings(accounts.root if accounts else None, args.port, args.welcome)
+    port = settings.start_port()
+    try:
+        server = http.server.ThreadingHTTPServer((args.host, port), partial(Handler, directory=site))
+    except OSError as e:
+        sys.exit('Cannot listen on port %d: %s%s' % (port, e.strerror or e, '' if args.port else
+                 ' (port chosen on the admin page: start with --port N to use another one)'))
+    settings.port = port
     server.quiet = args.quiet
-    server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota, args.admin)
-    server.log = server.accounts.log if server.accounts else ServerLog(None)
-    server.download = DownloadOffer(os.path.join(server.accounts.root, 'download') if server.accounts else None,
+    server.accounts = accounts
+    server.log = accounts.log if accounts else ServerLog(None)
+    server.download = DownloadOffer(os.path.join(accounts.root, 'download') if accounts else None,
                                     args.download, args.download_label)
     server.mcp = AgentBridge(mcp_token(os.path.join(ROOT, 'mcp-token.txt'), args.mcp_token)) if args.mcp else None
-    print('\nServing %s' % site)
-    if server.accounts:
-        print('Player accounts: %s (%d player(s)%s)' % (server.accounts.root, len(server.accounts.users),
-                                                        '' if server.accounts.signup else ', sign-up disabled'))
-        if args.admin:
-            print('Statistics: http://localhost:%d/admin  (administrators: %s)' % (args.port, ', '.join(args.admin)))
-            print('Graphs:     http://localhost:%d/graphs' % args.port)
-    print('Open  http://localhost:%d/' % args.port)
-    if server.mcp:
-        print('MCP (agent control): http://localhost:%d/mcp  token: %s' % (args.port, server.mcp.token))
-        print('  Claude Code: claude mcp add --transport http rttr http://localhost:%d/mcp '
-              '--header "Authorization: Bearer %s"' % (args.port, server.mcp.token))
-        print('  The player allows it in /config ("Contrôle par un agent").')
-    if args.host in ('0.0.0.0', '::'):
-        for addr in local_addresses():
-            print('  or  http://%s:%d/  (from other devices on the network)' % (addr, args.port))
+    server.settings = settings
+
+    def banner(port):
+        print('\nServing %s' % site)
+        if accounts:
+            print('Player accounts: %s (%d player(s)%s)' % (accounts.root, len(accounts.users),
+                                                            '' if accounts.signup else ', sign-up disabled'))
+            if args.admin:
+                print('Statistics: http://localhost:%d/admin  (administrators: %s)' % (port, ', '.join(args.admin)))
+                print('Graphs:     http://localhost:%d/graphs' % port)
+        print('Open  http://localhost:%d/' % port)
+        if server.mcp:
+            print('MCP (agent control): http://localhost:%d/mcp  token: %s' % (port, server.mcp.token))
+            print('  Claude Code: claude mcp add --transport http rttr http://localhost:%d/mcp '
+                  '--header "Authorization: Bearer %s"' % (port, server.mcp.token))
+            print('  The player allows it in /config ("Contrôle par un agent").')
+        if args.host in ('0.0.0.0', '::'):
+            for addr in local_addresses():
+                print('  or  http://%s:%d/  (from other devices on the network)' % (addr, port))
+
+    banner(port)
     if follow_releases and args.check_every > 0:
         threading.Thread(target=auto_update, args=(args.repo, site, args.check_every), daemon=True).start()
         print('New versions are installed automatically (checked every %g h; --no-update to disable).'
               % args.check_every)
     print('Stop with Ctrl+C\n')
     try:
-        server.serve_forever()
+        while server:
+            server.serve_forever()
+            server.server_close()
+            server = getattr(server, 'next', None)   # port changed from the admin page
+            if server:
+                print('\nNow listening on port %d (changed on the admin page).' % server.settings.port)
+                banner(server.settings.port)
     except KeyboardInterrupt:
         print('\nStopped.')
     finally:
-        if server.accounts:
-            server.accounts.save_activity(force=True)
-
+        if accounts:
+            accounts.save_activity(force=True)
 
 if __name__ == '__main__':
     main()

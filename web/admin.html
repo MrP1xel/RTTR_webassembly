@@ -48,7 +48,7 @@ tr.detail td{background:var(--panel2);white-space:normal;padding:14px 14px 18px}
 .panel{max-width:420px;margin:12vh auto 0;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px}
 .field{display:flex;flex-direction:column;gap:4px;margin-top:12px}
 .field label{font-size:14px;color:var(--muted)}
-input{font:inherit;color:var(--ink);background:#0005;border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;width:100%}
+input,textarea{font:inherit;color:var(--ink);background:#0005;border:1px solid var(--line);border-radius:6px;padding:9px 12px;min-height:44px;width:100%}
 input:focus{outline:2px solid var(--gold);outline-offset:1px}
 button.primary{margin-top:16px;appearance:none;border:1px solid var(--gold);background:var(--gold);color:var(--on-gold);font:inherit;font-weight:600;border-radius:6px;padding:10px 18px;min-height:44px;cursor:pointer}
 button:focus-visible,a:focus-visible,tr.player:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
@@ -123,6 +123,7 @@ td.wrap{white-space:normal;max-width:420px;word-break:break-word}
       <button type="button" role="tab" data-tab="users" aria-selected="false">Joueurs</button>
       <button type="button" role="tab" data-tab="logs" aria-selected="false">Journaux</button>
       <button type="button" role="tab" data-tab="download" aria-selected="false">Téléchargement</button>
+      <button type="button" role="tab" data-tab="server" aria-selected="false">Serveur</button>
     </nav>
     <div id="tab-overview">
     <div class="tiles" id="tiles"></div>
@@ -196,7 +197,34 @@ td.wrap{white-space:normal;max-width:420px;word-break:break-word}
         </div></div>
       <p class="muted small">Le lien apparaît sur la page d'accueil du jeu, pour tous les visiteurs. Un fichier peut aussi être proposé au lancement du serveur : <code>python3 serve.py --download FICHIER --download-label "Texte"</code>. Chaque téléchargement est noté dans les journaux.</p>
     </div>
+
+    <div id="tab-server" hidden>
+      <div class="card game"><h2 style="padding:14px 14px 0">Message d'accueil</h2>
+        <div class="msg" id="wcState" style="padding-top:8px"></div>
+        <div class="field" style="padding:0 14px"><label for="wcText">Affiché à chaque joueur qui ouvre le jeu (texte simple, 4000 caractères au plus)</label>
+          <textarea id="wcText" rows="6" maxlength="4000" style="width:100%;box-sizing:border-box;font:inherit;padding:8px" placeholder="Bienvenue sur le serveur ! Partie communautaire le samedi à 21 h."></textarea></div>
+        <div class="form-row">
+          <label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="wcOn" style="min-height:0;width:auto" checked> Afficher le message</label>
+          <button type="button" class="primary" id="wcSave">Enregistrer</button>
+          <button type="button" class="btn-s" id="wcPreview">Aperçu</button>
+        </div>
+        <div class="msg" id="wcMsg"></div></div>
+      <div class="card game"><h2 style="padding:14px 14px 0">Port d'écoute</h2>
+        <div class="msg" id="portState" style="padding-top:8px"></div>
+        <form class="form-row" id="portForm">
+          <div class="field"><label for="portNum">Nouveau port (1 à 65535)</label><input id="portNum" type="number" min="1" max="65535" required></div>
+          <label class="chk" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="portNow" style="min-height:0;width:auto" checked> Appliquer tout de suite</label>
+          <button class="primary" type="submit">Changer le port</button>
+        </form>
+        <div class="msg" id="portMsg"></div></div>
+      <p class="muted small">Le port choisi est retenu pour les prochains démarrages (sauf si <code>serve.py</code> est lancé avec <code>--port N</code>, qui a la priorité). Appliqué tout de suite, le serveur quitte l'ancien port : cette page vous emmène à la nouvelle adresse, les joueurs connectés devront ouvrir la nouvelle adresse eux aussi. Pensez à ouvrir ce port dans le pare-feu ; derrière un proxy (nginx, Caddy…), changez aussi sa configuration. Les ports en dessous de 1024 demandent souvent les droits d'administrateur de l'ordinateur.</p>
+    </div>
   </section>
+  <dialog class="adm" id="wcDlg"><form method="dialog">
+    <h2>Message du serveur</h2>
+    <div id="wcDlgBody" style="white-space:pre-wrap;max-height:60vh;overflow:auto;line-height:1.5"></div>
+    <div class="row"><button class="primary" type="submit">OK</button></div>
+  </form></dialog>
   <dialog class="adm" id="banDlg"><form method="dialog" id="banForm">
     <h2 id="banTitle">Bannir</h2>
     <div class="field"><label for="banDays">Durée en jours (0 : définitif)</label><input id="banDays" type="number" min="0" step="0.5" value="0"></div>
@@ -446,7 +474,7 @@ td.wrap{white-space:normal;max-width:420px;word-break:break-word}
   function showTab(name) {
     tab = name;
     document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
-    for (const t of ['overview', 'online', 'users', 'logs', 'download']) $('tab-' + t).hidden = t !== name;
+    for (const t of ['overview', 'online', 'users', 'logs', 'download', 'server']) $('tab-' + t).hidden = t !== name;
     if (tabLoaders[name]) tabLoaders[name]();
     history.replaceState(null, '', '#' + name);
   }
@@ -727,13 +755,54 @@ td.wrap{white-space:normal;max-width:420px;word-break:break-word}
     try { dlInfo = (await answer(await post('admin/download', undefined, 'DELETE'))).info; renderDownload(); } catch (err) { alert(err.message); }
   });
 
+  // ---- Server: welcome message and listening port
+  let srvInfo = null;
+  function renderServer() {
+    const d = srvInfo;
+    if (!d) return;
+    $('wcState').innerHTML = d.shown ? '<span style="color:var(--ok)">Affiché à chaque ouverture du jeu</span>' +
+      (d.welcomeUpdated ? ' · modifié le ' + dateTime(d.welcomeUpdated) : '') : '<span class="muted">Aucun message affiché.</span>';
+    if (document.activeElement !== $('wcText')) $('wcText').value = d.welcome || '';
+    $('wcOn').checked = d.welcomeEnabled !== false;
+    $('portState').innerHTML = 'Port actuel : <b>' + d.port + '</b>' +
+      (d.cliPort ? ' · <span class="muted">imposé au démarrage par --port ' + d.cliPort + '</span>' : '') +
+      (d.savedPort && d.savedPort !== d.port ? ' · prochain démarrage : <b>' + d.savedPort + '</b>' : '');
+    if (document.activeElement !== $('portNum')) $('portNum').value = d.savedPort || d.port;
+  }
+  async function loadServer() {
+    try { srvInfo = await answer(await api('admin/server')); renderServer(); } catch (err) { $('wcState').textContent = err.message; }
+  }
+  tabLoaders.server = loadServer;
+  $('wcSave').addEventListener('click', async () => {
+    try {
+      srvInfo = (await answer(await post('admin/server', {welcome: $('wcText').value, welcomeEnabled: $('wcOn').checked}))).info;
+      $('wcMsg').className = 'msg ok'; $('wcMsg').textContent = 'Message enregistré.'; renderServer();
+    } catch (err) { $('wcMsg').className = 'msg err'; $('wcMsg').textContent = err.message; }
+  });
+  $('wcPreview').addEventListener('click', () => { $('wcDlgBody').textContent = $('wcText').value.trim() || '(message vide)'; $('wcDlg').showModal(); });
+  $('portForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const port = Number($('portNum').value), now = $('portNow').checked;
+    if (now && !confirm('Le serveur va écouter sur le port ' + port + ' et quitter le port ' + location.port + '. Continuer ?')) return;
+    try {
+      const d = await answer(await post('admin/server', {port, apply: now}));
+      srvInfo = d.info; renderServer();
+      $('portMsg').className = 'msg ok';
+      if (d.moved) {
+        const url = location.protocol + '//' + location.hostname + ':' + d.moved + location.pathname + '#server';
+        $('portMsg').innerHTML = 'Le serveur écoute maintenant sur le port ' + d.moved + '. Redirection vers <a href="' + esc(url) + '">' + esc(url) + '</a>…';
+        setTimeout(() => { location.href = url; }, 2500);
+      } else $('portMsg').textContent = 'Port ' + port + ' enregistré : il sera utilisé au prochain démarrage du serveur.';
+    } catch (err) { $('portMsg').className = 'msg err'; $('portMsg').textContent = err.message; }
+  });
+
   async function refreshAdmin() {
     await load();
     if (tabLoaders[tab] && tab !== 'overview') tabLoaders[tab]();
   }
   setInterval(() => { if (!$('stats').hidden && (tab === 'online' || (tab === 'logs' && logKind !== 'storage'))) tabLoaders[tab](); }, 15000);
   const startTab = location.hash.slice(1);
-  load().then(() => { if (['online', 'users', 'logs', 'download'].includes(startTab)) showTab(startTab); });
+  load().then(() => { if (['online', 'users', 'logs', 'download', 'server'].includes(startTab)) showTab(startTab); });
 }
 </script>
 </body>

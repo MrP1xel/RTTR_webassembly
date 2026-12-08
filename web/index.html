@@ -66,11 +66,13 @@ details.more summary:hover{color:var(--ink)}
 .opt .row{margin-top:8px}
 .help{margin:4px 0 12px 1.1em;padding-left:18px;font-size:14px;color:var(--muted)}
 .help li{margin:4px 0}
-#changelog{width:min(680px,calc(100vw - 24px));max-height:min(80vh,760px);padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px}
-#changelog::backdrop{background:#000a}
-#changelog header{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
-#changelog header h2{margin:0;font-size:18px}
-#changelog .body{padding:4px 18px 18px;font-size:15px;line-height:1.5}
+#changelog,#welcome{width:min(680px,calc(100vw - 24px));max-height:min(80vh,760px);padding:0;background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px}
+#changelog::backdrop,#welcome::backdrop{background:#000a}
+#changelog header,#welcome header{position:sticky;top:0;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 18px;background:var(--panel);border-bottom:1px solid var(--line)}
+#changelog header h2,#welcome header h2{margin:0;font-size:18px}
+#changelog .body,#welcome .body{padding:4px 18px 18px;font-size:15px;line-height:1.5}
+#welcome .body{white-space:pre-wrap;overflow-wrap:anywhere}
+#welcome footer{display:flex;justify-content:flex-end;padding:0 18px 16px}
 #changelog .body h3{margin:18px 0 6px;font-size:15px;color:var(--gold)}
 #changelog .body h3 .current{margin-left:8px;font-size:12px;font-weight:400;color:var(--muted)}
 #changelog .body ul{margin:0;padding-left:20px}
@@ -109,6 +111,12 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <dialog id="changelog" aria-labelledby="changelog-title">
   <header><h2 id="changelog-title">Nouveautés</h2><button type="button" id="changelogClose">Fermer</button></header>
   <div class="body" id="changelogBody"></div>
+</dialog>
+
+<dialog id="welcome" aria-labelledby="welcome-title">
+  <header><h2 id="welcome-title">Message du serveur</h2></header>
+  <div class="body" id="welcomeBody"></div>
+  <footer><button type="button" id="welcomeClose">OK</button></footer>
 </dialog>
 
 <div id="overlay">
@@ -1346,6 +1354,16 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
       meta.textContent = (info.label ? info.name + ' · ' : '') + mb;
       el.append(a, meta);
       el.hidden = false;
+    }).catch(() => {});
+  // Welcome message of the server (admin page, or serve.py --welcome): shown each time the game is opened
+  fetch('api/welcome', {cache: 'no-store'}).then(r => r.ok && (r.headers.get('Content-Type') || '').includes('json') ? r.json() : null)
+    .then(d => {
+      const w = d && d.welcome;
+      if (!w || !w.text) return;
+      const dlg = $('welcome');
+      $('welcomeBody').textContent = w.text;
+      $('welcomeClose').addEventListener('click', () => dlg.close ? dlg.close() : dlg.removeAttribute('open'));
+      if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
     }).catch(() => {});
   // Presence of a signed-in player (every 60 s, also in the menus): online list of the admin page, with the version
   let presenceLost = false;

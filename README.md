@@ -443,7 +443,8 @@ en premier).
 | `python3 serve.py --no-update` | Garde la version installée (aucune vérification) |
 | `python3 serve.py --check-every 1` | Vérifie les nouvelles versions toutes les heures pendant que le serveur tourne (défaut : 6, `0` : jamais) |
 | `python3 serve.py --update` | Sert la version publiée même si `dist/` existe, et la retélécharge même si elle est à jour |
-| `python3 serve.py --port 80` | Change le port (les ports inférieurs à 1024 demandent les droits administrateur) |
+| `python3 serve.py --port 80` | Change le port (les ports inférieurs à 1024 demandent les droits administrateur ; sans `--port` : celui choisi sur `/admin`, sinon 8080) |
+| `python3 serve.py --welcome "Texte"` | Message d'accueil affiché à chaque joueur (modifiable sur `/admin`, onglet Serveur) |
 | `python3 serve.py --host 127.0.0.1` | Accessible seulement depuis cette machine (par défaut : tout le réseau) |
 | `python3 serve.py --dir chemin` | Sert un autre dossier |
 | `python3 serve.py --s2 /chemin/Settlers2` | Joint **vos** fichiers Settlers II (dossier ou `.zip`) : serveur privé uniquement, voir ci-dessous |
@@ -569,7 +570,7 @@ D'où viennent les informations :
 
 ### Administration (`/admin`)
 
-La page `/admin` (comptes administrateurs : `--admin NOM`, ou cochés « Administrateur » sur la page) a cinq onglets :
+La page `/admin` (comptes administrateurs : `--admin NOM`, ou cochés « Administrateur » sur la page) a six onglets :
 
 - **Vue d'ensemble** : joueurs, temps de jeu, parties en cours, sauvegardes.
 - **En ligne** : qui est connecté maintenant, avec son **adresse IP**, son **navigateur**, sa **version du jeu**,
@@ -585,6 +586,12 @@ La page `/admin` (comptes administrateurs : `--admin NOM`, ou cochés « Adminis
 - **Téléchargement** : un fichier proposé sur la page d'accueil du jeu (lien avec un texte au choix), envoyé depuis
   la page, masqué ou retiré. Il peut aussi être donné au lancement :
   `python3 serve.py --download FICHIER --download-label "Texte du lien"`.
+- **Serveur** :
+  - **message d'accueil** affiché dans une fenêtre à chaque joueur qui ouvre le jeu (texte simple, à afficher ou
+    masquer), aussi possible au lancement : `python3 serve.py --welcome "Bienvenue !"` ;
+  - **port d'écoute** : retenu pour les prochains démarrages, et appliqué tout de suite si on le souhaite (le serveur
+    quitte l'ancien port et la page `/admin` passe à la nouvelle adresse ; les joueurs doivent ouvrir la nouvelle
+    adresse). `--port N` au lancement reste prioritaire. Ces réglages sont dans `accounts/server.json`.
 
 ### Graphiques des parties (`/graphs`)
 
