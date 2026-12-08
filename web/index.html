@@ -31,6 +31,9 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,-app
 .panel{margin:auto;width:100%;max-width:580px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:clamp(18px,4vw,28px)}
 h1{margin:0 0 2px;font-size:clamp(28px,5vw,36px);line-height:1.05;letter-spacing:-.02em}
 .sub{margin:0 0 18px;color:var(--muted)}
+.download{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;margin:-6px 0 18px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#0003}
+.download a{color:var(--gold);font-weight:600}
+.download .muted{font-size:13px}
 p{margin:0 0 12px}
 code{background:#0006;padding:1px 5px;border-radius:4px}
 .row{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}
@@ -116,6 +119,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     </div>
     <h1>Return to the Roots</h1>
     <p class="sub">Le remake libre de Settlers II, compilé en WebAssembly</p>
+    <p class="download" id="download" hidden></p>
 
     <div id="step-loading">
       <p id="loading-text">Téléchargement du moteur et des données …</p>
@@ -229,6 +233,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   let isAdmin = false;
   let runtimeReady = false;
   let started = false;
+  let gameVersion = null;   // "rttr-<RTTR commit>-<patches commit>", from VERSION.txt
 
   const fileExists = p => { try { FS.stat(p); return true; } catch (e) { return false; } };
   const hasGameFiles = () => REQUIRED.every(p => fileExists(GAME_DIR + '/' + p));
@@ -591,7 +596,7 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
   };
   const ping = playing => {
     if (mode !== 'user' || !started) return;
-    const body = {playing};
+    const body = {playing, version: gameVersion};
     if (playing) body.game = gameState();
     // keepalive (the request outlives the page) only for the small last ping: it is limited to 64 KB
     api('ping', {method: 'POST', keepalive: !playing, headers: {'Content-Type': 'application/json'},
@@ -1326,11 +1331,41 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     document.body.appendChild(script);
   }
   checkAccount();
+  // File offered by the server on the home page (serve.py --download, or sent from the admin page)
+  fetch('api/download', {cache: 'no-store'}).then(r => r.ok && (r.headers.get('Content-Type') || '').includes('json') ? r.json() : null)
+    .then(d => {
+      const info = d && d.download;
+      if (!info) return;
+      const el = $('download');
+      const a = document.createElement('a');
+      a.href = info.url; a.download = info.name;
+      a.textContent = '⬇ ' + (info.label || info.name);
+      const mb = info.size >= 1 << 20 ? (info.size / (1 << 20)).toFixed(1).replace('.', ',') + ' Mo' : Math.max(1, Math.round(info.size / 1024)) + ' Ko';
+      const meta = document.createElement('span');
+      meta.className = 'muted';
+      meta.textContent = (info.label ? info.name + ' · ' : '') + mb;
+      el.append(a, meta);
+      el.hidden = false;
+    }).catch(() => {});
+  // Presence of a signed-in player (every 60 s, also in the menus): online list of the admin page, with the version
+  let presenceLost = false;
+  setInterval(async () => {
+    if (mode !== 'user' || presenceLost) return;
+    try {
+      const res = await api('presence', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                         body: JSON.stringify({version: gameVersion, playing: started})});
+      if (res.status === 401 || res.status === 403) {
+        presenceLost = true;
+        toast('Vous avez été déconnecté du serveur (par un administrateur, ou session expirée) : vos sauvegardes ne sont plus envoyées. Rechargez la page pour vous reconnecter.');
+      }
+    } catch (e) { /* server unreachable for a moment */ }
+  }, 60000);
   // Version of the game, written by the build in VERSION.txt ("RTTR <commit> (<date>) ..." and the patches' commit)
   fetch('VERSION.txt', {cache: 'no-store'}).then(r => (r.ok ? r.text() : '')).then(text => {
     const rttr = /^RTTR ([0-9a-f]{7,40})(?: \((\d{4})-(\d{2})-(\d{2})\))?/m.exec(text);
     if (!rttr) return;
     const patches = /RTTR_webassembly ([0-9a-f]{7,40})/.exec(text);
+    gameVersion = 'rttr-' + rttr[1].slice(0, 8) + (patches ? '-' + patches[1].slice(0, 7) : '');
     const el = $('version');
     const code = t => { const c = document.createElement('code'); c.textContent = t; return c; };
     el.append('Version : RTTR ', code(rttr[1].slice(0, 8)));

@@ -567,6 +567,25 @@ D'où viennent les informations :
   sauvegarde**. Un fichier d'une version de RTTR au format différent est indiqué « illisible ».
 - Les joueurs sans compte n'apparaissent pas.
 
+### Administration (`/admin`)
+
+La page `/admin` (comptes administrateurs : `--admin NOM`, ou cochés « Administrateur » sur la page) a cinq onglets :
+
+- **Vue d'ensemble** : joueurs, temps de jeu, parties en cours, sauvegardes.
+- **En ligne** : qui est connecté maintenant, avec son **adresse IP**, son **navigateur**, sa **version du jeu**,
+  depuis combien de temps, l'heure de sa connexion et de sa dernière activité. Boutons **Déconnecter** (ferme sa
+  session) et **Bannir…** (pour une durée ou définitivement, avec une raison montrée au joueur, et au choix son
+  adresse IP). Liste des adresses IP bannies : une adresse bannie n'accède plus du tout au serveur.
+- **Joueurs** : créer un compte, le modifier (nom, mot de passe, administrateur, espace de stockage), le bannir,
+  le débannir ou le supprimer. En cliquant sur un joueur : l'historique de ses connexions (date, IP, navigateur,
+  version), ses parties enregistrées et ses fichiers de sauvegarde et replays (télécharger, supprimer).
+- **Journaux** : connexions (y compris refusées), événements (fichiers envoyés avec leur taille, téléchargements,
+  actions des administrateurs), requêtes HTTP récentes, et l'espace disque (par joueur : sauvegardes, replays,
+  quota ; espace libre). Filtre par joueur, IP ou texte. Les journaux sont gardés dans `accounts/logs/`.
+- **Téléchargement** : un fichier proposé sur la page d'accueil du jeu (lien avec un texte au choix), envoyé depuis
+  la page, masqué ou retiré. Il peut aussi être donné au lancement :
+  `python3 serve.py --download FICHIER --download-label "Texte du lien"`.
+
 ### Graphiques des parties (`/graphs`)
 
 Réservée aux mêmes administrateurs que `/admin` (lien **Graphiques des parties** en haut de `/admin`, et

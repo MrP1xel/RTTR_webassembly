@@ -8,6 +8,7 @@
   python3 serve.py --port 80 --host 0.0.0.0
   python3 serve.py --add-user NAME # create a player account (asks for the password)
   python3 serve.py --admin NAME    # NAME can open the statistics page: http://localhost:8080/admin
+  python3 serve.py --download F    # offer the file F for download on the home page
   python3 serve.py --mcp           # an agent (Claude...) can control the game through MCP: http://localhost:8080/mcp
 
 Player accounts: players sign in on the page before starting a game. Their settings, saved games and
@@ -400,12 +401,240 @@ class GameHistory:
         return dict(header or {}, id=gid, stats=list(GAME_STATS), samples=samples)
 
 
+# ---- Server logs: requests (in memory), events and connections (files in accounts/logs) ----------------------------
+LOG_MAX_BYTES = 8 << 20    # A log file is renamed .1 (the older .1 is deleted) past this size
+ONLINE_TIMEOUT = 150       # A session is "online" while its page reports in at least this often (every 60 s)
+
+
+def client_ip(handler):
+    """Address of the player: the peer, or the X-Forwarded-For of a reverse proxy running on this computer"""
+    peer = handler.client_address[0]
+    fwd = handler.headers.get('X-Forwarded-For', '')
+    if fwd and peer in ('127.0.0.1', '::1'):
+        return fwd.split(',')[-1].strip() or peer
+    return peer
+
+
+class ServerLog:
+    """Recent HTTP requests in memory; events (files sent, accounts changed, bans...) and connections (logins,
+    logouts, kicks...) in JSON-lines files, also kept in memory for the admin page"""
+
+    def __init__(self, folder):
+        self.folder = folder
+        self.lock = threading.Lock()
+        self.http = []          # [t, ip, method, path, status, size]
+        self.events = []        # {t, kind, msg, user, ip, size}
+        self.connections = []   # {t, event, user, ip, ua, version, detail}
+        if folder:
+            os.makedirs(folder, exist_ok=True)
+            self.events = self._read('events.jsonl')[-3000:]
+            self.connections = self._read('connections.jsonl')[-20000:]
+
+    def _read(self, name):
+        out = []
+        for path in (os.path.join(self.folder, name + '.1'), os.path.join(self.folder, name)):
+            try:
+                with open(path, encoding='utf-8') as f:
+                    for line in f:
+                        try:
+                            out.append(json.loads(line))
+                        except ValueError:
+                            pass
+            except OSError:
+                pass
+        return out
+
+    def _append(self, name, item):
+        if not self.folder:
+            return
+        path = os.path.join(self.folder, name)
+        try:
+            if os.path.isfile(path) and os.path.getsize(path) > LOG_MAX_BYTES:
+                os.replace(path, path + '.1')
+            with open(path, 'a', encoding='utf-8') as f:
+                f.write(json.dumps(item, ensure_ascii=False) + '\n')
+        except OSError as e:
+            print('Cannot write the log %s: %s' % (path, e), file=sys.stderr)
+
+    def request(self, ip, method, path, status, size):
+        with self.lock:
+            self.http.append([int(time.time()), ip, method, path[:300], status, size])
+            if len(self.http) > 3000:
+                del self.http[:1000]
+
+    def event(self, kind, msg, user=None, ip=None, size=None):
+        item = {'t': int(time.time()), 'kind': kind, 'msg': msg}
+        if user:
+            item['user'] = user
+        if ip:
+            item['ip'] = ip
+        if size is not None:
+            item['size'] = size
+        with self.lock:
+            self.events.append(item)
+            if len(self.events) > 4000:
+                del self.events[:1000]
+            self._append('events.jsonl', item)
+
+    def connection(self, event, user, ip=None, ua=None, version=None, detail=None):
+        item = {'t': int(time.time()), 'event': event, 'user': user}
+        for k, v in (('ip', ip), ('ua', ua), ('version', version), ('detail', detail)):
+            if v:
+                item[k] = v[:400] if isinstance(v, str) else v
+        with self.lock:
+            self.connections.append(item)
+            if len(self.connections) > 25000:
+                del self.connections[:5000]
+            self._append('connections.jsonl', item)
+
+
+# ---- File offered for download on the home page (serve.py --download, or sent from the admin page) -----------------
+MAX_DOWNLOAD = 4 << 30
+
+
+def safe_filename(name):
+    name = os.path.basename(str(name or '').replace('\\', '/')).strip()
+    name = ''.join(c for c in name if c not in BAD_CHARS).strip(' .')
+    if not name:
+        raise ApiError(400, 'Nom de fichier invalide.')
+    return name[:120]
+
+
+class DownloadOffer:
+    def __init__(self, folder, cli_path=None, cli_label=None):
+        self.folder = folder            # accounts/download (None without accounts)
+        self.cli_path = os.path.abspath(cli_path) if cli_path else None
+        self.cli_label = cli_label
+        self.lock = threading.Lock()
+        self.count = 0
+        if cli_path and not os.path.isfile(self.cli_path):
+            sys.exit('--download: %s is not a file' % cli_path)
+
+    def _raw(self):
+        if not self.folder:
+            return {}
+        try:
+            with open(os.path.join(self.folder, 'download.json'), encoding='utf-8') as f:
+                raw = json.load(f)
+            return raw if isinstance(raw, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _uploaded(self, raw):
+        return bool(raw.get('file')) and os.path.isfile(os.path.join(self.folder, raw['file']))
+
+    def current(self):
+        """(path, name, label, source) of the file offered, or None"""
+        raw = self._raw()
+        if self._uploaded(raw):
+            if not raw.get('enabled', True):
+                return None
+            return os.path.join(self.folder, raw['file']), raw['name'], raw.get('label') or '', 'admin'
+        if self.cli_path and os.path.isfile(self.cli_path) and not raw.get('hideCli'):
+            return self.cli_path, os.path.basename(self.cli_path), raw.get('cliLabel', self.cli_label) or '', 'cli'
+        return None
+
+    def admin_info(self):
+        """For the admin page: also a file that is hidden"""
+        raw = self._raw()
+        out = {'offered': self.info(), 'cli': os.path.basename(self.cli_path) if self.cli_path else None,
+               'hidden': False}
+        if self._uploaded(raw):
+            out['uploaded'] = {'name': raw['name'], 'label': raw.get('label') or '',
+                               'size': os.path.getsize(os.path.join(self.folder, raw['file']))}
+            out['hidden'] = not raw.get('enabled', True)
+        elif self.cli_path:
+            out['hidden'] = bool(raw.get('hideCli'))
+            out['cliLabel'] = raw.get('cliLabel', self.cli_label) or ''
+        return out
+
+    def info(self):
+        cur = self.current()
+        if not cur:
+            return None
+        path, name, label, source = cur
+        st = os.stat(path)
+        return {'name': name, 'label': label, 'size': st.st_size, 'updated': int(st.st_mtime), 'source': source,
+                'url': 'api/download/file/' + urllib.parse.quote(name)}
+
+    def store(self, name, label, rfile, length):
+        if not self.folder:
+            raise ApiError(404, 'Comptes désactivés : utilisez serve.py --download.')
+        name = safe_filename(name)
+        if length <= 0 or length > MAX_DOWNLOAD:
+            raise ApiError(413, 'Fichier vide ou trop gros (4 Go au plus).')
+        os.makedirs(self.folder, exist_ok=True)
+        with self.lock:
+            tmp = os.path.join(self.folder, 'upload.tmp')
+            left = length
+            with open(tmp, 'wb') as f:
+                while left > 0:
+                    chunk = rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+            if left:
+                os.remove(tmp)
+                raise ApiError(400, 'Envoi interrompu.')
+            old = self._raw()
+            target = 'file-' + secrets.token_hex(4)
+            os.replace(tmp, os.path.join(self.folder, target))
+            if self._uploaded(old):
+                try:
+                    os.remove(os.path.join(self.folder, old['file']))
+                except OSError:
+                    pass
+            self._write(dict(old, file=target, name=name, label=label or '', enabled=True))
+
+    def _write(self, meta):
+        path = os.path.join(self.folder, 'download.json')
+        with open(path + '.tmp', 'w', encoding='utf-8') as f:
+            json.dump(meta, f)
+        os.replace(path + '.tmp', path)
+
+    def update(self, label=None, enabled=None):
+        if not self.folder:
+            raise ApiError(404, 'Comptes désactivés : utilisez serve.py --download.')
+        with self.lock:
+            raw = self._raw()
+            if self._uploaded(raw):
+                if label is not None:
+                    raw['label'] = label
+                if enabled is not None:
+                    raw['enabled'] = bool(enabled)
+            elif self.cli_path:
+                # file given with --download: only show / hide it and change its text
+                if label is not None:
+                    raw['cliLabel'] = label
+                if enabled is not None:
+                    raw['hideCli'] = not enabled
+            else:
+                raise ApiError(404, 'Aucun fichier proposé.')
+            os.makedirs(self.folder, exist_ok=True)
+            self._write(raw)
+
+    def remove(self):
+        """Deletes the file sent from the admin page (a --download file stays: hide it instead)"""
+        with self.lock:
+            raw = self._raw()
+            if self._uploaded(raw):
+                try:
+                    os.remove(os.path.join(self.folder, raw['file']))
+                except OSError:
+                    pass
+            for k in ('file', 'name', 'label', 'enabled'):
+                raw.pop(k, None)
+            if self.folder and os.path.isdir(self.folder):
+                self._write(raw)
+
+
 class Accounts:
     def __init__(self, root, signup=True, quota_mb=200, admins=()):
         self.root = os.path.abspath(root)
         self.signup = signup
         self.quota = quota_mb << 20
-        self.admins = {a.lower() for a in admins}
+        self.cli_admins = {a.lower() for a in admins}  # --admin: always administrators
         self.lock = threading.Lock()
         self.header_cache = {}  # (path, size, mtime) -> header of a saved game or replay
         self.activity_saved = 0
@@ -424,6 +653,9 @@ class Accounts:
         # Per player: last state of the running game sent by the page, and when (kept in memory only)
         self.live_games = {}
         self.history = GameHistory(self.root)
+        self.log = ServerLog(os.path.join(self.root, 'logs'))
+        self.ip_bans = self._load('bans.json')  # address -> {t, until (0: for ever), reason, by}
+        self.sessions_dirty = False
 
     # -- storage ------------------------------------------------------------------------------------------------------
     def _load(self, name):
@@ -442,6 +674,31 @@ class Accounts:
 
     def user_dir(self, key):
         return os.path.join(self.root, 'files', key)
+
+    @property
+    def admins(self):
+        return self.cli_admins | {k for k, u in self.users.items() if u.get('admin')}
+
+    def quota_of(self, key):
+        mb = self.users.get(key, {}).get('quotaMb')
+        return (int(mb) << 20) if mb else self.quota
+
+    def ban_of(self, key):
+        """The ban of a player still running, or None"""
+        b = self.users.get(key, {}).get('banned')
+        if b and (not b.get('until') or b['until'] > time.time()):
+            return b
+        return None
+
+    def ip_banned(self, ip):
+        b = self.ip_bans.get(ip)
+        return bool(b) and (not b.get('until') or b['until'] > time.time())
+
+    @staticmethod
+    def ban_text(b):
+        until = ('jusqu\'au ' + time.strftime('%d/%m/%Y %H:%M', time.localtime(b['until']))) if b.get('until') \
+            else 'définitivement'
+        return 'Compte banni du serveur %s%s.' % (until, (' : ' + b['reason']) if b.get('reason') else '')
 
     # -- users --------------------------------------------------------------------------------------------------------
     def create_user(self, name, password):
@@ -486,6 +743,9 @@ class Accounts:
             with self.lock:
                 self.failures.setdefault(client, []).append(now)
             raise ApiError(401, 'Nom de joueur ou mot de passe incorrect.')
+        ban = self.ban_of(key)
+        if ban:
+            raise ApiError(403, self.ban_text(ban))
         if record.get('iterations') != PBKDF2_ITERATIONS:
             self.set_password(key, password)
         return key
@@ -495,19 +755,70 @@ class Accounts:
     def _token_id(token):
         return hashlib.sha256(token.encode('ascii', 'replace')).hexdigest()
 
-    def open_session(self, key):
+    def open_session(self, key, ip=None, ua=None):
         token = secrets.token_urlsafe(32)
+        now = int(time.time())
         with self.lock:
-            self.sessions[self._token_id(token)] = {'user': key, 'expires': time.time() + SESSION_DAYS * 86400}
+            self.sessions[self._token_id(token)] = {'user': key, 'expires': time.time() + SESSION_DAYS * 86400,
+                                                    'created': now, 'ip': ip, 'ua': (ua or '')[:400],
+                                                    'lastSeen': now, 'onlineSince': now}
             self._save('sessions.json', self.sessions)
         return token
+
+    def seen(self, tid, ip, ua, version=None):
+        """A request of a signed-in page: where from, which browser, which version of the game (kept in memory,
+        written with the activity)"""
+        s = self.sessions.get(tid)
+        if not s:
+            return
+        now = int(time.time())
+        if now - s.get('lastSeen', 0) > ONLINE_TIMEOUT:
+            s['onlineSince'] = now
+        s['lastSeen'] = now
+        s['ip'] = ip
+        if ua:
+            s['ua'] = ua[:400]
+        if version:
+            s['version'] = str(version)[:80]
+            self.users.get(s['user'], {})['lastVersion'] = s['version']
+        u = self.users.get(s['user'])
+        if u is not None:
+            u['lastIp'] = ip
+            if ua:
+                u['lastUa'] = ua[:400]
+        self.sessions_dirty = True
+
+    def online(self):
+        now = time.time()
+        out = []
+        for tid, s in self.sessions.items():
+            if now - s.get('lastSeen', 0) < ONLINE_TIMEOUT and s['user'] in self.users:
+                a = self.activity.get(s['user'], {})
+                playing = bool(a.get('lastPing')) and now - a['lastPing'] < PLAYING_TIMEOUT
+                live = self.live_games.get(s['user'])
+                out.append({'sid': tid[:16], 'user': self.users[s['user']]['name'], 'key': s['user'],
+                            'ip': s.get('ip'), 'ua': s.get('ua'), 'version': s.get('version'),
+                            'login': s.get('created'), 'onlineSince': s.get('onlineSince'),
+                            'lastSeen': s.get('lastSeen'), 'playing': playing,
+                            'map': live['state'].get('map') if live and playing else None,
+                            'admin': s['user'] in self.admins})
+        return sorted(out, key=lambda o: o['onlineSince'] or 0)
+
+    def kick(self, sid=None, key=None):
+        """Closes one session (by the start of its id) or all the sessions of a player; returns how many"""
+        with self.lock:
+            gone = [t for t, s in self.sessions.items() if (sid and t.startswith(sid)) or (key and s['user'] == key)]
+            for t in gone:
+                del self.sessions[t]
+            self._save('sessions.json', self.sessions)
+        return gone
 
     def session_user(self, token):
         if not token:
             return None, None
         tid = self._token_id(token)
         s = self.sessions.get(tid)
-        if not s or s['expires'] < time.time() or s['user'] not in self.users:
+        if not s or s['expires'] < time.time() or s['user'] not in self.users or self.ban_of(s['user']):
             return None, None
         if s['expires'] - time.time() < (SESSION_DAYS - 1) * 86400:  # Slide the expiry, at most once a day
             with self.lock:
@@ -526,6 +837,10 @@ class Accounts:
         if force or time.time() - self.activity_saved > 30:
             with self.lock:
                 self._save('activity.json', self.activity)
+                if self.sessions_dirty:
+                    self._save('sessions.json', self.sessions)
+                    self._save('users.json', self.users)
+                    self.sessions_dirty = False
                 self.activity_saved = time.time()
 
     def touch(self, key, login=False):
@@ -556,6 +871,95 @@ class Accounts:
         a['lastPing'] = int(now) if playing else 0
         self.touch(key)
         self.save_activity(force=not playing)
+
+    # -- management (admin page) --------------------------------------------------------------------------------------
+    def set_user(self, key, admin=None, quota_mb=None):
+        with self.lock:
+            u = self.users[key]
+            if admin is not None:
+                if admin:
+                    u['admin'] = True
+                else:
+                    u.pop('admin', None)
+            if quota_mb is not None:
+                if quota_mb:
+                    u['quotaMb'] = max(1, int(quota_mb))
+                else:
+                    u.pop('quotaMb', None)
+            self._save('users.json', self.users)
+
+    def ban_user(self, key, days, reason, by):
+        until = int(time.time() + days * 86400) if days else 0
+        with self.lock:
+            self.users[key]['banned'] = {'t': int(time.time()), 'until': until, 'reason': reason[:200], 'by': by}
+            self._save('users.json', self.users)
+        self.kick(key=key)
+
+    def unban_user(self, key):
+        with self.lock:
+            self.users[key].pop('banned', None)
+            self._save('users.json', self.users)
+
+    def ban_ip(self, ip, days, reason, by):
+        until = int(time.time() + days * 86400) if days else 0
+        with self.lock:
+            self.ip_bans[ip] = {'t': int(time.time()), 'until': until, 'reason': reason[:200], 'by': by}
+            self._save('bans.json', self.ip_bans)
+        # the sessions opened from there end too
+        with self.lock:
+            self.sessions = {t: s for t, s in self.sessions.items() if s.get('ip') != ip}
+            self._save('sessions.json', self.sessions)
+
+    def unban_ip(self, ip):
+        with self.lock:
+            self.ip_bans.pop(ip, None)
+            self._save('bans.json', self.ip_bans)
+
+    def delete_user(self, key):
+        with self.lock:
+            self.users.pop(key, None)
+            self.activity.pop(key, None)
+            self.sessions = {t: s for t, s in self.sessions.items() if s['user'] != key}
+            self.live_games.pop(key, None)
+            self._save('users.json', self.users)
+            self._save('sessions.json', self.sessions)
+            self._save('activity.json', self.activity)
+        for d in (self.user_dir(key), os.path.join(self.history.root, key)):
+            shutil.rmtree(d, ignore_errors=True)
+
+    def rename_user(self, key, new_name):
+        if not USERNAME_RE.match(new_name or ''):
+            raise ApiError(400, 'Nom de joueur invalide : 3 à 32 caractères parmi lettres, chiffres, « _ », « - » et « . ».')
+        new_key = new_name.lower()
+        with self.lock:
+            if new_key != key and new_key in self.users:
+                raise ApiError(409, 'Ce nom de joueur est déjà pris.')
+            user = self.users.pop(key)
+            user['name'] = new_name
+            self.users[new_key] = user
+            if key in self.activity:
+                self.activity[new_key] = self.activity.pop(key)
+            if key in self.live_games:
+                self.live_games[new_key] = self.live_games.pop(key)
+            for s in self.sessions.values():
+                if s['user'] == key:
+                    s['user'] = new_key
+            if new_key != key:
+                for old, new in ((self.user_dir(key), self.user_dir(new_key)),
+                                 (os.path.join(self.history.root, key), os.path.join(self.history.root, new_key))):
+                    if os.path.isdir(old):
+                        os.replace(old, new)
+            self._save('users.json', self.users)
+            self._save('sessions.json', self.sessions)
+            self._save('activity.json', self.activity)
+        return new_key
+
+    def user_file(self, key, path):
+        parts = safe_relpath(path)
+        target = os.path.join(self.user_dir(key), *parts)
+        if not os.path.isfile(target):
+            raise ApiError(404, 'Fichier introuvable.')
+        return target
 
     def game_header(self, path):
         st = os.stat(path)
@@ -593,7 +997,13 @@ class Accounts:
             saves.sort(key=lambda s: s['savedAt'], reverse=True)
             replays.sort(key=lambda s: s['savedAt'], reverse=True)
             players.append({
-                'name': user['name'], 'admin': key in self.admins, 'created': user.get('created'),
+                'name': user['name'], 'key': key, 'admin': key in self.admins, 'cliAdmin': key in self.cli_admins,
+                'banned': self.ban_of(key), 'quotaMb': user.get('quotaMb'), 'lastIp': user.get('lastIp'),
+                'lastUa': user.get('lastUa'), 'lastVersion': user.get('lastVersion'),
+                'online': any(ss['user'] == key and now - ss.get('lastSeen', 0) < ONLINE_TIMEOUT
+                              for ss in self.sessions.values()),
+                'sessions': sum(1 for ss in self.sessions.values() if ss['user'] == key),
+                'created': user.get('created'),
                 'lastLogin': a.get('lastLogin'), 'lastSeen': a.get('lastSeen'), 'playing': playing,
                 'playingSince': a.get('playingSince') if playing else None,
                 'playSeconds': a.get('playSeconds', 0), 'usage': usage, 'saves': saves, 'replays': replays,
@@ -613,8 +1023,8 @@ class Accounts:
         target = os.path.join(base, *parts)
         with self.lock:
             old = os.path.getsize(target) if os.path.isfile(target) else 0
-            if self.usage(key) - old + len(data) > self.quota:
-                raise ApiError(413, 'Espace de stockage du compte plein (%d Mo).' % (self.quota >> 20))
+            if self.usage(key) - old + len(data) > self.quota_of(key):
+                raise ApiError(413, 'Espace de stockage du compte plein (%d Mo).' % (self.quota_of(key) >> 20))
             if os.path.isdir(target):
                 raise ApiError(409, 'Un dossier porte déjà ce nom.')
             os.makedirs(os.path.dirname(target), exist_ok=True)
@@ -895,6 +1305,25 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if not self.server.quiet:
             super().log_message(fmt, *args)
 
+    def log_request(self, code='-', size='-'):
+        log = getattr(self.server, 'log', None)
+        if log is not None:
+            try:
+                log.request(client_ip(self), self.command or '', self.path or '', int(code) if str(code).isdigit() else 0,
+                            int(size) if str(size).isdigit() else None)
+            except Exception:  # never break a request for its log
+                pass
+        super().log_request(code, size)
+
+    def _refused_ip(self):
+        """Banned address: everything is refused (the pages too)"""
+        accounts = self.server.accounts
+        if accounts is not None and accounts.ip_banned(client_ip(self)):
+            self._send(403, 'Accès refusé par l\'administrateur du serveur.'.encode('utf-8'),
+                       ctype='text/plain; charset=utf-8')
+            return True
+        return False
+
     # -- API ------------------------------------------------------------------------------------------------------------
     def _api_path(self):
         """The path below /api/, or None for a static file. Works when the site is served below a sub-path."""
@@ -903,6 +1332,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return path[i + 5:] if i >= 0 else None
 
     def do_GET(self):
+        if self._refused_ip():
+            return
         if self._mcp_route('GET'):
             return
         if self._api_path() is not None:
@@ -952,6 +1383,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                                                        "script-src 'unsafe-inline'; frame-ancestors 'none'"})
 
     def do_HEAD(self):
+        if self._refused_ip():
+            return
         if self._api_path() is not None:
             return self.send_error(405)
         if self._console_redirect():
@@ -959,14 +1392,20 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_HEAD()
 
     def do_POST(self):
+        if self._refused_ip():
+            return
         if self._mcp_route('POST'):
             return
         self._api('POST')
 
     def do_PUT(self):
+        if self._refused_ip():
+            return
         self._api('PUT')
 
     def do_DELETE(self):
+        if self._refused_ip():
+            return
         if self._mcp_route('DELETE'):
             return
         self._api('DELETE')
@@ -1082,6 +1521,11 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         accounts = self.server.accounts
         route = self._api_path()
         try:
+            # File offered on the home page: for everybody (also without accounts)
+            if route == 'download' and method == 'GET':
+                return self._send(200, {'download': self.server.download.info()})
+            if route.startswith('download/file/') and method in ('GET', 'HEAD'):
+                return self._send_download()
             if accounts is None:
                 raise ApiError(404, 'Comptes désactivés sur ce serveur.')
             # Requests that change something must come from the page itself: a custom header cannot be sent by
@@ -1089,6 +1533,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if method != 'GET' and self.headers.get('X-RTTR') != '1':
                 raise ApiError(403, 'Requête refusée.')
             key, tid = accounts.session_user(self._token())
+            ip, ua = client_ip(self), self.headers.get('User-Agent', '')
+            if key:
+                accounts.seen(tid, ip, ua)
 
             if route == 'status' and method == 'GET':
                 user = accounts.users[key]['name'] if key else None
@@ -1097,34 +1544,54 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if route in ('login', 'register') and method == 'POST':
                 data = self._json()
                 name, password = str(data.get('name', '')).strip(), str(data.get('password', ''))
-                if route == 'register':
-                    if not accounts.signup:
-                        raise ApiError(403, 'La création de comptes est désactivée sur ce serveur.')
-                    new_key = accounts.create_user(name, password)
-                else:
-                    new_key = accounts.verify(name, password, self.client_address[0])
+                try:
+                    if route == 'register':
+                        if not accounts.signup:
+                            raise ApiError(403, 'La création de comptes est désactivée sur ce serveur.')
+                        new_key = accounts.create_user(name, password)
+                    else:
+                        new_key = accounts.verify(name, password, ip)
+                except ApiError as e:
+                    accounts.log.connection('refused', name[:40] or '?', ip, ua, detail=e.message)
+                    raise
                 if tid:
                     accounts.close_session(tid)
-                token = accounts.open_session(new_key)
+                token = accounts.open_session(new_key, ip, ua)
+                accounts.log.connection(route, accounts.users[new_key]['name'], ip, ua)
+                if route == 'register':
+                    accounts.log.event('account', 'Compte créé : %s' % accounts.users[new_key]['name'],
+                                       accounts.users[new_key]['name'], ip)
                 accounts.touch(new_key, login=True)
                 return self._send(200, {'user': accounts.users[new_key]['name'], 'admin': new_key in accounts.admins},
                                   cookie=self._cookie(token, SESSION_DAYS * 86400))
             if route == 'logout' and method == 'POST':
                 if tid:
                     accounts.close_session(tid)
+                    accounts.log.connection('logout', accounts.users[key]['name'], ip, ua)
                 return self._send(200, {'user': None}, cookie=self._cookie('', 0))
 
             if not key:
                 raise ApiError(401, 'Session expirée : reconnectez-vous.')
             accounts.touch(key)
+            if route == 'presence' and method == 'POST':
+                # every 60 s while the page of a signed-in player is open: online, version of the game
+                data = self._json()
+                accounts.seen(tid, ip, ua, data.get('version'))
+                return self._send(200, {'ok': True})
             if route == 'ping' and method == 'POST':
                 data = self._json(512 << 10)  # With the state of the running game
+                if data.get('version'):
+                    accounts.seen(tid, ip, ua, data.get('version'))
                 accounts.ping(key, bool(data.get('playing', True)), data.get('game'))
                 return self._send(200, {'ok': True})
             if route.startswith('admin/') and key not in accounts.admins:
                 raise ApiError(403, 'Réservé aux administrateurs du serveur.')
             if route == 'admin/stats' and method == 'GET':
                 return self._send(200, accounts.stats())
+            if route.startswith('admin/'):
+                answer = self._admin_api(accounts, route[6:], method, key, ip)
+                if answer is not None:
+                    return self._send(200, answer)
             if route == 'admin/history' and method == 'GET':
                 return self._send(200, {'players': [
                     {'key': k, 'name': u['name'], 'playing': time.time() - accounts.live_games.get(k, {}).get('received', 0)
@@ -1146,16 +1613,191 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 return self._send(200, data, ctype='application/gzip', headers={'X-File-Count': str(count)})
             if route.startswith('files/') and method in ('PUT', 'DELETE'):
                 path = urllib.parse.unquote(route[6:], errors='strict')
+                who = accounts.users[key]['name']
                 if method == 'PUT':
-                    accounts.write_file(key, path, self._body(MAX_FILE))
+                    data = self._body(MAX_FILE)
+                    accounts.write_file(key, path, data)
+                    accounts.log.event('upload', 'Fichier envoyé : %s' % path, who, ip, len(data))
                 else:
                     accounts.delete_file(key, path)
+                    accounts.log.event('delete', 'Fichier supprimé : %s' % path, who, ip)
                 return self._send(200, {'ok': True})
             raise ApiError(404, 'Inconnu')
+        except _Sent:
+            pass
         except ApiError as e:
             self._send(e.status, {'error': e.message})
         except UnicodeDecodeError:
             self._send(400, {'error': 'Chemin invalide'})
+
+
+    def _send_download(self):
+        cur = self.server.download.current()
+        if not cur:
+            raise ApiError(404, 'Aucun fichier proposé.')
+        path, name, _, _ = cur
+        size = os.path.getsize(path)
+        self.send_response(200)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Length', str(size))
+        self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" + urllib.parse.quote(name))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        http.server.BaseHTTPRequestHandler.end_headers(self)
+        if self.command == 'HEAD':
+            return
+        accounts = self.server.accounts
+        if accounts is not None:
+            accounts.log.event('download', 'Téléchargement : %s' % name, None, client_ip(self), size)
+        with open(path, 'rb') as f:
+            shutil.copyfileobj(f, self.wfile, 1 << 20)
+
+    def _admin_api(self, accounts, route, method, me, ip):
+        """Routes of the admin page below api/admin/; None when the route is unknown"""
+        log = accounts.log
+        who = accounts.users[me]['name']
+
+        def user_key(name):
+            k = urllib.parse.unquote(str(name or '')).lower()
+            if k not in accounts.users:
+                raise ApiError(404, 'Joueur inconnu.')
+            return k
+
+        if route == 'online' and method == 'GET':
+            return {'now': int(time.time()), 'online': accounts.online(),
+                    'bans': [dict(b, ip=a) for a, b in accounts.ip_bans.items()
+                             if not b.get('until') or b['until'] > time.time()]}
+        if route == 'kick' and method == 'POST':
+            data = self._json()
+            if data.get('sid'):
+                gone = accounts.kick(sid=str(data['sid']))
+                target = data.get('user') or '?'
+            else:
+                k = user_key(data.get('user'))
+                gone = accounts.kick(key=k)
+                target = accounts.users[k]['name']
+            log.connection('kick', target, detail='par ' + who)
+            log.event('admin', '%s déconnecté par %s (%d session(s))' % (target, who, len(gone)), who, ip)
+            return {'ok': True, 'closed': len(gone)}
+        if route == 'ban' and method == 'POST':
+            data = self._json()
+            days = float(data.get('days') or 0)
+            reason = str(data.get('reason') or '')
+            if data.get('ip'):
+                addr = str(data['ip'])[:64]
+                if addr == ip:
+                    raise ApiError(400, 'Vous ne pouvez pas bannir votre propre adresse.')
+                accounts.ban_ip(addr, days, reason, who)
+                log.event('admin', 'Adresse %s bannie par %s%s' % (addr, who, (' : ' + reason) if reason else ''), who, ip)
+            if data.get('user'):
+                k = user_key(data['user'])
+                if k == me:
+                    raise ApiError(400, 'Vous ne pouvez pas vous bannir vous-même.')
+                accounts.ban_user(k, days, reason, who)
+                log.connection('ban', accounts.users[k]['name'], detail=reason or None)
+                log.event('admin', '%s banni par %s%s' % (accounts.users[k]['name'], who, (' : ' + reason) if reason else ''), who, ip)
+            return {'ok': True}
+        if route == 'unban' and method == 'POST':
+            data = self._json()
+            if data.get('ip'):
+                accounts.unban_ip(str(data['ip']))
+                log.event('admin', 'Adresse %s débannie par %s' % (data['ip'], who), who, ip)
+            if data.get('user'):
+                k = user_key(data['user'])
+                accounts.unban_user(k)
+                log.event('admin', '%s débanni par %s' % (accounts.users[k]['name'], who), who, ip)
+            return {'ok': True}
+        if route == 'users' and method == 'POST':
+            data = self._json()
+            k = accounts.create_user(str(data.get('name', '')).strip(), str(data.get('password', '')))
+            if data.get('admin') or data.get('quotaMb'):
+                accounts.set_user(k, admin=bool(data.get('admin')), quota_mb=data.get('quotaMb') or None)
+            log.event('account', 'Compte %s créé par %s' % (accounts.users[k]['name'], who), who, ip)
+            return {'ok': True, 'key': k}
+        if route.startswith('users/'):
+            parts = route[6:].split('/', 2)
+            k = user_key(parts[0])
+            name = accounts.users[k]['name']
+            sub = parts[1] if len(parts) > 1 else ''
+            if sub == '' and method == 'POST':
+                data = self._json()
+                if data.get('password'):
+                    accounts.set_password(k, str(data['password']))
+                    accounts.kick(key=k)
+                    log.event('account', 'Mot de passe de %s changé par %s' % (name, who), who, ip)
+                if 'admin' in data or 'quotaMb' in data:
+                    if k == me and data.get('admin') is False:
+                        raise ApiError(400, 'Vous ne pouvez pas retirer vos propres droits d\'administrateur.')
+                    accounts.set_user(k, admin=data.get('admin'), quota_mb=data.get('quotaMb') if 'quotaMb' in data else None)
+                    log.event('account', 'Compte %s modifié par %s' % (name, who), who, ip)
+                if data.get('rename') and data['rename'] != name:
+                    k = accounts.rename_user(k, str(data['rename']).strip())
+                    log.event('account', '%s renommé en %s par %s' % (name, data['rename'], who), who, ip)
+                return {'ok': True, 'key': k}
+            if sub == '' and method == 'DELETE':
+                if k == me:
+                    raise ApiError(400, 'Vous ne pouvez pas supprimer votre propre compte ici.')
+                accounts.delete_user(k)
+                log.event('account', 'Compte %s supprimé par %s' % (name, who), who, ip)
+                return {'ok': True}
+            if sub == 'logins' and method == 'GET':
+                with log.lock:
+                    items = [c for c in log.connections if (c.get('user') or '').lower() == k]
+                return {'logins': items[-300:][::-1]}
+            if sub == 'files' and len(parts) == 3 and method in ('GET', 'DELETE'):
+                target = accounts.user_file(k, urllib.parse.unquote(parts[2]))
+                if method == 'DELETE':
+                    accounts.delete_file(k, urllib.parse.unquote(parts[2]))
+                    log.event('delete', 'Fichier %s de %s supprimé par %s' % (parts[2], name, who), who, ip)
+                    return {'ok': True}
+                size = os.path.getsize(target)
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/octet-stream')
+                self.send_header('Content-Length', str(size))
+                self.send_header('Content-Disposition', "attachment; filename*=UTF-8''" +
+                                 urllib.parse.quote(os.path.basename(target)))
+                self.send_header('Cache-Control', 'no-store')
+                http.server.BaseHTTPRequestHandler.end_headers(self)
+                with open(target, 'rb') as f:
+                    shutil.copyfileobj(f, self.wfile, 1 << 20)
+                raise _Sent()
+        if route == 'logs' and method == 'GET':
+            q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+            limit = max(10, min(int((q.get('limit') or ['500'])[0]), 5000))
+            with log.lock:
+                return {'now': int(time.time()), 'http': log.http[-limit:][::-1], 'events': log.events[-limit:][::-1],
+                        'connections': log.connections[-limit:][::-1]}
+        if route == 'storage' and method == 'GET':
+            data = accounts.stats()
+            disk = shutil.disk_usage(accounts.root)
+            return {'quota': accounts.quota, 'disk': {'total': disk.total, 'free': disk.free},
+                    'players': [{'name': p['name'], 'usage': p['usage'], 'quotaMb': p['quotaMb'],
+                                 'saves': sum(x['size'] for x in p['saves']), 'nSaves': len(p['saves']),
+                                 'replays': sum(x['size'] for x in p['replays']), 'nReplays': len(p['replays'])}
+                                for p in data['players']]}
+        if route == 'download' and method == 'GET':
+            return self.server.download.admin_info()
+        if route == 'download' and method == 'PUT':
+            name = urllib.parse.unquote(self.headers.get('X-File-Name', ''))
+            label = urllib.parse.unquote(self.headers.get('X-Label', ''))[:300]
+            length = int(self.headers.get('Content-Length') or 0)
+            self.server.download.store(name, label, self.rfile, length)
+            log.event('admin', 'Fichier proposé au téléchargement : %s (par %s)' % (name, who), who, ip, length)
+            return {'ok': True, 'info': self.server.download.admin_info()}
+        if route == 'download' and method == 'POST':
+            data = self._json()
+            self.server.download.update(label=data.get('label') if 'label' in data else None,
+                                        enabled=data.get('enabled') if 'enabled' in data else None)
+            return {'ok': True, 'info': self.server.download.admin_info()}
+        if route == 'download' and method == 'DELETE':
+            self.server.download.remove()
+            log.event('admin', 'Fichier proposé au téléchargement retiré par %s' % who, who, ip)
+            return {'ok': True, 'info': self.server.download.admin_info()}
+        return None
+
+
+class _Sent(Exception):
+    """The answer was already written (a file)"""
 
 
 def local_addresses():
@@ -1183,6 +1825,8 @@ def main():
     ap.add_argument('--repo', default=DEFAULT_REPO, help='GitHub repository publishing the builds')
     ap.add_argument('--s2', metavar='PATH', help='Attach YOUR Settlers II files (folder or .zip) for a private server')
     ap.add_argument('--quiet', action='store_true', help='Do not log every request')
+    ap.add_argument('--download', metavar='FILE', help='File offered for download on the home page')
+    ap.add_argument('--download-label', metavar='TEXT', help='Text shown next to that link')
     ap.add_argument('--mcp', action='store_true',
                     help='MCP server at /mcp: an agent (Claude...) can control the game, once the player allows it '
                          'in /config')
@@ -1252,6 +1896,9 @@ def main():
     server = http.server.ThreadingHTTPServer((args.host, args.port), partial(Handler, directory=site))
     server.quiet = args.quiet
     server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota, args.admin)
+    server.log = server.accounts.log if server.accounts else ServerLog(None)
+    server.download = DownloadOffer(os.path.join(server.accounts.root, 'download') if server.accounts else None,
+                                    args.download, args.download_label)
     server.mcp = AgentBridge(mcp_token(os.path.join(ROOT, 'mcp-token.txt'), args.mcp_token)) if args.mcp else None
     print('\nServing %s' % site)
     if server.accounts:

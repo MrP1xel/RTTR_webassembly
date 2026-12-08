@@ -3,6 +3,20 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — administration complète du serveur
+
+- `/admin`, onglet **En ligne** : les joueurs connectés avec leur adresse IP, leur navigateur, leur version du jeu,
+  la durée et l'heure de leur connexion, leur dernière activité ; boutons pour les **déconnecter** ou les
+  **bannir** (durée, raison, adresse IP). Adresses IP bannies : plus aucun accès au serveur.
+- Onglet **Joueurs** : créer, modifier (nom, mot de passe, administrateur, espace), bannir, supprimer un compte ;
+  historique de ses connexions (IP, navigateur, version), ses parties, ses sauvegardes et replays (téléchargement).
+- Onglet **Journaux** : connexions, fichiers envoyés et leur taille, téléchargements, actions des administrateurs,
+  requêtes HTTP, espace disque par joueur.
+- Onglet **Téléchargement** et option `serve.py --download FICHIER` : un fichier à télécharger proposé sur la page
+  d'accueil du jeu.
+- La page du jeu signale au serveur, toutes les minutes, que le joueur est en ligne et avec quelle version ; elle
+  prévient le joueur s'il a été déconnecté.
+
 ## 8 décembre 2026 — serveur MCP : un agent peut contrôler la partie
 
 - `python3 serve.py --mcp` ouvre un serveur [MCP](https://modelcontextprotocol.io) sur `/mcp` (protégé par un jeton

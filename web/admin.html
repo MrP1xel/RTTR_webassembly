@@ -69,6 +69,33 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
 .cols li{display:flex;justify-content:space-between;gap:12px;padding:2px 0;border-bottom:1px solid #5a4a3233;font-variant-numeric:tabular-nums}
 .cols li span:last-child{white-space:nowrap}
 .cols .site{color:var(--muted)}
+/* Admin tabs: online players, accounts, logs, download offered on the home page */
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 16px}
+.tabs button{appearance:none;font:inherit;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:7px 14px;cursor:pointer}
+.tabs button[aria-selected=true]{border-color:var(--gold);color:var(--gold);font-weight:600}
+.act{display:flex;flex-wrap:wrap;gap:6px}
+.act button,.btn-s{appearance:none;font:inherit;font-size:13px;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:5px;padding:3px 9px;cursor:pointer;white-space:nowrap}
+.act button.bad,.btn-s.bad{border-color:var(--err);color:var(--err)}
+.act button:hover,.btn-s:hover{border-color:var(--gold)}
+.form-row{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;padding:14px}
+.form-row .field{margin:0}
+.form-row input[type=text],.form-row input[type=password],.form-row input[type=number]{min-height:36px;width:auto}
+.form-row label.chk{display:flex;gap:6px;align-items:center;font-size:14px;color:var(--muted)}
+.form-row button.primary{margin:0;min-height:36px;padding:6px 16px}
+.msg{padding:0 14px 12px;min-height:1.4em;font-size:14px}
+.msg.err{color:var(--err)}.msg.ok{color:var(--ok)}
+dialog.adm{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:20px;max-width:440px;width:calc(100% - 32px)}
+dialog.adm::backdrop{background:#000a}
+dialog.adm h2{margin:0 0 10px}
+dialog.adm .field input{min-height:38px}
+dialog.adm .row{display:flex;gap:8px;justify-content:flex-end;margin-top:16px}
+dialog.adm .row button{margin:0}
+.ban-tag{font-size:11px;font-weight:600;border:1px solid var(--err);color:var(--err);border-radius:4px;padding:0 5px;margin-left:6px}
+.sub{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 10px}
+.sub input{width:auto;min-height:34px}
+.code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+td.wrap{white-space:normal;max-width:420px;word-break:break-word}
+.st2{color:var(--ok)}.st4{color:#e8b04a}.st5{color:var(--err)}
 </style>
 <script src="rttr-theme.js"></script>
 </head>
@@ -87,9 +114,17 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
 
   <section id="stats" hidden>
     <header>
-      <h1>Statistiques du serveur</h1>
+      <h1>Administration du serveur</h1>
       <div class="muted small"><span id="updated"></span> · <span id="me"></span> · <a href="graphs">Graphiques des parties</a> · <a href="./">Retour au jeu</a> · <button class="link" id="logout" type="button">Se déconnecter</button></div>
     </header>
+    <nav class="tabs" role="tablist" aria-label="Sections">
+      <button type="button" role="tab" data-tab="overview" aria-selected="true">Vue d'ensemble</button>
+      <button type="button" role="tab" data-tab="online" aria-selected="false">En ligne</button>
+      <button type="button" role="tab" data-tab="users" aria-selected="false">Joueurs</button>
+      <button type="button" role="tab" data-tab="logs" aria-selected="false">Journaux</button>
+      <button type="button" role="tab" data-tab="download" aria-selected="false">Téléchargement</button>
+    </nav>
+    <div id="tab-overview">
     <div class="tiles" id="tiles"></div>
     <div class="card"><div class="scroll"><table>
       <thead><tr>
@@ -99,7 +134,85 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
       <tbody id="rows"></tbody>
     </table></div></div>
     <p class="muted small">Le temps en jeu et la partie en cours (stocks, habitants, bâtiments de chaque joueur et IA) sont envoyés par la page du jeu toutes les 30 s pendant une partie. Les sauvegardes et replays sont lus dans les fichiers enregistrés sur le serveur. Les joueurs sans compte n'apparaissent pas. Actualisation toutes les 30 s.</p>
+    </div>
+
+    <div id="tab-online" hidden>
+      <div class="card game"><h2 style="padding:14px 14px 0">Connectés maintenant <span class="muted" id="onlineCount"></span></h2>
+        <div class="scroll"><table><thead><tr><th>Joueur</th><th>Adresse IP</th><th>Navigateur</th><th>Version du jeu</th>
+          <th>Connecté depuis</th><th>Connexion</th><th>Activité</th><th>Actions</th></tr></thead>
+          <tbody id="onlineRows"></tbody></table></div></div>
+      <div class="card game"><h2 style="padding:14px 14px 0">Adresses IP bannies</h2>
+        <div class="form-row"><div class="field"><label for="banIp">Adresse IP</label><input id="banIp" type="text" placeholder="203.0.113.7"></div>
+          <div class="field"><label for="banIpDays">Jours (0 : définitif)</label><input id="banIpDays" type="number" min="0" value="0" style="width:110px"></div>
+          <div class="field"><label for="banIpReason">Raison</label><input id="banIpReason" type="text"></div>
+          <button class="primary" type="button" id="banIpBtn">Bannir l'adresse</button></div>
+        <div class="msg" id="banIpMsg"></div>
+        <div class="scroll"><table><thead><tr><th>Adresse</th><th>Depuis</th><th>Jusqu'au</th><th>Raison</th><th>Par</th><th></th></tr></thead>
+          <tbody id="banRows"></tbody></table></div></div>
+      <p class="muted small">Un joueur est « connecté » tant que sa page (jeu ou administration) se manifeste au serveur (toutes les 60 s). Déconnecter ferme sa session : il doit se reconnecter. Bannir un compte le déconnecte et refuse ses connexions ; bannir une adresse IP refuse tout accès au serveur depuis cette adresse. Actualisation toutes les 15 s.</p>
+    </div>
+
+    <div id="tab-users" hidden>
+      <div class="card game"><h2 style="padding:14px 14px 0">Créer un compte</h2>
+        <form class="form-row" id="createForm" autocomplete="off">
+          <div class="field"><label for="newName">Nom de joueur</label><input id="newName" type="text" required minlength="3" maxlength="32" autocapitalize="none" spellcheck="false"></div>
+          <div class="field"><label for="newPass">Mot de passe</label><input id="newPass" type="password" required minlength="6" autocomplete="new-password"></div>
+          <div class="field"><label for="newQuota">Espace (Mo, vide : défaut)</label><input id="newQuota" type="number" min="1" style="width:130px"></div>
+          <label class="chk"><input type="checkbox" id="newAdmin" style="min-height:0;width:auto"> Administrateur</label>
+          <button class="primary" type="submit">Créer</button>
+        </form>
+        <div class="msg" id="createMsg"></div></div>
+      <div class="card"><div class="scroll"><table><thead><tr><th>Joueur</th><th>Statut</th><th>Dernière connexion</th><th>Dernière IP</th>
+        <th>Navigateur</th><th>Version</th><th class="num">Parties</th><th class="num">Espace</th><th>Actions</th></tr></thead>
+        <tbody id="userRows"></tbody></table></div></div>
+      <p class="muted small">Cliquez sur un joueur pour voir l'historique de ses connexions (adresse, navigateur, version), ses parties enregistrées et ses fichiers de sauvegarde.</p>
+    </div>
+
+    <div id="tab-logs" hidden>
+      <div class="sub">
+        <button type="button" class="btn-s" data-log="connections" aria-pressed="true">Connexions</button>
+        <button type="button" class="btn-s" data-log="events" aria-pressed="false">Événements et fichiers</button>
+        <button type="button" class="btn-s" data-log="http" aria-pressed="false">Requêtes HTTP</button>
+        <button type="button" class="btn-s" data-log="storage" aria-pressed="false">Espace disque</button>
+        <input type="search" id="logFilter" placeholder="Filtrer (joueur, IP, texte…)" aria-label="Filtrer les journaux">
+        <span class="muted small" id="logInfo"></span>
+      </div>
+      <div class="card"><div class="scroll" id="logBox"></div></div>
+    </div>
+
+    <div id="tab-download" hidden>
+      <div class="card game"><h2 style="padding:14px 14px 0">Fichier proposé sur la page d'accueil</h2>
+        <div class="msg" id="dlCurrent" style="padding-top:8px"></div>
+        <form class="form-row" id="dlForm">
+          <div class="field"><label for="dlFile">Nouveau fichier (4 Go au plus)</label><input id="dlFile" type="file" required style="min-height:36px"></div>
+          <div class="field" style="flex:1;min-width:220px"><label for="dlLabel">Texte du lien</label><input id="dlLabel" type="text" maxlength="300" placeholder="Pack de cartes du serveur"></div>
+          <button class="primary" type="submit">Envoyer</button>
+        </form>
+        <div class="msg" id="dlMsg"></div>
+        <div class="form-row" style="padding-top:0">
+          <button type="button" class="btn-s" id="dlSaveLabel">Enregistrer le texte</button>
+          <button type="button" class="btn-s" id="dlToggle">Masquer</button>
+          <button type="button" class="btn-s bad" id="dlRemove">Retirer le fichier</button>
+        </div></div>
+      <p class="muted small">Le lien apparaît sur la page d'accueil du jeu, pour tous les visiteurs. Un fichier peut aussi être proposé au lancement du serveur : <code>python3 serve.py --download FICHIER --download-label "Texte"</code>. Chaque téléchargement est noté dans les journaux.</p>
+    </div>
   </section>
+  <dialog class="adm" id="banDlg"><form method="dialog" id="banForm">
+    <h2 id="banTitle">Bannir</h2>
+    <div class="field"><label for="banDays">Durée en jours (0 : définitif)</label><input id="banDays" type="number" min="0" step="0.5" value="0"></div>
+    <div class="field"><label for="banReason">Raison (montrée au joueur)</label><input id="banReason" type="text" maxlength="200"></div>
+    <label class="chk" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="banAlsoIp" style="min-height:0;width:auto"> Bannir aussi son adresse IP <span class="code" id="banIpShow"></span></label>
+    <div class="row"><button type="button" class="btn-s" id="banCancel">Annuler</button><button class="primary" type="submit" style="background:var(--err);border-color:var(--err)">Bannir</button></div>
+  </form></dialog>
+  <dialog class="adm" id="editDlg"><form method="dialog" id="editForm">
+    <h2 id="editTitle">Modifier</h2>
+    <div class="field"><label for="editName">Nom de joueur</label><input id="editName" type="text" minlength="3" maxlength="32" autocapitalize="none" spellcheck="false"></div>
+    <div class="field"><label for="editPass">Nouveau mot de passe (vide : inchangé)</label><input id="editPass" type="password" minlength="6" autocomplete="new-password"></div>
+    <div class="field"><label for="editQuota">Espace de stockage en Mo (vide : défaut du serveur)</label><input id="editQuota" type="number" min="1"></div>
+    <label class="chk" style="display:flex;gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="editAdmin" style="min-height:0;width:auto"> Administrateur</label>
+    <div class="msg err" id="editMsg" style="padding:8px 0 0"></div>
+    <div class="row"><button type="button" class="btn-s" id="editCancel">Annuler</button><button class="primary" type="submit">Enregistrer</button></div>
+  </form></dialog>
 </main>
 
 <script>
@@ -278,6 +391,7 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
       lastData = await res.json();
       $('login').hidden = true; $('stats').hidden = false;
       render(lastData);
+      if (typeof renderUsers === 'function' && tab === 'users') renderUsers();
       if (!timer) timer = setInterval(load, 30000);
     } catch (err) {
       $('updated').textContent = 'Serveur injoignable (' + err.message + ')';
@@ -308,7 +422,318 @@ details.eco>summary:focus-visible{outline:2px solid var(--gold);outline-offset:2
     showLogin('Vous êtes déconnecté.');
   });
 
-  load();
+
+  // ==== Administration: online players, accounts, logs, download ====================================================
+  const post = (path, body, method = 'POST') => api(path, {method, headers: {'Content-Type': 'application/json'},
+    body: body === undefined ? undefined : JSON.stringify(body)});
+  const answer = async res => { const d = await res.json().catch(() => ({})); if (!res.ok) throw new Error(d.error || 'Erreur ' + res.status); return d; };
+  // Browser and system from the User-Agent
+  const browser = ua => {
+    if (!ua) return '—';
+    const m = (re) => { const x = re.exec(ua); return x ? x[1] : null; };
+    let b = m(/Edg\/([\d]+)/) ? 'Edge ' + m(/Edg\/([\d]+)/) : m(/OPR\/([\d]+)/) ? 'Opera ' + m(/OPR\/([\d]+)/)
+      : m(/Firefox\/([\d]+)/) ? 'Firefox ' + m(/Firefox\/([\d]+)/) : m(/Chrome\/([\d]+)/) ? 'Chrome ' + m(/Chrome\/([\d]+)/)
+      : m(/Version\/([\d.]+).*Safari/) ? 'Safari ' + m(/Version\/([\d.]+).*Safari/) : ua.split(' ')[0];
+    const os = /Windows/.test(ua) ? 'Windows' : /Android/.test(ua) ? 'Android' : /iPhone|iPad/.test(ua) ? 'iOS'
+      : /Mac OS X/.test(ua) ? 'macOS' : /CrOS/.test(ua) ? 'ChromeOS' : /Linux/.test(ua) ? 'Linux' : '';
+    return b + (os ? ' · ' + os : '');
+  };
+  const ver = v => v ? '<span class="code">' + esc(String(v).replace(/^rttr-/, '')) + '</span>' : '<span class="muted">—</span>';
+
+  // ---- Tabs
+  let tab = 'overview';
+  const tabLoaders = {};
+  function showTab(name) {
+    tab = name;
+    document.querySelectorAll('.tabs button').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === name));
+    for (const t of ['overview', 'online', 'users', 'logs', 'download']) $('tab-' + t).hidden = t !== name;
+    if (tabLoaders[name]) tabLoaders[name]();
+    history.replaceState(null, '', '#' + name);
+  }
+  document.querySelector('.tabs').addEventListener('click', e => { const b = e.target.closest('button[data-tab]'); if (b) showTab(b.dataset.tab); });
+
+  // ---- Ban / edit dialogs
+  let banTarget = null;
+  function openBan(user, ip) {
+    banTarget = {user, ip};
+    $('banTitle').textContent = 'Bannir ' + user;
+    $('banDays').value = 0; $('banReason').value = '';
+    $('banAlsoIp').checked = false; $('banAlsoIp').disabled = !ip;
+    $('banIpShow').textContent = ip || '(inconnue)';
+    $('banDlg').showModal();
+  }
+  $('banCancel').addEventListener('click', () => $('banDlg').close());
+  $('banForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = {user: banTarget.user, days: Number($('banDays').value) || 0, reason: $('banReason').value.trim()};
+    if ($('banAlsoIp').checked && banTarget.ip) body.ip = banTarget.ip;
+    try { await answer(await post('admin/ban', body)); $('banDlg').close(); refreshAdmin(); }
+    catch (err) { alert(err.message); }
+  });
+  let editKey = null;
+  function openEdit(p) {
+    editKey = p.key;
+    $('editTitle').textContent = 'Modifier ' + p.name;
+    $('editName').value = p.name; $('editPass').value = ''; $('editQuota').value = p.quotaMb || '';
+    $('editAdmin').checked = !!p.admin; $('editAdmin').disabled = !!p.cliAdmin;
+    $('editMsg').textContent = p.cliAdmin ? 'Administrateur donné par --admin au lancement du serveur.' : '';
+    $('editDlg').showModal();
+  }
+  $('editCancel').addEventListener('click', () => $('editDlg').close());
+  $('editForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    const body = {admin: $('editAdmin').checked, quotaMb: Number($('editQuota').value) || 0};
+    if ($('editPass').value) body.password = $('editPass').value;
+    if ($('editName').value.trim()) body.rename = $('editName').value.trim();
+    try { await answer(await post('admin/users/' + encodeURIComponent(editKey), body)); $('editDlg').close(); refreshAdmin(); }
+    catch (err) { $('editMsg').textContent = err.message; }
+  });
+  const kick = async (user, sid) => {
+    if (!confirm('Déconnecter ' + user + ' ?')) return;
+    try { await answer(await post('admin/kick', sid ? {sid, user} : {user})); refreshAdmin(); } catch (err) { alert(err.message); }
+  };
+
+  // ---- Online
+  let onlineData = null;
+  async function loadOnline() {
+    try { onlineData = await answer(await api('admin/online')); } catch (err) { return; }
+    serverNow = onlineData.now;
+    const list = onlineData.online;
+    $('onlineCount').textContent = '(' + list.length + ')';
+    $('onlineRows').innerHTML = list.length ? list.map(o => '<tr><td>' + esc(o.user) + (o.admin ? '<span class="badge">admin</span>' : '') +
+      (o.playing ? '<div class="small"><span class="dot on"></span>en jeu' + (o.map ? ' · ' + esc(o.map) : '') + '</div>' : '') + '</td>' +
+      '<td class="code">' + esc(o.ip || '—') + '</td><td class="wrap" title="' + esc(o.ua) + '">' + esc(browser(o.ua)) + '</td>' +
+      '<td>' + ver(o.version) + '</td><td>' + duration(onlineData.now - (o.onlineSince || onlineData.now)) + '</td>' +
+      '<td>' + dateTime(o.login) + '</td><td>' + ago(o.lastSeen) + '</td>' +
+      '<td><div class="act"><button type="button" data-kick="' + esc(o.sid) + '" data-user="' + esc(o.user) + '">Déconnecter</button>' +
+      '<button type="button" class="bad" data-ban="' + esc(o.key) + '" data-ip="' + esc(o.ip || '') + '">Bannir…</button></div></td></tr>').join('')
+      : '<tr><td colspan="8" class="empty">Personne n\'est connecté.</td></tr>';
+    const bans = onlineData.bans;
+    $('banRows').innerHTML = bans.length ? bans.map(b => '<tr><td class="code">' + esc(b.ip) + '</td><td>' + dateTime(b.t) + '</td><td>' +
+      (b.until ? dateTime(b.until) : 'définitif') + '</td><td class="wrap">' + esc(b.reason || '—') + '</td><td>' + esc(b.by || '') +
+      '</td><td><div class="act"><button type="button" data-unban-ip="' + esc(b.ip) + '">Débannir</button></div></td></tr>').join('')
+      : '<tr><td colspan="6" class="empty">Aucune adresse bannie.</td></tr>';
+  }
+  tabLoaders.online = loadOnline;
+  $('tab-online').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.dataset.kick) kick(b.dataset.user, b.dataset.kick);
+    else if (b.dataset.ban) openBan(b.dataset.ban, b.dataset.ip);
+    else if (b.dataset.unbanIp) { try { await answer(await post('admin/unban', {ip: b.dataset.unbanIp})); loadOnline(); } catch (err) { alert(err.message); } }
+  });
+  $('banIpBtn').addEventListener('click', async () => {
+    const ip = $('banIp').value.trim();
+    if (!ip) return;
+    try {
+      await answer(await post('admin/ban', {ip, days: Number($('banIpDays').value) || 0, reason: $('banIpReason').value.trim()}));
+      $('banIpMsg').className = 'msg ok'; $('banIpMsg').textContent = 'Adresse ' + ip + ' bannie.'; $('banIp').value = '';
+      loadOnline();
+    } catch (err) { $('banIpMsg').className = 'msg err'; $('banIpMsg').textContent = err.message; }
+  });
+
+  // ---- Users
+  const openUsers = new Set();
+  const userExtra = {};   // key -> {logins, games} loaded when the row is opened
+  function userDetail(p) {
+    const x = userExtra[p.key];
+    const fileRows = (list, dir) => list.map(f => '<tr><td>' + esc(f.file) + '</td><td>' + esc(f.map || '—') + '</td><td class="num">' + size(f.size) +
+      '</td><td class="num">' + dateTime(f.savedAt) + '</td><td><div class="act"><a class="btn-s" href="api/admin/users/' + encodeURIComponent(p.key) +
+      '/files/' + dir + '/' + encodeURIComponent(f.file) + '" download>Télécharger</a><button type="button" class="bad" data-delfile="' +
+      esc(dir + '/' + f.file) + '" data-key="' + esc(p.key) + '">Supprimer</button></div></td></tr>').join('');
+    let html = '<p class="small muted" style="margin:0 0 12px">Inscrit le ' + date(p.created) + ' · Temps en jeu : ' + duration(p.playSeconds) +
+      ' · Sessions ouvertes : ' + p.sessions + ' · Espace : ' + size(p.usage) + ' / ' + (p.quotaMb ? p.quotaMb + ' Mo' : 'défaut') + '</p>';
+    if (p.banned) html += '<p class="small" style="color:var(--err);margin:0 0 12px">Banni ' + (p.banned.until ? 'jusqu\'au ' + dateTime(p.banned.until) : 'définitivement') +
+      ' par ' + esc(p.banned.by || '?') + (p.banned.reason ? ' : ' + esc(p.banned.reason) : '') + '</p>';
+    html += '<h3 class="small" style="margin:6px 0">Historique des connexions</h3>';
+    if (!x) html += '<p class="muted small">Chargement…</p>';
+    else html += x.logins.length ? '<table><thead><tr><th>Date</th><th>Événement</th><th>Adresse IP</th><th>Navigateur</th><th>Version</th><th>Détail</th></tr></thead><tbody>' +
+      x.logins.slice(0, 60).map(c => '<tr><td>' + dateTime(c.t) + '</td><td>' + esc(EVENT_FR[c.event] || c.event) + '</td><td class="code">' + esc(c.ip || '—') +
+        '</td><td class="wrap" title="' + esc(c.ua || '') + '">' + esc(browser(c.ua)) + '</td><td>' + ver(c.version) + '</td><td class="wrap">' + esc(c.detail || '') + '</td></tr>').join('') +
+      '</tbody></table>' : '<p class="muted small">Aucune connexion enregistrée.</p>';
+    if (x && x.games) html += '<h3 class="small" style="margin:6px 0">Parties enregistrées (' + x.games.length + ')</h3>' + (x.games.length
+      ? '<table><thead><tr><th>Début</th><th>Carte</th><th class="num">Durée de partie</th><th></th></tr></thead><tbody>' + x.games.map(g =>
+        '<tr><td>' + dateTime(g.startedAt) + '</td><td>' + esc(g.map || '—') + '</td><td class="num">' + duration((g.gf || 0) * 0.05) +
+        '</td><td><a href="graphs#compte=' + encodeURIComponent(p.key) + '">Graphiques</a></td></tr>').join('') + '</tbody></table>'
+      : '<p class="muted small">Aucune partie enregistrée.</p>');
+    html += '<h3 class="small" style="margin:6px 0">Fichiers de sauvegarde (' + p.saves.length + ') et replays (' + p.replays.length + ')</h3>';
+    html += (p.saves.length || p.replays.length) ? '<table><thead><tr><th>Fichier</th><th>Carte</th><th class="num">Taille</th><th class="num">Date</th><th></th></tr></thead><tbody>' +
+      fileRows(p.saves, 'SAVE') + fileRows(p.replays, 'REPLAYS') + '</tbody></table>' : '<p class="muted small">Aucun fichier.</p>';
+    return html;
+  }
+  const EVENT_FR = {login: 'connexion', register: 'inscription', logout: 'déconnexion', kick: 'déconnecté par un admin',
+    ban: 'banni', refused: 'connexion refusée'};
+  function renderUsers() {
+    if (!lastData) return;
+    serverNow = lastData.now;
+    const players = lastData.players.slice().sort((a, b) => (b.online - a.online) || ((b.lastSeen || 0) - (a.lastSeen || 0)));
+    $('userRows').innerHTML = players.map(p => {
+      const isOpen = openUsers.has(p.key);
+      const status = p.banned ? '<span class="ban-tag">banni</span>' : p.online ? '<span class="dot on"></span>connecté' : '<span class="dot"></span>vu ' + ago(p.lastSeen);
+      return '<tr class="player' + (isOpen ? ' open' : '') + '" tabindex="0" data-key="' + esc(p.key) + '"><td><span class="chev">›</span> ' + esc(p.name) +
+        (p.admin ? '<span class="badge">admin</span>' : '') + '</td><td>' + status + '</td><td>' + dateTime(p.lastLogin) + '</td><td class="code">' + esc(p.lastIp || '—') +
+        '</td><td class="wrap" title="' + esc(p.lastUa || '') + '">' + esc(browser(p.lastUa)) + '</td><td>' + ver(p.lastVersion) + '</td><td class="num">' +
+        (p.saves.length + p.replays.length) + '</td><td class="num">' + size(p.usage) + '</td><td><div class="act">' +
+        '<button type="button" data-edit="' + esc(p.key) + '">Modifier</button>' +
+        (p.online ? '<button type="button" data-kickuser="' + esc(p.key) + '">Déconnecter</button>' : '') +
+        (p.banned ? '<button type="button" data-unban="' + esc(p.key) + '">Débannir</button>'
+          : '<button type="button" class="bad" data-ban="' + esc(p.key) + '" data-ip="' + esc(p.lastIp || '') + '">Bannir…</button>') +
+        '<button type="button" class="bad" data-del="' + esc(p.key) + '">Supprimer</button></div></td></tr>' +
+        (isOpen ? '<tr class="detail"><td colspan="9"><div class="detail-inner">' + userDetail(p) + '</div></td></tr>' : '');
+    }).join('') || '<tr><td colspan="9" class="empty">Aucun joueur inscrit.</td></tr>';
+  }
+  async function loadUserExtra(key) {
+    try {
+      const [l, h] = await Promise.all([answer(await api('admin/users/' + encodeURIComponent(key) + '/logins')),
+        api('admin/history').then(r => r.ok ? r.json() : null).catch(() => null)]);
+      const hp = h && h.players && h.players.find(p => p.key === key);
+      userExtra[key] = {logins: l.logins, games: hp ? hp.games : null};
+    } catch (err) { userExtra[key] = {logins: [], games: null}; }
+    renderUsers();
+  }
+  tabLoaders.users = () => { renderUsers(); for (const k of openUsers) loadUserExtra(k); };
+  $('userRows').addEventListener('click', async e => {
+    const b = e.target.closest('button');
+    const p = lastData && lastData.players.find(x => b && (x.key === (b.dataset.edit || b.dataset.del || b.dataset.ban || b.dataset.unban || b.dataset.kickuser || b.dataset.key)));
+    if (b) {
+      e.stopPropagation();
+      try {
+        if (b.dataset.edit) openEdit(p);
+        else if (b.dataset.kickuser) kick(p.name);
+        else if (b.dataset.ban) openBan(p.key, b.dataset.ip);
+        else if (b.dataset.unban) { await answer(await post('admin/unban', {user: p.key})); refreshAdmin(); }
+        else if (b.dataset.del) {
+          if (!confirm('Supprimer le compte ' + p.name + ', ses sauvegardes, replays et réglages ? C\'est définitif.')) return;
+          await answer(await post('admin/users/' + encodeURIComponent(p.key), undefined, 'DELETE')); refreshAdmin();
+        } else if (b.dataset.delfile) {
+          if (!confirm('Supprimer ' + b.dataset.delfile + ' ?')) return;
+          await answer(await post('admin/users/' + encodeURIComponent(b.dataset.key) + '/files/' + b.dataset.delfile.split('/').map(encodeURIComponent).join('/'), undefined, 'DELETE'));
+          refreshAdmin();
+        }
+      } catch (err) { alert(err.message); }
+      return;
+    }
+    if (e.target.closest('a')) return;
+    const row = e.target.closest('tr.player');
+    if (!row) return;
+    const k = row.dataset.key;
+    if (openUsers.has(k)) openUsers.delete(k); else { openUsers.add(k); loadUserExtra(k); }
+    renderUsers();
+  });
+  $('createForm').addEventListener('submit', async e => {
+    e.preventDefault();
+    try {
+      await answer(await post('admin/users', {name: $('newName').value.trim(), password: $('newPass').value,
+        admin: $('newAdmin').checked, quotaMb: Number($('newQuota').value) || 0}));
+      $('createMsg').className = 'msg ok'; $('createMsg').textContent = 'Compte ' + $('newName').value.trim() + ' créé.';
+      $('createForm').reset(); refreshAdmin();
+    } catch (err) { $('createMsg').className = 'msg err'; $('createMsg').textContent = err.message; }
+  });
+
+  // ---- Logs
+  let logKind = 'connections', logData = null, storageData = null;
+  const KIND_FR = {upload: 'fichier envoyé', delete: 'fichier supprimé', download: 'téléchargement', admin: 'administration', account: 'compte'};
+  function renderLogs() {
+    const f = $('logFilter').value.trim().toLowerCase();
+    const keep = cells => !f || cells.join(' ').toLowerCase().includes(f);
+    let head, rows;
+    if (logKind === 'storage') {
+      if (!storageData) { $('logBox').innerHTML = '<p class="empty">Chargement…</p>'; return; }
+      const tot = storageData.players.reduce((a, p) => a + p.usage, 0);
+      $('logInfo').textContent = 'Total : ' + size(tot) + ' · disque libre : ' + size(storageData.disk.free) + ' sur ' + size(storageData.disk.total);
+      head = ['Joueur', 'Espace utilisé', 'Quota', 'Sauvegardes', 'Taille des sauvegardes', 'Replays', 'Taille des replays'];
+      rows = storageData.players.slice().sort((a, b) => b.usage - a.usage).filter(p => keep([p.name])).map(p => [esc(p.name), size(p.usage),
+        p.quotaMb ? p.quotaMb + ' Mo' : size(storageData.quota) + ' (défaut)', p.nSaves, size(p.saves), p.nReplays, size(p.replays)]);
+    } else if (!logData) { $('logBox').innerHTML = '<p class="empty">Chargement…</p>'; return; }
+    else if (logKind === 'connections') {
+      head = ['Date', 'Joueur', 'Événement', 'Adresse IP', 'Navigateur', 'Version', 'Détail'];
+      rows = logData.connections.filter(c => keep([c.user, c.event, EVENT_FR[c.event], c.ip, c.ua, c.version, c.detail])).map(c =>
+        [dateTime(c.t), esc(c.user), esc(EVENT_FR[c.event] || c.event), '<span class="code">' + esc(c.ip || '—') + '</span>', esc(browser(c.ua)), ver(c.version), esc(c.detail || '')]);
+    } else if (logKind === 'events') {
+      head = ['Date', 'Type', 'Message', 'Joueur', 'Adresse IP', 'Taille'];
+      rows = logData.events.filter(c => keep([c.kind, KIND_FR[c.kind], c.msg, c.user, c.ip])).map(c =>
+        [dateTime(c.t), esc(KIND_FR[c.kind] || c.kind), esc(c.msg), esc(c.user || ''), '<span class="code">' + esc(c.ip || '') + '</span>', c.size != null ? size(c.size) : '']);
+    } else {
+      head = ['Heure', 'Adresse IP', 'Méthode', 'Chemin', 'Code', 'Taille'];
+      rows = logData.http.filter(r => keep(r.map(String))).map(r =>
+        [new Date(r[0] * 1000).toLocaleTimeString('fr-FR'), '<span class="code">' + esc(r[1]) + '</span>', esc(r[2]), '<span class="code">' + esc(r[3]) + '</span>',
+          '<span class="st' + String(r[4])[0] + '">' + r[4] + '</span>', r[5] != null ? size(r[5]) : '']);
+    }
+    if (logKind !== 'storage') $('logInfo').textContent = rows.length + ' ligne(s)';
+    $('logBox').innerHTML = '<table><thead><tr>' + head.map(h => '<th>' + h + '</th>').join('') + '</tr></thead><tbody>' +
+      (rows.length ? rows.slice(0, 1000).map(r => '<tr>' + r.map(c => '<td class="wrap">' + c + '</td>').join('') + '</tr>').join('')
+        : '<tr><td colspan="' + head.length + '" class="empty">Rien pour l\'instant.</td></tr>') + '</tbody></table>';
+  }
+  async function loadLogs() {
+    try {
+      if (logKind === 'storage') storageData = await answer(await api('admin/storage'));
+      else logData = await answer(await api('admin/logs?limit=3000'));
+    } catch (err) { $('logInfo').textContent = err.message; }
+    renderLogs();
+  }
+  tabLoaders.logs = loadLogs;
+  document.querySelector('#tab-logs .sub').addEventListener('click', e => {
+    const b = e.target.closest('button[data-log]');
+    if (!b) return;
+    logKind = b.dataset.log;
+    document.querySelectorAll('#tab-logs .sub button').forEach(x => x.setAttribute('aria-pressed', x === b));
+    renderLogs(); loadLogs();
+  });
+  $('logFilter').addEventListener('input', renderLogs);
+
+  // ---- Download offered on the home page
+  let dlInfo = null;
+  function renderDownload() {
+    const d = dlInfo;
+    if (!d) return;
+    const cur = d.uploaded || (d.cli ? {name: d.cli, label: d.cliLabel || '', size: null} : null);
+    $('dlCurrent').innerHTML = !cur ? 'Aucun fichier proposé.' :
+      'Fichier : <b>' + esc(cur.name) + '</b>' + (cur.size != null ? ' (' + size(cur.size) + ')' : '') +
+      (d.uploaded ? '' : ' <span class="muted">— donné par --download au lancement du serveur</span>') +
+      (d.hidden ? ' · <span style="color:var(--err)">masqué</span>' : ' · <span style="color:var(--ok)">visible sur la page d\'accueil</span>') +
+      (d.offered ? ' · <a href="' + esc(d.offered.url) + '">télécharger</a>' : '');
+    if (document.activeElement !== $('dlLabel')) $('dlLabel').value = cur ? cur.label || '' : '';
+    $('dlToggle').textContent = d.hidden ? 'Afficher' : 'Masquer';
+    $('dlToggle').disabled = !cur; $('dlSaveLabel').disabled = !cur; $('dlRemove').disabled = !d.uploaded;
+  }
+  async function loadDownload() {
+    try { dlInfo = await answer(await api('admin/download')); renderDownload(); } catch (err) { $('dlCurrent').textContent = err.message; }
+  }
+  tabLoaders.download = loadDownload;
+  $('dlForm').addEventListener('submit', e => {
+    e.preventDefault();
+    const file = $('dlFile').files[0];
+    if (!file) return;
+    const xhr = new XMLHttpRequest();
+    xhr.open('PUT', 'api/admin/download');
+    xhr.setRequestHeader('X-RTTR', '1');
+    xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+    xhr.setRequestHeader('X-Label', encodeURIComponent($('dlLabel').value.trim()));
+    xhr.upload.onprogress = ev => { if (ev.lengthComputable) $('dlMsg').textContent = 'Envoi… ' + Math.round(ev.loaded * 100 / ev.total) + ' %'; };
+    xhr.onload = () => {
+      let d = {}; try { d = JSON.parse(xhr.responseText); } catch (err) { /* ignore */ }
+      if (xhr.status === 200) { $('dlMsg').className = 'msg ok'; $('dlMsg').textContent = 'Fichier envoyé et proposé.'; dlInfo = d.info; renderDownload(); $('dlFile').value = ''; }
+      else { $('dlMsg').className = 'msg err'; $('dlMsg').textContent = d.error || 'Erreur ' + xhr.status; }
+    };
+    xhr.onerror = () => { $('dlMsg').className = 'msg err'; $('dlMsg').textContent = 'Envoi impossible.'; };
+    $('dlMsg').className = 'msg'; $('dlMsg').textContent = 'Envoi…';
+    xhr.send(file);
+  });
+  const dlUpdate = async body => { try { dlInfo = (await answer(await post('admin/download', body))).info; renderDownload(); } catch (err) { alert(err.message); } };
+  $('dlSaveLabel').addEventListener('click', () => dlUpdate({label: $('dlLabel').value.trim()}));
+  $('dlToggle').addEventListener('click', () => dlUpdate({enabled: !!(dlInfo && dlInfo.hidden)}));
+  $('dlRemove').addEventListener('click', async () => {
+    if (!confirm('Retirer le fichier proposé ?')) return;
+    try { dlInfo = (await answer(await post('admin/download', undefined, 'DELETE'))).info; renderDownload(); } catch (err) { alert(err.message); }
+  });
+
+  async function refreshAdmin() {
+    await load();
+    if (tabLoaders[tab] && tab !== 'overview') tabLoaders[tab]();
+  }
+  setInterval(() => { if (!$('stats').hidden && (tab === 'online' || (tab === 'logs' && logKind !== 'storage'))) tabLoaders[tab](); }, 15000);
+  const startTab = location.hash.slice(1);
+  load().then(() => { if (['online', 'users', 'logs', 'download'].includes(startTab)) showTab(startTab); });
 }
 </script>
 </body>

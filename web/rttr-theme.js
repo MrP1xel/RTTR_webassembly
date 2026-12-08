@@ -148,7 +148,7 @@
     const img = (t && t.img) || {};
     const f = t && t.frame;
     const u = k => img[k] ? 'url(' + img[k] + ')' : 'none';
-    const box = 'html.rt section,html.rt .card,html.rt .panel,html.rt details.eco,html.rt .preview,html.rt .waiting';
+    const box = 'html.rt section:not(#stats),html.rt .card,html.rt .panel,html.rt details.eco,html.rt .preview,html.rt .waiting';
     let s = ''
       + 'html.rt{color-scheme:dark;--ink:#f8f0a8;--muted:#d8c48a;--gold:#ffff00;--line:#000;--bg:#2b1b0c;--panel:#5a3c1c;--panel2:#4a2f14;'
       + '--rt-text:#f8f0a8}'
