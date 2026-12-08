@@ -173,6 +173,10 @@ Côté joueur :
   jeu la reprend.
 - **Mines épuisées** : quand une de vos mines n'a plus de minerai, elle est **détruite automatiquement** (le
   mineur et sa nourriture servent ailleurs). C'est une commande normale du joueur : les replays restent justes.
+- **Cycle jour/nuit** : option de partie à activer avant de lancer la partie (fenêtre des addons,
+  *Day/night cycle*). La carte s'assombrit la nuit, avec les couleurs du coucher et du lever du soleil.
+  Durée d'une journée : 10 min, 20 min, 40 min ou 1 h de jeu (à vitesse normale). La partie commence le matin.
+  L'option ne change que l'affichage : la production et les ouvriers ne sont pas ralentis la nuit.
 - **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre
   réduite) ; elle n'est simplement plus dessinée.
 - **Tableau de bord (2ᵉ écran)** : le bouton **📊** (en haut à droite pendant la partie), ou le lien « Tableau de
@@ -694,6 +698,13 @@ Les modifications sont faites pour que la compilation native de RTTR reste incha
   raccordement au drapeau relié le plus proche, démolition, production, géologue, éclaireur, attaque, et
   déplacement de la vue. Rien pendant un replay. La page du jeu relaie les commandes de la console par le
   `BroadcastChannel` `rttr-console` ; le langage (`web/rttr-script.js`) est interprété dans la console.
+- **Cycle jour/nuit** (patch 0013) : nouvel addon `AddonDayNightCycle` (`AddonId::DAY_NIGHT_CYCLE = 0x7F000000`,
+  un numéro loin de ceux de RTTR pour ne jamais entrer en collision avec un futur addon officiel). L'heure vient du
+  numéro de game frame : toutes les machines et les replays voient la même heure, et la journée s'arrête pendant
+  les pauses. `GameWorldView::drawDayNightLight()` multiplie la carte déjà dessinée (terrain, objets, personnages)
+  par la couleur de l'heure (`glBlendFunc(GL_DST_COLOR, GL_ZERO)`), avant les noms, la productivité, le curseur et
+  les fenêtres, qui restent lisibles. La courbe de couleurs (`dayNightCycle::getLight`) est testée dans
+  `tests/s25Main/simple/testDayNightCycle.cpp`. En Lua : `rttr:SetAddon(ADDON_DAY_NIGHT_CYCLE, 2)`.
 - **Couper le son** : Maj+M en partie. `AudioDriverWrapper` garde les volumes réglés et applique 0 pendant la
   coupure.
 

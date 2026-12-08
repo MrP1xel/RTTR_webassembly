@@ -3,6 +3,12 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — cycle jour/nuit
+
+- Nouvelle option de partie **Day/night cycle** (fenêtre des addons, avant la partie) : la carte
+  s'assombrit la nuit, avec un coucher et un lever de soleil orangés. Journée de 10 min, 20 min, 40 min ou 1 h de
+  jeu ; la partie commence le matin. Seul l'affichage change : rien n'est ralenti la nuit. Désactivée par défaut.
+
 ## 8 décembre 2026 — message d'accueil et port du serveur
 
 - `/admin`, nouvel onglet **Serveur** :

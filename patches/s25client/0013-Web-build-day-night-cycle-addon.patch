@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 16:13:10 +0000
+Subject: [PATCH] Web build: day/night cycle addon
+
+New addon "Day/night cycle" (off, or a day of 10, 20, 40 or 60 minutes of game time at normal speed). The map
+(terrain, objects, figures) is multiplied with the light of the time of day: daylight, orange sunset, bluish
+night, sunrise. Names, productivity, the cursor and windows are drawn after it and stay readable.
+The time comes from the game frame number, so every client and replay shows the same time and the day stops
+during pauses. Only the display changes: the simulation is the same with or without the addon.
+The addon uses a number far from those of RTTR (0x7F000000) so it never collides with a future official addon.
+---
+ libs/s25main/GlobalGameSettings.cpp        |  3 +-
+ libs/s25main/addons/AddonDayNightCycle.cpp | 57 ++++++++++++++++++
+ libs/s25main/addons/AddonDayNightCycle.h   | 46 +++++++++++++++
+ libs/s25main/addons/Addons.h               |  1 +
+ libs/s25main/addons/const_addons.h         |  5 +-
+ libs/s25main/world/GameWorldView.cpp       | 33 +++++++++++
+ libs/s25main/world/GameWorldView.h         |  2 +
+ tests/s25Main/simple/testDayNightCycle.cpp | 67 ++++++++++++++++++++++
+ 8 files changed, 212 insertions(+), 2 deletions(-)
+ create mode 100644 libs/s25main/addons/AddonDayNightCycle.cpp
+ create mode 100644 libs/s25main/addons/AddonDayNightCycle.h
+ create mode 100644 tests/s25Main/simple/testDayNightCycle.cpp
+
+diff --git a/libs/s25main/GlobalGameSettings.cpp b/libs/s25main/GlobalGameSettings.cpp
+index ce8ca1d3b..d73952366 100644
+--- a/libs/s25main/GlobalGameSettings.cpp
++++ b/libs/s25main/GlobalGameSettings.cpp
+@@ -123,7 +123,8 @@ void GlobalGameSettings::registerAllAddons()
+         AddonWoodcutterReachRadius,
+         AddonStonemasonReachRadius,
+         AddonBuildingRadius,
+-        AddonForesterHarborAvoidance
++        AddonForesterHarborAvoidance,
++        AddonDayNightCycle
+     >;
+     // clang-format on
+     using namespace boost::mp11;
+diff --git a/libs/s25main/addons/AddonDayNightCycle.cpp b/libs/s25main/addons/AddonDayNightCycle.cpp
+new file mode 100644
+index 000000000..11e630b6b
+--- /dev/null
++++ b/libs/s25main/addons/AddonDayNightCycle.cpp
+@@ -0,0 +1,57 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "addons/AddonDayNightCycle.h"
++#include <cmath>
++
++namespace dayNightCycle {
++
++namespace {
++    struct KeyFrame
++    {
++        float time; // Fraction of the day, 0 to 1
++        float r, g, b;
++    };
++
++    constexpr float nightR = 120.f, nightG = 130.f, nightB = 185.f;
++
++    // Day, sunset, night, sunrise. The first and last frames are equal so the day loops without a jump.
++    constexpr std::array<KeyFrame, 7> keyFrames = {{
++      {0.00f, 255.f, 255.f, 255.f}, // Morning
++      {0.45f, 255.f, 255.f, 255.f}, // Late afternoon
++      {0.52f, 255.f, 180.f, 130.f}, // Sunset
++      {0.60f, nightR, nightG, nightB},
++      {0.85f, nightR, nightG, nightB},
++      {0.92f, 255.f, 190.f, 160.f}, // Sunrise
++      {1.00f, 255.f, 255.f, 255.f},
++    }};
++
++    unsigned char toByte(float value)
++    {
++        return static_cast<unsigned char>(std::lround(value));
++    }
++} // namespace
++
++Light getLight(unsigned gf, unsigned selection)
++{
++    if(selection == 0 || selection >= cycleLengths.size())
++        return {255, 255, 255};
++
++    const unsigned length = cycleLengths[selection];
++    const float time = static_cast<float>(gf % length) / static_cast<float>(length);
++
++    for(unsigned i = 1; i < keyFrames.size(); ++i)
++    {
++        const KeyFrame& next = keyFrames[i];
++        if(time > next.time)
++            continue;
++        const KeyFrame& prev = keyFrames[i - 1];
++        const float t = (time - prev.time) / (next.time - prev.time);
++        return {toByte(prev.r + (next.r - prev.r) * t), toByte(prev.g + (next.g - prev.g) * t),
++                toByte(prev.b + (next.b - prev.b) * t)};
++    }
++    return {255, 255, 255};
++}
++
++} // namespace dayNightCycle
+diff --git a/libs/s25main/addons/AddonDayNightCycle.h b/libs/s25main/addons/AddonDayNightCycle.h
+new file mode 100644
+index 000000000..a6c9a4a39
+--- /dev/null
++++ b/libs/s25main/addons/AddonDayNightCycle.h
+@@ -0,0 +1,46 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#pragma once
++
++#include "AddonList.h"
++#include "mygettext/mygettext.h"
++#include <array>
++
++/**
++ *  Addon for a day/night cycle: the map is tinted with the light of the time of day.
++ *  Purely visual: it does not change the simulation.
++ */
++class AddonDayNightCycle : public AddonList
++{
++public:
++    AddonDayNightCycle()
++        : AddonList(AddonId::DAY_NIGHT_CYCLE, AddonGroup::Other, _("Day/night cycle"),
++                    _("The map gets darker at night, with sunrise and sunset colors. Only changes the display."),
++                    {
++                      _("Off"),
++                      _("Short (10 minutes)"),
++                      _("Normal (20 minutes)"),
++                      _("Long (40 minutes)"),
++                      _("Very long (1 hour)"),
++                    })
++    {}
++};
++
++namespace dayNightCycle {
++
++/// Length of a full day in game frames for each option (durations at normal speed: 50 ms per game frame)
++constexpr std::array<unsigned, 5> cycleLengths = {0, 10 * 60 * 20, 20 * 60 * 20, 40 * 60 * 20, 60 * 60 * 20};
++
++/// Light color (multiplied with the map) of a time of day
++struct Light
++{
++    unsigned char r, g, b;
++};
++
++/// Light at the given game frame for the given addon selection. White (255, 255, 255) means unchanged.
++/// A day starts in the morning, so a game begins in daylight.
++Light getLight(unsigned gf, unsigned selection);
++
++} // namespace dayNightCycle
+diff --git a/libs/s25main/addons/Addons.h b/libs/s25main/addons/Addons.h
+index 36109d6cb..4524d6e8d 100644
+--- a/libs/s25main/addons/Addons.h
++++ b/libs/s25main/addons/Addons.h
+@@ -77,3 +77,4 @@
+ #include "addons/AddonBuildingRadius.h"
+ 
+ #include "addons/AddonForesterHarborAvoidance.h"
++#include "addons/AddonDayNightCycle.h"
+diff --git a/libs/s25main/addons/const_addons.h b/libs/s25main/addons/const_addons.h
+index 8a7d3be54..3a0c21f68 100644
+--- a/libs/s25main/addons/const_addons.h
++++ b/libs/s25main/addons/const_addons.h
+@@ -93,7 +93,10 @@ ENUM_WITH_STRING(AddonId, LIMIT_CATAPULTS = 0x00000000, INEXHAUSTIBLE_MINES = 0x
+ 
+                  BUILDING_RADIUS = 0x01300000,
+ 
+-                 FORESTER_HARBOR_AVOIDANCE = 0x1400001)
++                 FORESTER_HARBOR_AVOIDANCE = 0x1400001,
++
++                 // Addons of the WebAssembly build, far from the numbers used by RTTR
++                 DAY_NIGHT_CYCLE = 0x7F000000)
+ //-V:AddonId:801
+ 
+ enum class AddonGroup : unsigned
+diff --git a/libs/s25main/world/GameWorldView.cpp b/libs/s25main/world/GameWorldView.cpp
+index d6f1fb610..c4b68d4c2 100644
+--- a/libs/s25main/world/GameWorldView.cpp
++++ b/libs/s25main/world/GameWorldView.cpp
+@@ -5,6 +5,7 @@
+ #include "world/GameWorldView.h"
+ #include "CatapultStone.h"
+ #include "Cheats.h"
++#include "EventManager.h"
+ #include "FOWObjects.h"
+ #include "GameInterface.h"
+ #include "GamePlayer.h"
+@@ -15,6 +16,7 @@
+ #include "Settings.h"
+ #include "Window.h"
+ #include "WindowManager.h"
++#include "addons/AddonDayNightCycle.h"
+ #include "addons/AddonMaxWaterwayLength.h"
+ #include "buildings/noBuildingSite.h"
+ #include "buildings/nobMilitary.h"
+@@ -224,6 +226,8 @@ void GameWorldView::draw(const RoadBuildState& rb, const MapPoint selected, bool
+             betweenLine.obj.draw(betweenLine.pos);
+     }
+ 
++    drawDayNightLight();
++
+     if(show_names || show_productivity)
+         drawNameProductivityOverlay(terrainRenderer);
+ 
+@@ -373,6 +377,35 @@ void GameWorldView::drawGUI(const RoadBuildState& rb, const TerrainRenderer& ter
+     }
+ }
+ 
++void GameWorldView::drawDayNightLight()
++{
++    const auto& world = getWorld();
++    const dayNightCycle::Light light =
++      dayNightCycle::getLight(world.getEvMgr().getCurrentGF(), world.getGGS().getSelection(AddonId::DAY_NIGHT_CYCLE));
++    if(light.r == 255 && light.g == 255 && light.b == 255)
++        return;
++
++    // Visible part of the view in the current coordinates (see the zoom transformation in draw())
++    const PointF viewSize = PointF(size_) / effectiveZoomFactor_;
++    const PointF topLeft = (PointF(size_) - viewSize) / 2.f;
++    const Position pt1 = Position(topLeft) - Position(1, 1);
++    const Position pt2 = Position(topLeft + viewSize) + Position(1, 1);
++
++    // Multiply the colors already drawn with the light
++    glBlendFunc(GL_DST_COLOR, GL_ZERO);
++    glDisable(GL_TEXTURE_2D);
++    glColor4ub(light.r, light.g, light.b, 255);
++    glBegin(GL_QUADS);
++    glVertex2i(pt1.x, pt1.y);
++    glVertex2i(pt1.x, pt2.y);
++    glVertex2i(pt2.x, pt2.y);
++    glVertex2i(pt2.x, pt1.y);
++    glEnd();
++    glEnable(GL_TEXTURE_2D);
++    glColor4ub(255, 255, 255, 255);
++    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
++}
++
+ void GameWorldView::drawNameProductivityOverlay(const TerrainRenderer& terrainRenderer)
+ {
+     const bool showEnemyProductivity =
+diff --git a/libs/s25main/world/GameWorldView.h b/libs/s25main/world/GameWorldView.h
+index a6bde2c51..d393b00b3 100644
+--- a/libs/s25main/world/GameWorldView.h
++++ b/libs/s25main/world/GameWorldView.h
+@@ -179,6 +179,8 @@ private:
+                                     std::vector<ObjectBetweenLines>& objsBetweenRows);
+ 
+     void drawNameProductivityOverlay(const TerrainRenderer& terrainRenderer);
++    /// Tint the map with the light of the time of day (day/night cycle addon)
++    void drawDayNightLight();
+     void drawProductivity(const noBaseBuilding& no, const DrawPoint& curPos);
+     void drawGUI(const RoadBuildState& rb, const TerrainRenderer& terrainRenderer, const MapPoint& selectedPt,
+                  bool drawMouse);
+diff --git a/tests/s25Main/simple/testDayNightCycle.cpp b/tests/s25Main/simple/testDayNightCycle.cpp
+new file mode 100644
+index 000000000..461f5f519
+--- /dev/null
++++ b/tests/s25Main/simple/testDayNightCycle.cpp
+@@ -0,0 +1,67 @@
++// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
++//
++// SPDX-License-Identifier: GPL-2.0-or-later
++
++#include "GlobalGameSettings.h"
++#include "addons/AddonDayNightCycle.h"
++#include <boost/test/unit_test.hpp>
++
++using dayNightCycle::cycleLengths;
++using dayNightCycle::getLight;
++
++namespace {
++bool isWhite(const dayNightCycle::Light& light)
++{
++    return light.r == 255 && light.g == 255 && light.b == 255;
++}
++unsigned brightness(const dayNightCycle::Light& light)
++{
++    return light.r + light.g + light.b;
++}
++} // namespace
++
++BOOST_AUTO_TEST_SUITE(DayNightCycle)
++
++BOOST_AUTO_TEST_CASE(OffKeepsTheMapUnchanged)
++{
++    for(unsigned gf : {0u, 1000u, 12345u, 100000u})
++        BOOST_TEST(isWhite(getLight(gf, 0)));
++}
++
++BOOST_AUTO_TEST_CASE(GameStartsInDaylightAndNightIsDarker)
++{
++    for(unsigned selection = 1; selection < cycleLengths.size(); ++selection)
++    {
++        const unsigned length = cycleLengths[selection];
++        BOOST_TEST(isWhite(getLight(0, selection)));
++        BOOST_TEST(isWhite(getLight(length / 4, selection)));
++        const auto night = getLight(length * 7 / 10, selection);
++        BOOST_TEST(brightness(night) < brightness(getLight(0, selection)));
++        BOOST_TEST(night.b > night.r); // Bluish night
++        // Loops: a new day starts in daylight
++        BOOST_TEST(isWhite(getLight(length, selection)));
++    }
++}
++
++BOOST_AUTO_TEST_CASE(LightChangesSmoothly)
++{
++    const unsigned selection = 1;
++    for(unsigned gf = 1; gf < cycleLengths[selection] * 2; ++gf)
++    {
++        const auto prev = getLight(gf - 1, selection);
++        const auto cur = getLight(gf, selection);
++        BOOST_TEST_REQUIRE(std::abs(int(cur.r) - int(prev.r)) <= 1);
++        BOOST_TEST_REQUIRE(std::abs(int(cur.g) - int(prev.g)) <= 1);
++        BOOST_TEST_REQUIRE(std::abs(int(cur.b) - int(prev.b)) <= 1);
++    }
++}
++
++BOOST_AUTO_TEST_CASE(AddonIsRegisteredAndOffByDefault)
++{
++    GlobalGameSettings ggs;
++    BOOST_TEST(ggs.getSelection(AddonId::DAY_NIGHT_CYCLE) == 0u);
++    ggs.setSelection(AddonId::DAY_NIGHT_CYCLE, 2);
++    BOOST_TEST(ggs.getSelection(AddonId::DAY_NIGHT_CYCLE) == 2u);
++}
++
++BOOST_AUTO_TEST_SUITE_END()
