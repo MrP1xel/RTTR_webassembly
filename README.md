@@ -367,6 +367,32 @@ la partie ni le programme de la console :
 
 Les réglages sont gardés dans le navigateur (même navigateur que le jeu et la console).
 
+### Contrôle par un agent (MCP)
+
+Un agent IA (Claude Code, Claude Desktop ou tout client [MCP](https://modelcontextprotocol.io)) peut jouer une
+partie : regarder la carte, les stocks et l'armée, construire, tracer des routes, envoyer des géologues, attaquer…
+avec les commandes de la console de programmation.
+
+1. Lancez le serveur avec `--mcp` :
+   ```bash
+   python3 serve.py --mcp
+   ```
+   Il affiche l'adresse `http://localhost:8080/mcp` et un **jeton secret** (gardé dans `mcp-token.txt`, ou choisi
+   avec `--mcp-token`).
+2. Donnez l'adresse et le jeton à l'agent, par exemple pour Claude Code :
+   ```bash
+   claude mcp add --transport http rttr http://localhost:8080/mcp --header "Authorization: Bearer JETON"
+   ```
+3. Lancez une partie, puis sur `/config`, section « Contrôle par un agent (MCP) », activez **Autoriser un agent à
+   contrôler la partie**. Les dernières commandes de l'agent s'affichent en dessous.
+
+Outils proposés à l'agent : `rttr_status`, `rttr_help` (liste des commandes), `rttr_command` (n'importe quelle
+commande, par ex. `find farm 20 30`, `build 22 31 farm`, `attack 40 12 5`), `rttr_build` (bâtiment + route),
+`rttr_find_places`, `rttr_overview` (bâtiments, stocks, soldats, cibles). Les actions sont des commandes normales du
+joueur : la partie reste synchronisée (multijoueur, replays). Sans le jeton, `/mcp` refuse tout ; sans
+l'interrupteur de `/config`, l'onglet du jeu n'exécute rien. Sur un serveur partagé, chaque joueur qui active
+l'interrupteur reçoit les commandes de l'agent : réservez `--mcp` à votre serveur personnel.
+
 ### Pack d'images personnalisé
 
 Les images du jeu (personnages, bâtiments, décors, interface…) peuvent être retouchées avec l'**Atelier d'assets**

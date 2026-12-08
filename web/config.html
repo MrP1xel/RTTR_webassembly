@@ -108,6 +108,17 @@ p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
       <input type="range" id="plCount" min="1" max="3" step="1"><output id="plCountOut"></output></div>
   </section>
 
+  <section class="wide" aria-labelledby="ag-title">
+    <h2 id="ag-title">Contrôle par un agent (MCP)</h2>
+    <p class="note">Un agent (Claude ou un autre client MCP) peut jouer à votre place, avec les mêmes commandes que la
+      console : regarder la carte et les stocks, construire, faire des routes, attaquer… Le serveur doit être lancé
+      avec <code>python3 serve.py --mcp</code> : il affiche l'adresse <code>/mcp</code> et le jeton secret à donner à
+      l'agent (par exemple <code>claude mcp add --transport http rttr http://localhost:8080/mcp --header
+      "Authorization: Bearer JETON"</code>). Rien ne se passe tant que cet interrupteur est coupé.</p>
+    <div id="agentSwitch"></div>
+    <div class="status" id="agentStatus"></div>
+  </section>
+
   <section aria-labelledby="mil-title">
     <h2 id="mil-title">Armée (réglages du jeu)</h2>
     <p class="note">Les réglages de la fenêtre militaire du jeu, changés tout de suite.
@@ -405,6 +416,41 @@ p.note{margin:0 0 8px;color:var(--muted);font-size:13px}
   setInterval(refreshPreview, 3000);
   setInterval(refreshMilitary, 3000);
   setTimeout(() => { refreshPreview(); refreshMilitary(); }, 600);
+
+  // ---- Agent control (MCP): the game tab runs the agent's commands only while this is on
+  (function agent() {
+    const box = $('agentSwitch');
+    const agentOn = () => !!(cfg().agent || {}).on;
+    box.append(switchEl('a-on', 'Autoriser un agent à contrôler la partie',
+      'L\'onglet du jeu exécute les commandes que l\'agent envoie au serveur (serve.py --mcp).', agentOn(), on => {
+        const c = cfg();
+        c.agent = Object.assign({}, c.agent || {}, {on});
+        H.writeConfig(c);
+        showAgent();
+      }));
+    function showAgent() {
+      const st = $('agentStatus');
+      let a = null;
+      try { a = JSON.parse(localStorage.getItem('rttr-agent')); } catch (e) { a = null; }
+      const fresh = a && Date.now() - a.t < 45000;
+      const lines = [];
+      if (!agentOn()) lines.push('<span class="muted">Coupé.</span>');
+      else if (a && a.state === 'no_server' && fresh) lines.push('<span class="warn">Le serveur n\'a pas le MCP activé : relancez-le avec <code>--mcp</code>.</span>');
+      else if (fresh && a.state === 'ready') lines.push('<span style="color:var(--ok)">Prêt : l\'onglet du jeu attend les commandes de l\'agent.</span>');
+      else lines.push('<span class="muted">En attente de l\'onglet du jeu (lancez une partie).</span>');
+      if (a && a.log && a.log.length) {
+        lines.push('<div class="line">Dernières commandes de l\'agent :</div>');
+        for (const l of a.log.slice(-8).reverse())
+          lines.push('<div class="items"><span>' + new Date(l.t).toLocaleTimeString() + '</span><code>' +
+            l.cmd.replace(/[&<>]/g, ch => ({'&': '&amp;', '<': '&lt;', '>': '&gt;'}[ch])) + '</code> ' +
+            (l.ok ? '✔' : '<span class="warn">✖ ' + String(l.error || '').replace(/[&<>]/g, '') + '</span>') + '</div>');
+      }
+      st.innerHTML = lines.join('');
+    }
+    showAgent();
+    setInterval(showAgent, 3000);
+    window.addEventListener('storage', e => { if (e.key === 'rttr-agent' || e.key === 'rttr-config') showAgent(); });
+  })();
 }
 </script>
 </body>

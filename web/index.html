@@ -1031,6 +1031,36 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     runConsoleCommand('autodemolish ' + (opts.demolir_zero === false ? 'off' : 'on'));
   }
   setInterval(syncHoverPopup, 2500);
+  // Agent control (MCP, serve.py --mcp): while allowed in /config, the commands of the agent are fetched from the
+  // server, run like those of the programming console, and answered. Activity shown on /config (localStorage).
+  const agentLog = [];
+  const agentPublish = state => {
+    try { localStorage.setItem('rttr-agent', JSON.stringify({t: Date.now(), state, log: agentLog.slice(-20)})); } catch (e) { /* full */ }
+  };
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  (async function agentLoop() {
+    for (;;) {
+      const allowed = window.RttrHud && !!(RttrHud.readConfig().agent || {}).on;
+      if (!allowed || !gameRunning || !Module._rttr_console) { await pause(3000); continue; }
+      try {
+        agentPublish('ready');
+        const r = await fetch('mcp-bridge/poll', {headers: {'X-RTTR': '1'}, cache: 'no-store'});
+        if (r.status === 404) { agentPublish('no_server'); await pause(30000); continue; }
+        if (!r.ok) { await pause(5000); continue; }
+        const {commands} = await r.json();
+        for (const c of commands || []) {
+          const result = runConsoleCommand(c.cmd);
+          agentLog.push({t: Date.now(), cmd: c.cmd, ok: !!(result && result.ok), error: result && result.error});
+          await fetch('mcp-bridge/result', {method: 'POST', headers: {'X-RTTR': '1', 'Content-Type': 'application/json'},
+            body: JSON.stringify({id: c.id, result})});
+        }
+        if ((commands || []).length) agentPublish('ready');
+      } catch (e) {
+        await pause(5000);
+      }
+    }
+  })();
+
   // Look of the game for the other pages (admin, config, stats): images taken from the player's game files
   let themeDone = false;
   setInterval(async () => {

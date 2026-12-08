@@ -3,6 +3,14 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — serveur MCP : un agent peut contrôler la partie
+
+- `python3 serve.py --mcp` ouvre un serveur [MCP](https://modelcontextprotocol.io) sur `/mcp` (protégé par un jeton
+  secret affiché au démarrage) : un agent IA (Claude Code, Claude Desktop…) peut jouer avec les commandes de la
+  console de programmation (carte, stocks, construire, routes, attaques…).
+- Le joueur l'autorise sur `/config` (« Contrôle par un agent (MCP) »), qui affiche aussi les dernières commandes de
+  l'agent. Voir le README, section « Contrôle par un agent (MCP) ».
+
 ## 8 décembre 2026 — pages au style du jeu original
 
 - Les pages `/config`, tableau de bord (stats), `/admin` et graphiques prennent le style de Settlers II : cadres et

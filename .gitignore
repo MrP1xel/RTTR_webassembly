@@ -6,3 +6,4 @@ accounts/
 test/
 site.tmp/
 site.old/
+mcp-token.txt

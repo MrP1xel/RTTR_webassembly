@@ -8,6 +8,7 @@
   python3 serve.py --port 80 --host 0.0.0.0
   python3 serve.py --add-user NAME # create a player account (asks for the password)
   python3 serve.py --admin NAME    # NAME can open the statistics page: http://localhost:8080/admin
+  python3 serve.py --mcp           # an agent (Claude...) can control the game through MCP: http://localhost:8080/mcp
 
 Player accounts: players sign in on the page before starting a game. Their settings, saved games and
 replays are stored on this server (in ./accounts by default) and found again from any browser.
@@ -656,6 +657,227 @@ class Accounts:
         return buf.getvalue(), count
 
 
+# ---- MCP server: an agent (Claude...) controls the running game -----------------------------------------------------
+# The agent talks to /mcp (Model Context Protocol, "Streamable HTTP" transport, JSON answers) with a secret token.
+# The game runs in the player's browser: its tab, when "Contrôle par un agent" is on in /config, fetches the agent's
+# commands from /mcp-bridge/poll, runs them with the engine of the programming console and sends the answers back to
+# /mcp-bridge/result. The commands are the console's: queries, and the normal commands of the player (build, roads,
+# attack...), so all clients and the replays stay in sync.
+MCP_PROTOCOL = '2025-06-18'
+MCP_WAIT = 20         # Seconds an agent's command waits for the game tab
+TAB_TIMEOUT = 40      # A game tab that has not asked for commands for this long is gone
+
+MCP_HELP = """Return to the Roots (The Settlers II) running in the player's browser. Coordinates are map nodes
+"x y". Building names: headquarters barracks guardhouse watchtower fortress lookouttower catapult woodcutter
+forester quarry fishery hunter well farm mill bakery sawmill slaughterhouse brewery armory metalworks ironsmelter
+mint charburner pigfarm donkeybreeder storehouse shipyard harborbuilding granitemine coalmine ironmine goldmine
+skinner tannery leatherworks vineyard winery temple. Goods and jobs are given by their index (GoodType / Job of the
+engine). Every answer is JSON: {"ok":true,...} or {"ok":false,"error":"..."}.
+
+Queries
+  info                          player, game frame, map size, headquarters, buildings by type
+  at X Y                        what is on a node (object, owner, building quality, building...)
+  buildings                     our buildings and sites: [[name, x, y, site]]
+  stock                         wares and people in the warehouses (by GoodType / Job index)
+  soldiers                      free soldiers, recruiting needs, military buildings [x,y,troops,wanted,max,zone]
+  find BUILDING X Y [r=10] [n=30]   where that building can be built around a point, nearest first
+  frontier BUILDING             places at the edge of the territory, farthest from the HQ first
+  suggest list N BUILDING...    the N best places for each building (or "military"), with a score
+  count tree|granite|mountain|water|free X Y [r=6]   count around a point
+  forests [min=4]               forests of the territory [[x, y, trees]]
+  stones                        explored granite piles [[x, y, size, owner]]
+  signs [X Y r]                 geologists' signs [[x, y, resource, amount]]
+  mountains X Y [r=20]          our mountain nodes where a flag can go (to send geologists)
+  survey X Y [r=8]              unknown / free / enemy land around a point
+  water X Y [r=4] [max=2000]    size of the water body there (sea or lake)
+  flags                         our flags [[x, y, wares, roads, connected, in fields]]
+  noworker                      finished buildings without worker
+  enemies                       other players seen: land, military buildings, nearest
+  targets                       enemy buildings we can attack, with our available attackers
+  map                           the whole map, one character per node (see the console's mini map)
+  military                      the 8 military settings with their maximum
+  distribution                  distribution of wares [[good, building, value 0-10]]
+  tools                         tools ordered at the metalworks
+  production X Y                (with an argument) see below
+  dialog                        is an information window open?
+  cursor                        the node under the player's mouse
+Actions (normal commands of the player)
+  build X Y BUILDING            place a building site
+  flag X Y                      place a flag
+  road X1 Y1 X2 Y2              road between two flags (or buildings' flags)
+  connect X Y [r=12]            road from a flag/building to the nearest flag joined to a warehouse
+  link X1 Y1 X2 Y2 [ratio=150]  direct road if the way through the network is ratio% longer
+  shortcut X Y [r=8] [gain=4] [ratio=200]   best shortcut road from a flag
+  flagroads [X Y]               add flags on roads wherever possible (faster transport)
+  destroy X Y                   demolish our building, site, flag or road at that node
+  clearmountain X Y R           remove our roads and flags on the mountain around a point
+  production X Y 0|1            stop / restart a building
+  geologist X Y                 send a geologist from that flag
+  scout X Y                     send a scout from that flag
+  attack X Y [n=1]              attack an enemy building with n soldiers
+  military set INDEX VALUE      0 recruiting, 1 rank sent, 2 defenders, 3 attackers, 4-7 occupation
+  distribution set GOOD BUILDING VALUE
+  tools order GOOD N            order N more tools (negative: cancel)
+  reserve [n]                   keep n nodes along the border free of economy buildings
+  look X Y                      centre the player's view on a point
+  dialog close                  close an information window (never a question)
+  suggest N BUILDING... | suggest off     draw the best places over the game for the player
+"""
+
+MCP_TOOLS = [
+    {'name': 'rttr_status', 'description': 'Is a game connected (its tab open with agent control allowed)? Returns '
+     'the player, map size, headquarters and buildings of the running game.',
+     'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'rttr_help', 'description': 'Reference of every command of rttr_command (queries and actions).',
+     'inputSchema': {'type': 'object', 'properties': {}}},
+    {'name': 'rttr_command', 'description': 'Run one command in the running game and return its JSON answer. '
+     'Examples: "info", "find farm 20 30", "build 22 31 farm", "connect 22 31", "stock", "targets", '
+     '"attack 40 12 5". Call rttr_help for the full list.',
+     'inputSchema': {'type': 'object', 'properties': {'command': {'type': 'string', 'description': 'The command line'}},
+                     'required': ['command']}},
+    {'name': 'rttr_build', 'description': 'Place a building site at x y and join its flag to the road network.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'x': {'type': 'integer'}, 'y': {'type': 'integer'},
+         'building': {'type': 'string', 'description': 'woodcutter, sawmill, farm, barracks... (see rttr_help)'}},
+         'required': ['x', 'y', 'building']}},
+    {'name': 'rttr_find_places', 'description': 'Where a building can be built around a point, nearest first.',
+     'inputSchema': {'type': 'object', 'properties': {
+         'building': {'type': 'string'}, 'x': {'type': 'integer'}, 'y': {'type': 'integer'},
+         'radius': {'type': 'integer', 'default': 10}}, 'required': ['building', 'x', 'y']}},
+    {'name': 'rttr_overview', 'description': 'Economy at a glance: buildings, stock, soldiers and attackable '
+     'enemy buildings, in one answer.', 'inputSchema': {'type': 'object', 'properties': {}}},
+]
+
+
+class AgentBridge:
+    """Commands of the agent waiting for the game tab, and their answers"""
+
+    def __init__(self, token):
+        self.token = token
+        self.cond = threading.Condition()
+        self.queue = []
+        self.results = {}
+        self.next_id = 1
+        self.last_poll = 0.0
+
+    def connected(self):
+        return time.time() - self.last_poll < TAB_TIMEOUT
+
+    def run(self, command):
+        command = ' '.join(str(command).split())
+        if not command or len(command) > 500:
+            raise ApiError(400, 'Commande vide ou trop longue.')
+        with self.cond:
+            if not self.connected():
+                raise ApiError(503, 'No game tab accepts agent control. The player must open the game, start a game '
+                                    'and turn on "Contrôle par un agent (MCP)" in /config.')
+            cid = self.next_id
+            self.next_id += 1
+            self.queue.append({'id': cid, 'cmd': command})
+            self.cond.notify_all()
+            end = time.time() + MCP_WAIT
+            while cid not in self.results:
+                left = end - time.time()
+                if left <= 0:
+                    self.queue = [q for q in self.queue if q['id'] != cid]
+                    raise ApiError(504, 'The game tab did not answer (game paused in a background tab?).')
+                self.cond.wait(left)
+            return self.results.pop(cid)
+
+    def poll(self, wait=25):
+        with self.cond:
+            self.last_poll = time.time()
+            end = self.last_poll + wait
+            while not self.queue and time.time() < end:
+                self.cond.wait(end - time.time())
+            items, self.queue = self.queue, []
+            self.last_poll = time.time()
+            return items
+
+    def answer(self, cid, result):
+        with self.cond:
+            self.results[cid] = result
+            # answers nobody waits for any more are dropped
+            if len(self.results) > 200:
+                for k in sorted(self.results)[:100]:
+                    del self.results[k]
+            self.cond.notify_all()
+
+
+def mcp_token(path, given=None):
+    """The agent's secret: --mcp-token, else mcp-token.txt next to serve.py (created once)"""
+    if given:
+        return given
+    try:
+        with open(path) as f:
+            token = f.read().strip()
+        if token:
+            return token
+    except OSError:
+        pass
+    token = secrets.token_urlsafe(24)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, 'w') as f:
+        f.write(token + '\n')
+    return token
+
+
+def mcp_call_tool(bridge, name, args):
+    """Runs a tool, returns its text (JSON)"""
+    run = bridge.run
+    if name == 'rttr_help':
+        return MCP_HELP
+    if name == 'rttr_status':
+        if not bridge.connected():
+            return json.dumps({'connected': False, 'hint': 'The player must start a game and turn on agent control '
+                                                         'in /config.'})
+        return json.dumps({'connected': True, 'game': run('info')})
+    if name == 'rttr_command':
+        return json.dumps(run(args.get('command', '')))
+    if name == 'rttr_build':
+        x, y, b = int(args['x']), int(args['y']), str(args['building']).split()[0]
+        built = run('build %d %d %s' % (x, y, b))
+        out = {'build': built}
+        if isinstance(built, dict) and built.get('ok'):
+            out['connect'] = run('connect %d %d' % (x, y))
+        return json.dumps(out)
+    if name == 'rttr_find_places':
+        return json.dumps(run('find %s %d %d %d' % (str(args['building']).split()[0], int(args['x']), int(args['y']),
+                                                    int(args.get('radius', 10)))))
+    if name == 'rttr_overview':
+        return json.dumps({k: run(k) for k in ('info', 'buildings', 'stock', 'soldiers', 'targets')})
+    raise ApiError(404, 'Unknown tool: %s' % name)
+
+
+def mcp_handle(bridge, msg):
+    """One JSON-RPC message; None for a notification"""
+    if not isinstance(msg, dict) or msg.get('jsonrpc') != '2.0' or not isinstance(msg.get('method'), str):
+        return {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32600, 'message': 'Invalid request'}}
+    mid, method, params = msg.get('id'), msg['method'], msg.get('params') or {}
+    if 'id' not in msg:
+        return None
+    ok = lambda result: {'jsonrpc': '2.0', 'id': mid, 'result': result}
+    if method == 'initialize':
+        return ok({'protocolVersion': params.get('protocolVersion') or MCP_PROTOCOL,
+                   'capabilities': {'tools': {'listChanged': False}},
+                   'serverInfo': {'name': 'rttr-web', 'title': 'Return to the Roots', 'version': '1.0'},
+                   'instructions': 'Controls a game of Return to the Roots (The Settlers II) running in the player\'s '
+                                   'browser. Start with rttr_status and rttr_help.'})
+    if method == 'ping':
+        return ok({})
+    if method == 'tools/list':
+        return ok({'tools': MCP_TOOLS})
+    if method == 'tools/call':
+        name, args = params.get('name'), params.get('arguments') or {}
+        try:
+            return ok({'content': [{'type': 'text', 'text': mcp_call_tool(bridge, name, args)}], 'isError': False})
+        except ApiError as e:
+            return ok({'content': [{'type': 'text', 'text': e.message}], 'isError': True})
+        except (KeyError, ValueError, TypeError) as e:
+            return ok({'content': [{'type': 'text', 'text': 'Bad arguments: %s' % e}], 'isError': True})
+    return {'jsonrpc': '2.0', 'id': mid, 'error': {'code': -32601, 'message': 'Method not found: %s' % method}}
+
+
 class Handler(http.server.SimpleHTTPRequestHandler):
     extensions_map = {**http.server.SimpleHTTPRequestHandler.extensions_map, **TYPES}
 
@@ -681,6 +903,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return path[i + 5:] if i >= 0 else None
 
     def do_GET(self):
+        if self._mcp_route('GET'):
+            return
         if self._api_path() is not None:
             return self._api('GET')
         if self._console_redirect():
@@ -735,13 +959,80 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         return super().do_HEAD()
 
     def do_POST(self):
+        if self._mcp_route('POST'):
+            return
         self._api('POST')
 
     def do_PUT(self):
         self._api('PUT')
 
     def do_DELETE(self):
+        if self._mcp_route('DELETE'):
+            return
         self._api('DELETE')
+
+    # -- MCP (agent control) ------------------------------------------------------------------------------------------
+    def _mcp_route(self, method):
+        """/mcp for the agent, /mcp-bridge/... for the game tab. False when the request is something else."""
+        page = urllib.parse.urlsplit(self.path).path.rstrip('/')
+        bridge = self.server.mcp
+        if page.endswith('/mcp-bridge/poll') or page.endswith('/mcp-bridge/result'):
+            if bridge is None:
+                self._send(404, {'error': 'MCP désactivé (serve.py --mcp).'})
+                return True
+            # only the game page itself (a custom header needs a CORS preflight, never accepted here)
+            if self.headers.get('X-RTTR') != '1':
+                self._send(403, {'error': 'Requête refusée.'})
+                return True
+            try:
+                if page.endswith('/poll') and method == 'GET':
+                    self._send(200, {'commands': bridge.poll()})
+                elif page.endswith('/result') and method == 'POST':
+                    data = self._json(4 << 20)
+                    bridge.answer(int(data.get('id', 0)), data.get('result'))
+                    self._send(200, {'ok': True})
+                else:
+                    self._send(405, {'error': 'Méthode refusée.'})
+            except ApiError as e:
+                self._send(e.status, {'error': e.message})
+            return True
+        if not page.endswith('/mcp'):
+            return False
+        if bridge is None:
+            self._send(404, {'error': 'MCP disabled: start serve.py with --mcp'})
+            return True
+        # DNS rebinding: a web page of another site may not talk to the agent endpoint
+        origin = self.headers.get('Origin')
+        if origin and urllib.parse.urlsplit(origin).hostname not in ('localhost', '127.0.0.1', '::1'):
+            self._send(403, {'error': 'Origin refused'})
+            return True
+        auth = self.headers.get('Authorization', '')
+        if not hmac.compare_digest(auth.encode(), ('Bearer ' + bridge.token).encode()):
+            self._send(401, {'error': 'Missing or wrong token (Authorization: Bearer <mcp-token.txt>)'},
+                       headers={'WWW-Authenticate': 'Bearer'})
+            return True
+        if method != 'POST':
+            # no server-initiated messages: no event stream
+            self._send(405, {'error': 'POST only'}, headers={'Allow': 'POST'})
+            return True
+        try:
+            msg = json.loads(self._body(1 << 20) or b'null')
+        except (ValueError, ApiError):
+            self._send(400, {'jsonrpc': '2.0', 'id': None, 'error': {'code': -32700, 'message': 'Parse error'}})
+            return True
+        if isinstance(msg, list):
+            answers = [a for a in (mcp_handle(bridge, m) for m in msg) if a is not None]
+            if answers:
+                self._send(200, answers)
+            else:
+                self._send(202)
+            return True
+        answer = mcp_handle(bridge, msg)
+        if answer is None:
+            self._send(202)
+        else:
+            self._send(200, answer, headers={'MCP-Protocol-Version': MCP_PROTOCOL})
+        return True
 
     def _send(self, status, body=b'', ctype='application/json; charset=utf-8', cookie=None, headers=None):
         if isinstance(body, (dict, list)):
@@ -892,6 +1183,10 @@ def main():
     ap.add_argument('--repo', default=DEFAULT_REPO, help='GitHub repository publishing the builds')
     ap.add_argument('--s2', metavar='PATH', help='Attach YOUR Settlers II files (folder or .zip) for a private server')
     ap.add_argument('--quiet', action='store_true', help='Do not log every request')
+    ap.add_argument('--mcp', action='store_true',
+                    help='MCP server at /mcp: an agent (Claude...) can control the game, once the player allows it '
+                         'in /config')
+    ap.add_argument('--mcp-token', metavar='TOKEN', help='Secret of the agent (default: mcp-token.txt, created once)')
     acc = ap.add_argument_group('player accounts')
     acc.add_argument('--accounts', metavar='DIR', default=os.path.join(ROOT, 'accounts'),
                      help='Where accounts, settings and saved games are stored (default: ./accounts)')
@@ -957,6 +1252,7 @@ def main():
     server = http.server.ThreadingHTTPServer((args.host, args.port), partial(Handler, directory=site))
     server.quiet = args.quiet
     server.accounts = None if args.no_accounts else Accounts(args.accounts, not args.no_signup, args.quota, args.admin)
+    server.mcp = AgentBridge(mcp_token(os.path.join(ROOT, 'mcp-token.txt'), args.mcp_token)) if args.mcp else None
     print('\nServing %s' % site)
     if server.accounts:
         print('Player accounts: %s (%d player(s)%s)' % (server.accounts.root, len(server.accounts.users),
@@ -965,6 +1261,11 @@ def main():
             print('Statistics: http://localhost:%d/admin  (administrators: %s)' % (args.port, ', '.join(args.admin)))
             print('Graphs:     http://localhost:%d/graphs' % args.port)
     print('Open  http://localhost:%d/' % args.port)
+    if server.mcp:
+        print('MCP (agent control): http://localhost:%d/mcp  token: %s' % (args.port, server.mcp.token))
+        print('  Claude Code: claude mcp add --transport http rttr http://localhost:%d/mcp '
+              '--header "Authorization: Bearer %s"' % (args.port, server.mcp.token))
+        print('  The player allows it in /config ("Contrôle par un agent").')
     if args.host in ('0.0.0.0', '::'):
         for addr in local_addresses():
             print('  or  http://%s:%d/  (from other devices on the network)' % (addr, args.port))
