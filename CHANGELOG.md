@@ -3,6 +3,14 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 8 décembre 2026 — pages au style du jeu original
+
+- Les pages `/config`, tableau de bord (stats), `/admin` et graphiques prennent le style de Settlers II : cadres et
+  barres de titre des fenêtres du jeu, fond de bois, boutons et cases à cocher du jeu, texte jaune ; icônes des
+  marchandises et des bâtiments dans le tableau de bord (stocks, chaînes de production).
+- Les images viennent de **vos propres fichiers du jeu** : l'onglet du jeu les extrait une fois, dès qu'une partie est
+  chargée, et les garde dans ce navigateur. Avant cela, les pages ont déjà les couleurs du jeu, sans les images.
+
 ## 8 décembre 2026 — interrupteur des démolitions automatiques
 
 - `/config`, section Économie : nouvel interrupteur « Démolitions automatiques ». Désactivé, plus aucun bâtiment

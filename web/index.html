@@ -206,6 +206,8 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
 <div id="sync" role="status" hidden></div>
 
 <script src="rttr-hud.js"></script>
+<script>window.RTTR_THEME_NO_APPLY = true;</script>
+<script src="rttr-theme.js"></script>
 <script>
 {
   const GAME_DIR = '/rttr/share/s25rttr/S2';
@@ -1029,6 +1031,12 @@ input[type=text]:focus,input[type=password]:focus{outline:2px solid var(--gold);
     runConsoleCommand('autodemolish ' + (opts.demolir_zero === false ? 'off' : 'on'));
   }
   setInterval(syncHoverPopup, 2500);
+  // Look of the game for the other pages (admin, config, stats): images taken from the player's game files
+  let themeDone = false;
+  setInterval(async () => {
+    if (themeDone || !window.RttrTheme || !gameRunning || !Module._rttr_console) return;
+    try { themeDone = await RttrTheme.collect(runConsoleCommand); } catch (e) { console.warn('Thème du jeu', e); }
+  }, 5000);
   window.addEventListener('storage', e => { if (e.key === 'rttr-config') syncHoverPopup(); });
 
   // Places suggested for the buildings, drawn on the map by the engine; button 📍 or config.html

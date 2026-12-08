@@ -90,6 +90,7 @@ utilisé tel quel (version testée : **7.0.1**).
 | `stats.html` | Tableau de bord de la partie (2ᵉ écran) |
 | `console.html`, `rttr-script.js` | Console de programmation (`/console`) et son langage |
 | `config.html`, `rttr-hud.js` | Réglages à la volée (`/config`) et données affichées par-dessus le jeu |
+| `rttr-theme.js` | Style du jeu original pour les pages (cadres, bois, boutons, icônes), tiré des fichiers du jeu du joueur |
 | `s25client.js`, `s25client.wasm` | Le moteur du jeu (~7 Mo) |
 | `data/manifest.json`, `data/part*.bin` | Données RTTR (cartes, musiques, traductions, ~100 Mo) compressées et découpées (~29 Mo) |
 | `VERSION.txt` | Commit de RTTR compilé |
@@ -751,6 +752,7 @@ web/stats.html         Tableau de bord de la partie (2ᵉ écran)
 web/console.html       Console de programmation (/console)
 web/rttr-script.js     Le langage de la console (interpréteur)
 web/config.html        Réglages à la volée pendant la partie (/config)
+web/rttr-theme.js      Style du jeu original pour les pages (images tirées des fichiers du jeu du joueur)
 web/rttr-hud.js        Données affichées par-dessus le jeu (partagé par le jeu et /config)
 web/admin.html         Page de statistiques du serveur (servie par serve.py sur /admin)
 web/graphs.html        Graphiques des parties (servie par serve.py sur /graphs)

@@ -103,6 +103,7 @@ td.spark svg{display:block;width:64px;height:18px}
 .mines .last li{margin-top:2px}
 @media(max-width:600px){table{font-size:13px}td.spark{display:none}th.spark{display:none}}
 </style>
+<script src="rttr-theme.js"></script>
 </head>
 <body>
 <div class="wrap">
@@ -807,7 +808,10 @@ td.spark svg{display:block;width:64px;height:18px}
         } else {
           for (const [k, st] of shown) {
             const pill = el('span', 'step ' + st.cls);
-            pill.append(el('span', null, fr(k)), el('small', null, st.sub));
+            const name = el('span', null, fr(k));
+            const ic = window.RttrTheme && RttrTheme.icon('bld:' + k);
+            if (ic) name.prepend(ic);
+            pill.append(name, el('small', null, st.sub));
             steps.append(pill);
             if (st.issue && !ok.length) watch.push(st.issue);
           }
@@ -838,6 +842,13 @@ td.spark svg{display:block;width:64px;height:18px}
     return svg;
   }
 
+  // Name with the icon of the game (theme taken from the player's game files, see rttr-theme.js)
+  function named(kind, k) {
+    const td = el('td', null, fr(k));
+    const ic = window.RttrTheme && RttrTheme.icon(kind + ':' + k);
+    if (ic) td.prepend(ic);
+    return td;
+  }
   function renderStocks(a) {
     const box = $('stocks'); box.replaceChildren();
     const table = el('table');
@@ -852,7 +863,7 @@ td.spark svg{display:block;width:64px;height:18px}
         const tr = el('tr');
         const v = a.stock[k] || 0, old = past(k, 10);
         const d = old == null ? '' : v - old;
-        tr.append(el('td', null, fr(k)), el('td', 'num', fmt(v)));
+        tr.append(named('ware', k), el('td', 'num', fmt(v)));
         const dc = el('td', 'num ' + (d > 0 ? 'up' : d < 0 ? 'down' : 'flat'), d === '' ? '' : d ? signed(d) : '=');
         const sp = el('td', 'spark'); sp.append(sparkline(k));
         tr.append(dc, sp);

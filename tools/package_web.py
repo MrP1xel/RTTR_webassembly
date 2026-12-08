@@ -59,7 +59,9 @@ def main():
     os.makedirs(args.out, exist_ok=True)
     # stats.html: dashboard of the running game (second screen); console.html + rttr-script.js: programming console;
     # config.html + rttr-hud.js: settings changed during the game and data shown over the game
-    for page in ('index.html', 'stats.html', 'console.html', 'rttr-script.js', 'config.html', 'rttr-hud.js'):
+    # rttr-theme.js: look of the original game for the pages, from the player's own game files
+    for page in ('index.html', 'stats.html', 'console.html', 'rttr-script.js', 'config.html', 'rttr-hud.js',
+                 'rttr-theme.js'):
         shutil.copy(os.path.join(HERE, '..', 'web', page), os.path.join(args.out, page))
     # Shown by the launcher ("Nouveautés" button)
     shutil.copy(os.path.join(HERE, '..', 'CHANGELOG.md'), os.path.join(args.out, 'CHANGELOG.md'))

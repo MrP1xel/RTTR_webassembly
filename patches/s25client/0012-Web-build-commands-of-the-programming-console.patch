@@ -1,4 +1,4 @@
-From ae2093abe6a8a0a0e6fe463dca692bc281b0c7ae Mon Sep 17 00:00:00 2001
+From c9f1aed7413c1ce355da855a84d2506b0c5d1606 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -9,12 +9,12 @@ local player (build, flag, road with path finding, connect to the road network, 
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
  libs/s25client/CMakeLists.txt              |    3 +-
- libs/s25main/WebConsole.cpp                | 2660 ++++++++++++++++++++
+ libs/s25main/WebConsole.cpp                | 2739 ++++++++++++++++++++
  libs/s25main/buildings/nobUsual.cpp        |   14 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
  libs/s25main/desktops/dskGameInterface.cpp |    8 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 6 files changed, 2691 insertions(+), 3 deletions(-)
+ 6 files changed, 2770 insertions(+), 3 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
@@ -33,10 +33,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..e8c25d21
+index 00000000..0930d882
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2660 @@
+@@ -0,0 +1,2739 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -91,6 +91,10 @@ index 00000000..e8c25d21
 +#    include "gameData/GoodConsts.h"
 +#    include "gameData/MilitaryConsts.h"
 +#    include <chrono>
++#    include "libsiedler2/ArchivItem_BitmapBase.h"
++#    include "libsiedler2/ArchivItem_Palette.h"
++#    include "libsiedler2/ColorBGRA.h"
++#    include "helpers/MaxEnumValue.h"
 +#    include "mygettext/mygettext.h"
 +#    include "ogl/FontStyle.h"
 +#    include "ogl/glArchivItem_Bitmap.h"
@@ -2559,6 +2563,79 @@ index 00000000..e8c25d21
 +    }
 +}
 +
++/// Base64 of bytes (images sent to the web page)
++std::string base64(const std::vector<uint8_t>& data)
++{
++    static const char* tbl = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
++    std::string out;
++    out.reserve((data.size() + 2) / 3 * 4);
++    for(size_t i = 0; i < data.size(); i += 3)
++    {
++        const unsigned n = (data[i] << 16) | ((i + 1 < data.size() ? data[i + 1] : 0) << 8)
++                           | (i + 2 < data.size() ? data[i + 2] : 0);
++        out += tbl[(n >> 18) & 63];
++        out += tbl[(n >> 12) & 63];
++        out += i + 1 < data.size() ? tbl[(n >> 6) & 63] : '=';
++        out += i + 2 < data.size() ? tbl[n & 63] : '=';
++    }
++    return out;
++}
++
++/// "themeimg res <file> <n> | map <n> | ware <good> | job <job> | nation <nation> <building>": an image of the
++/// player's own game files (RGBA, base64), so that the web pages can use the look of the game. Works in the menus for
++/// "res"; the map images (wares, jobs, buildings) only once a game is loaded.
++std::string cmdThemeImage(std::istringstream& args, bool inGame)
++{
++    std::string kind;
++    args >> kind;
++    const libsiedler2::ArchivItem_BitmapBase* bmp = nullptr;
++    if(kind == "res")
++    {
++        std::string file;
++        unsigned n = 0;
++        if(!(args >> file >> n) || (file != "resource" && file != "io" && file != "io_new"))
++            return error("bad_args");
++        bmp = dynamic_cast<const libsiedler2::ArchivItem_BitmapBase*>(LOADER.getImageN(ResourceId::make(file), n));
++    } else
++    {
++        if(!inGame)
++            return error("no_game");
++        unsigned a = 0, b = 0;
++        if(!(args >> a))
++            return error("bad_args");
++        ITexture* tex = nullptr;
++        if(kind == "map" && a >= 2200 && a < 2400)
++            tex = LOADER.getMapTexture(a);
++        else if(kind == "ware" && a < helpers::NumEnumValues_v<GoodType>)
++            tex = LOADER.getWareTex(GoodType(a));
++        else if(kind == "job" && a < helpers::NumEnumValues_v<Job>)
++            tex = LOADER.getJobTex(Job(a));
++        else if(kind == "nation" && (args >> b) && a < helpers::NumEnumValues_v<Nation>
++                && b < helpers::NumEnumValues_v<BuildingType>)
++            tex = LOADER.getNationIcon(Nation(a), BuildingType(b));
++        else
++            return error("bad_args");
++        bmp = dynamic_cast<const libsiedler2::ArchivItem_BitmapBase*>(tex);
++    }
++    if(!bmp || !bmp->getWidth() || !bmp->getHeight()
++       || (bmp->getFormat() == libsiedler2::TextureFormat::Paletted && !bmp->getPalette()))
++        return error("no_image");
++    const unsigned w = bmp->getWidth(), h = bmp->getHeight();
++    std::vector<uint8_t> rgba;
++    rgba.reserve(w * h * 4);
++    for(unsigned y = 0; y < h; ++y)
++        for(unsigned x = 0; x < w; ++x)
++        {
++            const libsiedler2::ColorBGRA c = bmp->getPixel(x, y);
++            rgba.push_back(c.getRed());
++            rgba.push_back(c.getGreen());
++            rgba.push_back(c.getBlue());
++            rgba.push_back(c.getAlpha());
++        }
++    return "{\"ok\":true,\"w\":" + std::to_string(w) + ",\"h\":" + std::to_string(h) + ",\"data\":\"" + base64(rgba)
++           + "\"}";
++}
++
 +std::string run(const std::string& line)
 +{
 +    std::istringstream args(line);
@@ -2566,6 +2643,8 @@ index 00000000..e8c25d21
 +    args >> cmd;
 +    GameClient& client = GAMECLIENT;
 +    const std::shared_ptr<const Game> game = client.getGameForWeb();
++    if(cmd == "themeimg")
++        return cmdThemeImage(args, client.getState() == ClientState::Game && game);
 +    if(client.getState() != ClientState::Game || !game)
 +        return error("no_game");
 +    if(client.isReplayModeOn())

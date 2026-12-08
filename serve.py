@@ -714,8 +714,17 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 body = f.read()
         except OSError:
             return self.send_error(404)
+        # Look of the game (web/rttr-theme.js), inlined: only inline scripts are allowed here; its images are data URLs
+        # taken from the player's own game files by the game page
+        try:
+            with open(os.path.join(ROOT, 'web', 'rttr-theme.js'), 'rb') as f:
+                theme = f.read()
+            body = body.replace(b'<script src="rttr-theme.js"></script>', b'<script>' + theme + b'</script>')
+        except OSError:
+            pass
         self._send(200, body, ctype='text/html; charset=utf-8',
                    headers={'Content-Security-Policy': "default-src 'self'; style-src 'unsafe-inline'; "
+                                                       "img-src 'self' data:; "
                                                        "script-src 'unsafe-inline'; frame-ancestors 'none'"})
 
     def do_HEAD(self):
