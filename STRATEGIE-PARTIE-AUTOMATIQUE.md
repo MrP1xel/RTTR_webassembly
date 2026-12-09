@@ -115,6 +115,11 @@ Le script règle la fenêtre « Répartition » du jeu selon ce qui manque :
 4. **Assez de soldats** : l'occupation remonte (intérieur 1, milieu 4, frontière 8 ; en guerre : intérieur 3, milieu 6,
    frontière 8).
 5. **Ennemis en vue** : plus de soldats dans les bâtiments, 2 armureries, 2 brasseries, 2 fonderies.
+6. **Épées, boucliers et bière dans un même entrepôt** : le jeu ne recrute un soldat que dans un entrepôt qui a à la
+   fois une épée, un bouclier, de la bière et un assistant. Avec plusieurs entrepôts, ces marchandises se dispersent
+   et plus personne ne recrute. Le script les rassemble toutes au QG (s'il a été détruit : dans l'entrepôt qui a le
+   plus d'assistants), réglé sur « stocker » pour ces trois marchandises, et remet les autres entrepôts en réglage
+   normal. Les recrues possibles (`soldats().recrues`) sont comptées entrepôt par entrepôt.
 
 ## 8. La sécurité du territoire
 
@@ -169,7 +174,8 @@ ou désactivée pendant que le script tourne, au tour suivant :
 3. **Territoire** : agrandissement, éclaireurs, géologues et mines, montagnes épuisées.
 4. **Armée** : réglages automatiques de l'armée (désactivés, c'est vous qui réglez l'armée sur la page), forteresses
    et catapultes, attaques.
-5. **Routes** : optimisation, routes coupées et territoire reliés, entrepôts.
+5. **Routes** : optimisation, routes coupées et territoire reliés, entrepôts, épées, boucliers et bière dans un
+   même entrepôt.
 6. **Nombres** : durée d'un tour (15 s), chantiers de l'économie à la fois (4), cases libres au bord du territoire
    (3), soldats en réserve pour attaquer (5).
 

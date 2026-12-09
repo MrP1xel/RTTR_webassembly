@@ -1,4 +1,4 @@
-From 3e22b1dd8c15d11208d13e68e5244948086f7439 Mon Sep 17 00:00:00 2001
+From a40889dcf447ec378e4ca51add6c896b52114f8c Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -11,12 +11,12 @@ scout, attack, camera). Actions are normal player commands, so all clients and r
  data/RTTR/texte/fr/keyboardlayout.txt      |    1 +
  data/RTTR/texte/keyboardlayout.txt         |    1 +
  libs/s25client/CMakeLists.txt              |    3 +-
- libs/s25main/WebConsole.cpp                | 2787 ++++++++++++++++++++
+ libs/s25main/WebConsole.cpp                | 2850 ++++++++++++++++++++
  libs/s25main/buildings/nobUsual.cpp        |   24 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
  libs/s25main/desktops/dskGameInterface.cpp |   16 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 8 files changed, 2834 insertions(+), 7 deletions(-)
+ 8 files changed, 2897 insertions(+), 7 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/data/RTTR/texte/fr/keyboardlayout.txt b/data/RTTR/texte/fr/keyboardlayout.txt
@@ -59,10 +59,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..65b2ac4f
+index 00000000..68647d09
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2787 @@
+@@ -0,0 +1,2850 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -1980,6 +1980,65 @@ index 00000000..65b2ac4f
 +    return out + "]}";
 +}
 +
++/// Warehouses of the player (headquarters, storehouses, harbours) with what recruiting needs: "warehouses" lists
++/// [x, y, kind (0 HQ, 1 storehouse, 2 harbour), swords, shields, beer, helpers, collect swords, collect shields,
++/// collect beer]. Soldiers are only recruited where swords, shields, beer and a helper are in the same warehouse.
++std::string cmdWarehouses(Context& c)
++{
++    std::string out = "{\"ok\":true,\"list\":[";
++    bool first = true;
++    for(const nobBaseWarehouse* wh : c.world.getPlayer(c.player).getBuildingRegister().getStorehouses())
++    {
++        if(!first)
++            out += ',';
++        first = false;
++        const BuildingType type = wh->getBuildingType();
++        const int kind = type == BuildingType::Headquarters ? 0 : type == BuildingType::HarborBuilding ? 2 : 1;
++        const auto collects = [&](GoodType g) {
++            return wh->isInventorySettingVisual(g, EInventorySetting::Collect) ? "1" : "0";
++        };
++        out += '[' + std::to_string(wh->getPos().x) + ',' + std::to_string(wh->getPos().y) + ',' + std::to_string(kind)
++               + ',' + std::to_string(wh->getNumVisualWares(GoodType::Sword)) + ','
++               + std::to_string(wh->getNumVisualWares(GoodType::ShieldRomans)) + ','
++               + std::to_string(wh->getNumVisualWares(GoodType::Beer)) + ','
++               + std::to_string(wh->getNumVisualFigures(Job::Helper)) + ',' + collects(GoodType::Sword) + ','
++               + collects(GoodType::ShieldRomans) + ',' + collects(GoodType::Beer) + ']';
++    }
++    return out + "]}";
++}
++
++/// Storage setting of a ware in a warehouse, as its window: "storage <x> <y> <GoodType index> <none|stop|send|collect>"
++std::string cmdStorage(Context& c)
++{
++    MapPoint pt;
++    if(!c.readPoint(pt))
++        return error("bad_point");
++    const int good = c.readInt(-1);
++    std::string what;
++    c.args >> what;
++    auto* wh = const_cast<nobBaseWarehouse*>(c.world.getSpecObj<nobBaseWarehouse>(pt));
++    if(!wh || wh->getPlayer() != c.player)
++        return error("no_warehouse");
++    if(good < 0 || good >= static_cast<int>(helpers::NumEnumValues_v<GoodType>))
++        return error("bad_good");
++    InventorySetting state;
++    if(what == "stop")
++        state = InventorySetting(EInventorySetting::Stop);
++    else if(what == "send")
++        state = InventorySetting(EInventorySetting::Send);
++    else if(what == "collect")
++        state = InventorySetting(EInventorySetting::Collect);
++    else if(what != "none")
++        return error("bad_setting");
++    const auto ware = static_cast<GoodType>(good);
++    if(wh->getInventorySettingVisual(ware) == state)
++        return "{\"ok\":true,\"changed\":false}";
++    if(!c.client.SetInventorySetting(pt, ware, state))
++        return error("refused");
++    wh->setInventorySettingVisual(ware, state);
++    return "{\"ok\":true,\"changed\":true}";
++}
++
 +/// Tools ordered at the metalworks (made first): "tools" lists [[GoodType index, ordered, priority], ...];
 +/// "tools order <GoodType index> <n>" orders n more (negative: cancels)
 +std::string cmdTools(Context& c)
@@ -2751,6 +2810,10 @@ index 00000000..65b2ac4f
 +        return cmdShortcut(c);
 +    if(cmd == "tools")
 +        return cmdTools(c);
++    if(cmd == "warehouses")
++        return cmdWarehouses(c);
++    if(cmd == "storage")
++        return cmdStorage(c);
 +    if(cmd == "distribution")
 +        return cmdDistribution(c);
 +    if(cmd == "military")

@@ -594,6 +594,27 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
       const r = await query('noworker');
       return r.ok ? r.list.map(([k, x, y, tool]) => ({type: frBuilding(k), x, y, outil: tool >= 0 ? GOODS[tool] : null})) : [];
     },
+    'liste_entrepots|warehouses': async () => {
+      const r = await query('warehouses');
+      if (!r.ok) return [];
+      return r.list.map(e => ({x: e[0], y: e[1], type: ['QG', 'entrepôt', 'port'][e[2]], epees: e[3], boucliers: e[4],
+        biere: e[5], assistants: e[6], recrues: Math.min(e[3], e[4], e[5], e[6]),
+        stocke_epees: !!e[7], stocke_boucliers: !!e[8], stocke_biere: !!e[9]}));
+    },
+    'stocker|storage': async args => {
+      const [p, i] = argPoint(args, 0, 'stocker');
+      let n = key(args[i] === undefined ? '' : args[i]);
+      if (GOOD_ALIASES[n]) n = key(GOOD_ALIASES[n]);
+      const idx = GOODS.findIndex(g => key(g) === n);
+      if (idx < 0) throw new R.ScriptError('stocker : quelle marchandise ? par exemple stocker(x, y, "épée", "stocker")');
+      const mode = key(args[i + 1] === undefined ? 'stocker' : args[i + 1]);
+      const MODES = {stocker: 'collect', collect: 'collect', evacuer: 'send', send: 'send', arreter: 'stop', stop: 'stop',
+        normal: 'none', rien: 'none', none: 'none'};
+      if (!MODES[mode]) throw new R.ScriptError('stocker : réglage "stocker", "évacuer", "arrêter" ou "normal"');
+      const r = await query('storage ' + p.x + ' ' + p.y + ' ' + idx + ' ' + MODES[mode]);
+      if (!r.ok) return refused('stocker', r);
+      return true;
+    },
     'outils_commandes|tool_orders': async () => {
       const r = await query('tools');
       const o = {};
@@ -639,8 +660,12 @@ main{flex:1;display:grid;gap:10px;padding:10px 14px 12px;min-height:0;
     'soldats|soldiers': async () => {
       const r = await query('soldiers');
       if (!r.ok) return null;
+      // a recruit needs a sword, a shield, beer and a helper in the SAME warehouse
+      const w = await query('warehouses');
+      const total = Math.min(r.helpers, r.swords, r.shields, r.beer);
+      const local = w.ok ? w.list.reduce((n, e) => n + Math.min(e[3], e[4], e[5], e[6]), 0) : total;
       return {libres: r.free, assistants: r.helpers, epees: r.swords, boucliers: r.shields, biere: r.beer, chantiers: r.sites,
-        recrues: Math.min(r.helpers, r.swords, r.shields, r.beer),
+        recrues: local, recrues_si_regroupees: total,
         batiments: r.buildings.map(b => ({x: b[0], y: b[1], soldats: b[2], voulus: b[3], max: b[4], zone: b[5]}))};
     },
     'militaire|military_settings': async () => {
@@ -2757,6 +2782,60 @@ fonction armee()
   fin
 fin
 
+# Les soldats ne sont recrutés que dans un entrepôt qui a à la fois des
+# épées, des boucliers, de la bière et des assistants. Avec plusieurs
+# entrepôts, ces marchandises se dispersent et plus personne ne recrute :
+# on les rassemble toutes dans un seul entrepôt (le QG s'il existe encore,
+# sinon celui qui a le plus d'assistants), réglé sur « stocker » pour les
+# épées, les boucliers et la bière ; les autres entrepôts sont remis en
+# réglage normal pour ces marchandises.
+fonction regrouper_armement()
+  depots = liste_entrepots()
+  si longueur(depots) < 2 alors retourner rien fin
+  cible = rien
+  pour chaque e dans depots faire
+    si e.type == "QG" alors cible = e fin
+  fin
+  si cible == rien alors
+    pour chaque e dans depots faire
+      si cible == rien ou e.assistants > cible.assistants alors cible = e fin
+    fin
+  fin
+  change = faux
+  pour chaque e dans depots faire
+    si e.x == cible.x et e.y == cible.y alors
+      si non e.stocke_epees alors
+        stocker(e, "épée", "stocker")
+        change = vrai
+      fin
+      si non e.stocke_boucliers alors
+        stocker(e, "bouclier", "stocker")
+        change = vrai
+      fin
+      si non e.stocke_biere alors
+        stocker(e, "bière", "stocker")
+        change = vrai
+      fin
+    sinon
+      si e.stocke_epees alors
+        stocker(e, "épée", "normal")
+        change = vrai
+      fin
+      si e.stocke_boucliers alors
+        stocker(e, "bouclier", "normal")
+        change = vrai
+      fin
+      si e.stocke_biere alors
+        stocker(e, "bière", "normal")
+        change = vrai
+      fin
+    fin
+  fin
+  si change alors
+    afficher "Armée : épées, boucliers et bière rassemblés dans le", cible.type, "en", pos(cible.x, cible.y), "pour pouvoir recruter"
+  fin
+fin
+
 # ---------------------------------------------------------------- 3. attaques
 # On n'attaque l'ennemi que si l'armée est suffisante (des soldats en
 # réserve dans les entrepôts, pas de pénurie) ET si l'économie est solide
@@ -2976,6 +3055,7 @@ fonction un_tour()
     si tour % 4 == 0 alors forteresses_interieures() fin
   fin
   si option("entrepots", vrai) et tour % 6 == 3 alors entrepots() fin
+  si option("regrouper_armes", vrai) et tour % 6 == 5 alors regrouper_armement() fin
   si option("relier", vrai) alors
     relier_territoire()
     relier_routes()
@@ -3491,6 +3571,8 @@ ${H('panneaux(x, y, rayon)', 'Panneaux des géologues : liste de <code>{x, y, re
 ${H('sonder(x, y, rayon)', 'Ce qu\'il y a autour d\'un point (rayon 8), pour choisir où s\'agrandir : <code>{total, inconnu, terre, eau, montagne, autre, arbres, pierres, ennemi}</code> (nombre de cases ; <code>inconnu</code> : jamais explorées).')}
 ${H('gisements_pierres()', 'Les gisements de pierres découverts (tas à 3 cases ou moins les uns des autres) : <code>{x, y, tas, quantite, a_moi}</code>, les plus gros d\'abord.')}
 ${H('sans_ouvrier()', 'Vos bâtiments terminés qui n\'ont pas d\'ouvrier : <code>{type, x, y, outil}</code> (l\'outil qu\'il faut pour former l\'ouvrier, ou <code>rien</code>).')}
+${H('liste_entrepots()', 'Vos entrepôts (QG, entrepôts, ports) : <code>{x, y, type, epees, boucliers, biere, assistants, recrues, stocke_epees, stocke_boucliers, stocke_biere}</code>. Un soldat n\'est recruté que dans un entrepôt qui a à la fois une épée, un bouclier, de la bière et un assistant.')}
+${H('stocker(x, y, marchandise, réglage)', 'Comme les boutons de la fenêtre d\'un entrepôt : <code>"stocker"</code> (y rassembler cette marchandise), <code>"évacuer"</code>, <code>"arrêter"</code> (n\'en plus recevoir) ou <code>"normal"</code>.')}
 ${H('commander_outil(nom, n), outils_commandes()', 'Commande n outils à l\'atelier (ils sont fabriqués en priorité, comme dans la fenêtre Outils du jeu ; n négatif : annule), et les outils commandés en attente.')}
 ${H('mer(x, y, rayon), etendue_eau(x, y, rayon)', '<code>mer</code> : vrai s\'il y a la mer à moins de 4 cases (une étendue d\'eau d\'au moins 400 cases, un lac est plus petit) ; <code>etendue_eau</code> : <code>{taille, ouverte}</code> de la plus grande étendue d\'eau proche.')}
 ${H('forets(n)', 'Les forêts de votre territoire (au moins n arbres, 4 par défaut, dans un carré de 8 cases) : <code>{x, y, arbres}</code>, les plus grandes d\'abord.')}

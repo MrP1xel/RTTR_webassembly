@@ -337,6 +337,7 @@ Majuscules et accents sont ignorés ; les mots-clés anglais marchent aussi (`if
 | `forets(n)` | Forêts du territoire (au moins n arbres), les plus grandes d'abord |
 | `repartition()`, `repartir(marchandise, bâtiment, valeur)` | Répartition des marchandises entre les bâtiments (0 à 10), comme la fenêtre Répartition du jeu |
 | `meilleures_places(type, n)` | Les meilleurs emplacements pour un bâtiment (ceux que dessine le bouton 📍) |
+| `liste_entrepots()`, `stocker(x, y, marchandise, réglage)` | Vos entrepôts avec épées, boucliers, bière, assistants et recrues possibles ; réglage de stockage d'une marchandise comme dans la fenêtre d'un entrepôt (`"stocker"`, `"évacuer"`, `"arrêter"`, `"normal"`) |
 | `cibles()`, `reserve_bord(n)` | Bâtiments ennemis attaquables et nos soldats qui peuvent y aller ; cases gardées libres au bord du territoire pour s'agrandir |
 | `option(nom, défaut)`, `statut(nom, valeur)` | Un réglage de la page `/config` (modifiable pendant que le programme tourne) ; une information affichée sur `/config` et par-dessus le jeu |
 | `nettoyer_montagne(x, y, rayon)` | Supprime nos routes et drapeaux inutiles sur une montagne (place pour de nouvelles mines) |
@@ -374,7 +375,8 @@ la partie ni le programme de la console :
   d'information, stocks dans le journal, outils, répartition en temps réel, carrières, **Démolitions automatiques**
   (interrupteur général : éteint, plus aucun bâtiment n'est démoli tout seul, ni par le script ni par le jeu),
   bâtiments épuisés, fermes à 0 %, agrandissement, éclaireurs, géologues et mines, montagnes épuisées, réglages
-  automatiques de l'armée, forteresses et catapultes, attaques, routes, routes coupées, entrepôts) et
+  automatiques de l'armée, forteresses et catapultes, attaques, routes, routes coupées, entrepôts, épées, boucliers
+  et bière dans un même entrepôt) et
   quelques nombres (durée d'un tour, chantiers à la fois, cases libres au bord du territoire, soldats en réserve pour
   attaquer). Vos programmes lisent ces réglages avec `option("nom", défaut)`.
 - **Affichage par-dessus le jeu** : un panneau dans un coin de l'écran du jeu, avec les lignes choisies (matériaux,

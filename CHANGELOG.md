@@ -3,6 +3,16 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 9 décembre 2026 — partie automatique : épées, boucliers et bière dans le même entrepôt
+
+- Le jeu ne recrute un soldat que dans un entrepôt qui a à la fois une épée, un bouclier, de la bière et un
+  assistant. « Partie automatique » rassemble maintenant ces trois marchandises au QG (ou, sans QG, dans l'entrepôt
+  qui a le plus d'assistants) avec le réglage « stocker » des entrepôts, et remet les autres en réglage normal.
+  Interrupteur sur `/config` (« Épées, boucliers et bière dans un même entrepôt »).
+- `soldats().recrues` compte maintenant les recrues entrepôt par entrepôt (`recrues_si_regroupees` : si tout était
+  au même endroit).
+- Console : nouvelles fonctions `liste_entrepots()` et `stocker(x, y, marchandise, réglage)`.
+
 ## 9 décembre 2026 — carrières à 0 % sans pierres : démolition corrigée
 
 - Le jeu vérifie maintenant toutes les 5 s (temps de jeu) les carrières : une carrière avec son tailleur de pierre,

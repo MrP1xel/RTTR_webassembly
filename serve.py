@@ -1183,6 +1183,8 @@ Queries
   military                      the 8 military settings with their maximum
   distribution                  distribution of wares [[good, building, value 0-10]]
   tools                         tools ordered at the metalworks
+  warehouses                    warehouses: [x, y, kind 0 HQ/1 store/2 harbour, swords, shields, beer, helpers,
+                                collect swords, collect shields, collect beer] (recruits need all in ONE warehouse)
   production X Y                (with an argument) see below
   dialog                        is an information window open?
   cursor                        the node under the player's mouse
@@ -1203,6 +1205,7 @@ Actions (normal commands of the player)
   military set INDEX VALUE      0 recruiting, 1 rank sent, 2 defenders, 3 attackers, 4-7 occupation
   distribution set GOOD BUILDING VALUE
   tools order GOOD N            order N more tools (negative: cancel)
+  storage X Y GOOD none|stop|send|collect   storage setting of a ware in a warehouse (as its window)
   reserve [n]                   keep n nodes along the border free of economy buildings
   look X Y                      centre the player's view on a point
   dialog close                  close an information window (never a question)
