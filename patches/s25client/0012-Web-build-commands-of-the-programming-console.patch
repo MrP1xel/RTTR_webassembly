@@ -1,4 +1,4 @@
-From 42e80a6780c75a8559a13d45c8ccfd13dfc1d690 Mon Sep 17 00:00:00 2001
+From 3e22b1dd8c15d11208d13e68e5244948086f7439 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -11,12 +11,12 @@ scout, attack, camera). Actions are normal player commands, so all clients and r
  data/RTTR/texte/fr/keyboardlayout.txt      |    1 +
  data/RTTR/texte/keyboardlayout.txt         |    1 +
  libs/s25client/CMakeLists.txt              |    3 +-
- libs/s25main/WebConsole.cpp                | 2739 ++++++++++++++++++++
+ libs/s25main/WebConsole.cpp                | 2787 ++++++++++++++++++++
  libs/s25main/buildings/nobUsual.cpp        |   24 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
  libs/s25main/desktops/dskGameInterface.cpp |   16 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 8 files changed, 2786 insertions(+), 7 deletions(-)
+ 8 files changed, 2834 insertions(+), 7 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/data/RTTR/texte/fr/keyboardlayout.txt b/data/RTTR/texte/fr/keyboardlayout.txt
@@ -59,10 +59,10 @@ index c0aac1b5..ad50c68d 100644
          --shell-file "${RTTR_WEB_SHELL}"
 diff --git a/libs/s25main/WebConsole.cpp b/libs/s25main/WebConsole.cpp
 new file mode 100644
-index 00000000..0930d882
+index 00000000..65b2ac4f
 --- /dev/null
 +++ b/libs/s25main/WebConsole.cpp
-@@ -0,0 +1,2739 @@
+@@ -0,0 +1,2787 @@
 +// Copyright (C) 2005 - 2026 Settlers Freaks (sf-team at siedler25.org)
 +//
 +// SPDX-License-Identifier: GPL-2.0-or-later
@@ -2768,6 +2768,48 @@ index 00000000..0930d882
 +    return error("unknown_command");
 +}
 +
++
++/// Quarries of the local player with no stone left in their work radius are demolished (setting "Démolitions
++/// automatiques"). The game tells it only once per quarry (also kept in the save games), and not when the last stones
++/// are taken by another quarry: this check, every 100 game frames (5 s), also catches those. It sends the normal
++/// command of the player, as a click on "demolish", so every client and replay stays in sync.
++void checkEmptyQuarries()
++{
++    static unsigned lastGF = 0;
++    GameClient& client = GAMECLIENT;
++    if(!autoDemolish || client.getState() != ClientState::Game || client.isReplayModeOn())
++        return;
++    const std::shared_ptr<const Game> game = client.getGameForWeb();
++    if(!game)
++        return;
++    const unsigned gf = client.getGFNumber();
++    if(gf >= lastGF && gf < lastGF + 100)
++        return;
++    lastGF = gf;
++    const GameWorld& world = game->world_;
++    const unsigned player = client.getPlayerId();
++    const int radius = static_cast<int>(nofFarmhand::getWorkRadius(world.getGGS(), Job::Stonemason));
++    std::vector<MapPoint> empty;
++    for(const nobUsual* quarry : world.getPlayer(player).getBuildingRegister().getBuildings(BuildingType::Quarry))
++    {
++        if(!quarry->hasWorker() || quarry->isProductionDisabled() || quarry->getProductivity() > 0)
++            continue;
++        bool stones = false;
++        const MapPoint center = quarry->getPos();
++        for(int dy = -radius; dy <= radius && !stones; ++dy)
++            for(int dx = -radius; dx <= radius && !stones; ++dx)
++            {
++                const MapPoint pt = world.makeMapPoint(Position(center.x + dx, center.y + dy));
++                stones = world.calcDistance(center, pt) <= static_cast<unsigned>(radius)
++                         && world.getNO(pt)->getType() == NodalObjectType::Granite;
++            }
++        if(!stones)
++            empty.push_back(center);
++    }
++    for(const MapPoint pt : empty)
++        client.DestroyBuilding(pt);
++}
++
 +} // namespace
 +
 +/// Called by nobUsual when a building runs out of resources: demolish it automatically?
@@ -2784,6 +2826,11 @@ index 00000000..0930d882
 +        paintHoverPopup(gi);
 +    } catch(const std::exception&)
 +    {}
++    try
++    {
++        checkEmptyQuarries();
++    } catch(const std::exception&)
++    {}
 +}
 +
 +/// Called by the web page (Module.ccall): runs a command of the programming console, returns JSON.
@@ -2794,6 +2841,7 @@ index 00000000..0930d882
 +    try
 +    {
 +        result = run(command ? command : "");
++        checkEmptyQuarries(); // also while the tab is hidden (nothing is painted then, the page still asks)
 +    } catch(const std::exception& e)
 +    {
 +        result = error(e.what());

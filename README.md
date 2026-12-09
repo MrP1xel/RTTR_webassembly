@@ -175,7 +175,8 @@ Côté joueur :
   jeu la reprend.
 - **Mines épuisées et carrières vides** : quand une de vos mines n'a plus de minerai, ou qu'une carrière n'a plus
   de pierres à portée, elle est **détruite automatiquement** (l'ouvrier, et la nourriture du mineur, servent
-  ailleurs). C'est une commande normale du joueur : les replays restent justes.
+  ailleurs). Les carrières sont vérifiées toutes les 5 s de jeu : à 0 % sans aucune pierre dans leur rayon de
+  travail, elles sont démolies, même déjà vides dans une partie sauvegardée. C'est une commande normale du joueur : les replays restent justes.
   L'interrupteur **Démolitions automatiques** de `/config` arrête toutes les démolitions automatiques (mines
   épuisées, carrières vides, puits taris avec l'option du jeu « Démolir les bâtiments sans ressources », et celles du script).
 - **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre

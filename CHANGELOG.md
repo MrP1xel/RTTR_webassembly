@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 9 décembre 2026 — carrières à 0 % sans pierres : démolition corrigée
+
+- Le jeu vérifie maintenant toutes les 5 s (temps de jeu) les carrières : une carrière avec son tailleur de pierre,
+  à 0 % et sans aucune pierre dans son rayon de travail est démolie. Cela marche aussi pour les carrières déjà vides
+  avant la mise à jour (parties sauvegardées) et quand les dernières pierres sont prises par une autre carrière.
+  Toujours désactivable avec « Démolitions automatiques » sur `/config`.
+
 ## 9 décembre 2026 — carrières vides démolies automatiquement
 
 - Une carrière qui n'a plus de pierres à portée (0 %, message « plus de pierres à portée ») est maintenant démolie
