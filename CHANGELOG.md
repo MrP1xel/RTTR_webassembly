@@ -3,6 +3,11 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 9 décembre 2026 — touche D : distribution des ressources
+
+- En partie, la touche **D** ouvre ou referme la fenêtre « Distribution des ressources ». Pendant un replay, elle
+  affiche ou masque toujours le brouillard de guerre. Ajoutée aussi à l'aide du clavier du jeu (F8).
+
 ## 9 décembre 2026 — pages au style du jeu : corrections
 
 - Le cadre des fenêtres est fermé en bas (la barre du bas va jusqu'aux coins) et le fond de bois va jusqu'aux bords.

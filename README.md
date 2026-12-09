@@ -165,6 +165,8 @@ Côté joueur :
   `GFX`), **ou une archive `.zip`** de ce dossier. Les fichiers sont copiés dans le stockage du navigateur
   (IndexedDB), rien n'est envoyé au serveur. Les noms en minuscules (version GOG) sont acceptés, et seuls `DATA`
   et `GFX` sont gardés.
+- **Distribution** : la touche **D** ouvre (et referme) la fenêtre « Distribution des ressources » du jeu.
+  Pendant un replay, D garde son rôle d'origine (afficher ou masquer le brouillard de guerre).
 - **Son** : **Maj+M** coupe ou rétablit tout le son (musique et effets) pendant la partie, sans toucher aux
   réglages de volume.
 - **Souris** : avec une souris, le jeu **capture le pointeur** au premier clic, comme la version de bureau. Il peut

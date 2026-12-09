@@ -1,4 +1,4 @@
-From c9f1aed7413c1ce355da855a84d2506b0c5d1606 Mon Sep 17 00:00:00 2001
+From d3f03cdd3a69eba82b1d652552cbc8e1a0e4af35 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -8,15 +8,41 @@ queries of the running game (node at a point, places to build, buildings, stock,
 local player (build, flag, road with path finding, connect to the road network, destroy, production, geologist,
 scout, attack, camera). Actions are normal player commands, so all clients and replays stay in sync.
 ---
+ data/RTTR/texte/fr/keyboardlayout.txt      |    1 +
+ data/RTTR/texte/keyboardlayout.txt         |    1 +
  libs/s25client/CMakeLists.txt              |    3 +-
  libs/s25main/WebConsole.cpp                | 2739 ++++++++++++++++++++
  libs/s25main/buildings/nobUsual.cpp        |   14 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
- libs/s25main/desktops/dskGameInterface.cpp |    8 +
+ libs/s25main/desktops/dskGameInterface.cpp |   16 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 6 files changed, 2770 insertions(+), 3 deletions(-)
+ 8 files changed, 2780 insertions(+), 3 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
+diff --git a/data/RTTR/texte/fr/keyboardlayout.txt b/data/RTTR/texte/fr/keyboardlayout.txt
+index 4e6ba488..8d9f6498 100644
+--- a/data/RTTR/texte/fr/keyboardlayout.txt
++++ b/data/RTTR/texte/fr/keyboardlayout.txt
+@@ -13,6 +13,7 @@ N :.................... Ouvrir le bureau de poste
+ L :.................... Afficher la carte
+ M :.................... Sélection principale
+ I :.................... Ouvrir l’inventaire
++D :.................... Distribution des marchandises
+ 
+ ESPACE :............... Basculer l’aide à la construction
+ C :.................... Informations sur les bâtiments
+diff --git a/data/RTTR/texte/keyboardlayout.txt b/data/RTTR/texte/keyboardlayout.txt
+index bd751ebf..dd745f34 100644
+--- a/data/RTTR/texte/keyboardlayout.txt
++++ b/data/RTTR/texte/keyboardlayout.txt
+@@ -13,6 +13,7 @@ N:.................... Open post office
+ L:.................... Show map
+ M:.................... Main selection
+ I:.................... Open inventory
++D:.................... Distribution of goods
+ 
+ SPACE:................ Switch contruction aid function
+ C:.................... Check information about houses
 diff --git a/libs/s25client/CMakeLists.txt b/libs/s25client/CMakeLists.txt
 index c0aac1b5..ad50c68d 100644
 --- a/libs/s25client/CMakeLists.txt
@@ -2829,7 +2855,7 @@ index c0155a99..dc03d833 100644
      void onOutOfResources();
      /// Fängt an NICHT zu arbeiten (wird gemessen fürs Ausrechnen der Produktivität)
 diff --git a/libs/s25main/desktops/dskGameInterface.cpp b/libs/s25main/desktops/dskGameInterface.cpp
-index 60a54b02..a3453307 100644
+index 60a54b02..3732aae7 100644
 --- a/libs/s25main/desktops/dskGameInterface.cpp
 +++ b/libs/s25main/desktops/dskGameInterface.cpp
 @@ -94,6 +94,10 @@
@@ -2854,6 +2880,21 @@ index 60a54b02..a3453307 100644
  }
  
  bool dskGameInterface::contextClick(const MouseCoords& mc)
+@@ -912,6 +920,14 @@ bool dskGameInterface::msgKeyDown(const KeyEvent& ke)
+             gwv.toggleShowNames();
+             return true;
+         case 'd': // Enable/Disable fog of war (in replay mode)
++#ifdef __EMSCRIPTEN__
++            // Web build: in a game, D opens the distribution of goods (the fog of war only matters in replays)
++            if(!GAMECLIENT.isReplayModeOn())
++            {
++                WINDOWMANAGER.toggleWindow(std::make_unique<iwDistribution>(gwv.getViewer(), GAMECLIENT));
++                return true;
++            }
++#endif
+             toggleFoW();
+             return true;
+         case 'h': // Go to HQ
 diff --git a/libs/s25main/world/GameWorldView.h b/libs/s25main/world/GameWorldView.h
 index 1839efc8..a6bde2c5 100644
 --- a/libs/s25main/world/GameWorldView.h
