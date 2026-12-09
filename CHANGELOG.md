@@ -8,6 +8,8 @@ La plus récente est en haut.
 - Le cadre des fenêtres est fermé en bas (la barre du bas va jusqu'aux coins) et le fond de bois va jusqu'aux bords.
 - Texte secondaire plus clair, bien lisible sur le fond.
 - Étiquettes (« À prévoir », numéros des priorités, états des chaînes) nettes : plus d'ombre noire sous leur texte.
+- Tableau de bord : tout le texte a la même couleur que le reste de la page (les lignes grisées de la distribution
+  des ressources étaient peu lisibles) ; le texte des graphiques est net (contour noir fin au lieu d'une ombre floue).
 - Les images du thème sont reprises une fois depuis le jeu (au prochain chargement d'une partie).
 
 ## 8 décembre 2026 — cycle jour/nuit

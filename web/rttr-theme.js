@@ -154,7 +154,7 @@
     const u = k => img[k] ? 'url(' + img[k] + ')' : 'none';
     const box = 'html.rt section:not(#stats),html.rt .card,html.rt .panel,html.rt details.eco,html.rt .preview,html.rt .waiting';
     let s = ''
-      + 'html.rt{color-scheme:dark;--ink:#f8f0a8;--muted:#f4e6bc;--gold:#ffff00;--line:#000;--bg:#2b1b0c;--panel:#5a3c1c;--panel2:#4a2f14;'
+      + 'html.rt{color-scheme:dark;--ink:#f8f0a8;--muted:#f8f0a8;--gold:#ffff00;--line:#000;--bg:#2b1b0c;--panel:#5a3c1c;--panel2:#4a2f14;'
       + '--rt-text:#f8f0a8}'
       + 'html.rt body{background:#1c1208 ' + (img.wood ? u('wood') : '') + ';'
       + 'font-family:Verdana,Tahoma,"DejaVu Sans",sans-serif;color:var(--ink);text-shadow:1px 1px 0 #000}'
@@ -184,6 +184,10 @@
       + 'html.rt table td{border-bottom:1px solid #0005}'
       + 'html.rt .muted,html.rt small,html.rt p.note{color:var(--muted)}'
       // dark text on a coloured label (priorities, states of the chains): no black shadow, it blurs the letters
+      // stats: same text colour everywhere (the faded rows were hard to read); chart text sharp: a thin black outline
+      // as the game's font, no blurred shadow
+      + 'html.rt .dists td.off{color:var(--ink)}'
+      + 'html.rt .fig text{text-shadow:none;stroke:#000;stroke-width:2.5px;stroke-linejoin:round}'
       + 'html.rt .tag,html.rt .chain .state,html.rt ol.prio li::before,html.rt .range button[aria-pressed=true]{text-shadow:none}'
       // buttons as Window::draw3D: texture of the colour, raised edges
       + 'html.rt button,html.rt select,html.rt .btn{border-radius:0;color:#ffff00;text-shadow:1px 1px 0 #000;'
