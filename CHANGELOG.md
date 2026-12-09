@@ -3,6 +3,12 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 9 décembre 2026 — carrières vides démolies automatiquement
+
+- Une carrière qui n'a plus de pierres à portée (0 %, message « plus de pierres à portée ») est maintenant démolie
+  automatiquement, comme les mines épuisées : le tailleur de pierre sert ailleurs. L'interrupteur « Démolitions
+  automatiques » de `/config` l'empêche.
+
 ## 9 décembre 2026 — touche D : distribution des ressources
 
 - En partie, la touche **D** ouvre ou referme la fenêtre « Distribution des ressources ». Pendant un replay, elle

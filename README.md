@@ -173,10 +173,11 @@ Côté joueur :
   alors placer le curseur sur l'icône par défaut (par exemple « construire une route » quand on clique sur un
   drapeau) et faire défiler la carte au clic droit à vitesse normale. **Échap** libère la souris, un clic dans le
   jeu la reprend.
-- **Mines épuisées** : quand une de vos mines n'a plus de minerai, elle est **détruite automatiquement** (le
-  mineur et sa nourriture servent ailleurs). C'est une commande normale du joueur : les replays restent justes.
+- **Mines épuisées et carrières vides** : quand une de vos mines n'a plus de minerai, ou qu'une carrière n'a plus
+  de pierres à portée, elle est **détruite automatiquement** (l'ouvrier, et la nourriture du mineur, servent
+  ailleurs). C'est une commande normale du joueur : les replays restent justes.
   L'interrupteur **Démolitions automatiques** de `/config` arrête toutes les démolitions automatiques (mines
-  épuisées, puits taris avec l'option du jeu « Démolir les bâtiments sans ressources », et celles du script).
+  épuisées, carrières vides, puits taris avec l'option du jeu « Démolir les bâtiments sans ressources », et celles du script).
 - **Arrière-plan** : la partie **continue de tourner** quand l'onglet n'est plus affiché (autre onglet, fenêtre
   réduite) ; elle n'est simplement plus dessinée.
 - **Tableau de bord (2ᵉ écran)** : le bouton **📊** (en haut à droite pendant la partie), ou le lien « Tableau de

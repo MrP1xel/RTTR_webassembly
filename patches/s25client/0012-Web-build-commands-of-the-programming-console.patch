@@ -1,4 +1,4 @@
-From d3f03cdd3a69eba82b1d652552cbc8e1a0e4af35 Mon Sep 17 00:00:00 2001
+From 42e80a6780c75a8559a13d45c8ccfd13dfc1d690 Mon Sep 17 00:00:00 2001
 From: Claude <noreply@anthropic.com>
 Date: Fri, 4 Dec 2026 08:34:22 +0000
 Subject: [PATCH] Web build: commands of the programming console
@@ -12,11 +12,11 @@ scout, attack, camera). Actions are normal player commands, so all clients and r
  data/RTTR/texte/keyboardlayout.txt         |    1 +
  libs/s25client/CMakeLists.txt              |    3 +-
  libs/s25main/WebConsole.cpp                | 2739 ++++++++++++++++++++
- libs/s25main/buildings/nobUsual.cpp        |   14 +-
+ libs/s25main/buildings/nobUsual.cpp        |   24 +-
  libs/s25main/buildings/nobUsual.h          |    2 +
  libs/s25main/desktops/dskGameInterface.cpp |   16 +
  libs/s25main/world/GameWorldView.h         |    7 +
- 8 files changed, 2780 insertions(+), 3 deletions(-)
+ 8 files changed, 2786 insertions(+), 7 deletions(-)
  create mode 100644 libs/s25main/WebConsole.cpp
 
 diff --git a/data/RTTR/texte/fr/keyboardlayout.txt b/data/RTTR/texte/fr/keyboardlayout.txt
@@ -2803,7 +2803,7 @@ index 00000000..0930d882
 +
 +#endif
 diff --git a/libs/s25main/buildings/nobUsual.cpp b/libs/s25main/buildings/nobUsual.cpp
-index a22b6d88..6bfb42ba 100644
+index a22b6d88..af54890e 100644
 --- a/libs/s25main/buildings/nobUsual.cpp
 +++ b/libs/s25main/buildings/nobUsual.cpp
 @@ -27,6 +27,10 @@
@@ -2817,7 +2817,7 @@ index a22b6d88..6bfb42ba 100644
  /// Number of GFs after which the productivity is recalculated, i.e. productivity is averaged over intervals of this
  /// length
  constexpr unsigned numProductivityGFs = 400u;
-@@ -559,7 +563,13 @@ void nobUsual::onOutOfResources()
+@@ -559,19 +563,27 @@ void nobUsual::onOutOfResources()
        player, std::make_unique<PostMsgWithBuilding>(getEvMgr().getCurrentGF(), error, PostCategory::Economy, *this));
      world->getNotifications().publish(BuildingNote(BuildingNote::NoRessources, player, getPos(), getBuildingType()));
  
@@ -2832,15 +2832,25 @@ index a22b6d88..6bfb42ba 100644
      {
          GAMECLIENT.DestroyBuilding(getPos());
      }
-@@ -567,7 +577,7 @@ void nobUsual::onOutOfResources()
-     // Web build: exhausted mines of the local player are always demolished (they would only block the miner, his
-     // food and the building site). Like the addon above, this is a normal command of the player, so all clients and
-     // replays stay in sync.
+ #ifdef __EMSCRIPTEN__
+-    // Web build: exhausted mines of the local player are always demolished (they would only block the miner, his
+-    // food and the building site). Like the addon above, this is a normal command of the player, so all clients and
+-    // replays stay in sync.
 -    else if(GAMECLIENT.getPlayerId() == player && BuildingProperties::isMine(getBuildingType())
-+    else if(autoDemolish && GAMECLIENT.getPlayerId() == player && BuildingProperties::isMine(getBuildingType())
++    // Web build: exhausted mines and quarries without stones in range of the local player are always demolished
++    // (they would only block the worker, the food of the miner and the building site). Like the addon above, this is
++    // a normal command of the player, so all clients and replays stay in sync.
++    else if(autoDemolish && GAMECLIENT.getPlayerId() == player
++            && (BuildingProperties::isMine(getBuildingType()) || getBuildingType() == BuildingType::Quarry)
              && !GAMECLIENT.isReplayModeOn())
      {
          GAMECLIENT.DestroyBuilding(getPos());
+-        web::recordAutoDemolishedMine(*world, getBuildingType(), getPos(), getEvMgr().getCurrentGF());
++        if(BuildingProperties::isMine(getBuildingType()))
++            web::recordAutoDemolishedMine(*world, getBuildingType(), getPos(), getEvMgr().getCurrentGF());
+     }
+ #endif
+ }
 diff --git a/libs/s25main/buildings/nobUsual.h b/libs/s25main/buildings/nobUsual.h
 index c0155a99..dc03d833 100644
 --- a/libs/s25main/buildings/nobUsual.h
