@@ -3,6 +3,13 @@
 Chaque version est publiée automatiquement à chaque modification du dépôt et à chaque nouvelle version de RTTR.
 La plus récente est en haut.
 
+## 9 décembre 2026 — pages au style du jeu : corrections
+
+- Le cadre des fenêtres est fermé en bas (la barre du bas va jusqu'aux coins) et le fond de bois va jusqu'aux bords.
+- Texte secondaire plus clair, bien lisible sur le fond.
+- Étiquettes (« À prévoir », numéros des priorités, états des chaînes) nettes : plus d'ombre noire sous leur texte.
+- Les images du thème sont reprises une fois depuis le jeu (au prochain chargement d'une partie).
+
 ## 8 décembre 2026 — cycle jour/nuit
 
 - Nouvelle option de partie **Day/night cycle** (fenêtre des addons, avant la partie) : la carte

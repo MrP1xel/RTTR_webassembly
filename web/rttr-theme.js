@@ -7,7 +7,7 @@
 (function (root) {
   'use strict';
   const KEY = 'rttr-theme';
-  const VERSION = 1;
+  const VERSION = 2;
 
   // Order of the engine's enums (GoodType, BuildingType, Job)
   const GOODS = ['Beer', 'Tongs', 'Hammer', 'Axe', 'Saw', 'PickAxe', 'Shovel', 'Crucible', 'RodAndLine', 'Scythe',
@@ -71,7 +71,7 @@
   // bottom bar. Returns {url, t, r, b, l} (sizes of the slices in pixels).
   async function composeFrame(img) {
     const I = {};
-    for (const k of ['tl', 'tr', 'l', 'r', 'b', 'title', 'bc']) I[k] = await loadImage(img[k]);
+    for (const k of ['tl', 'tr', 'l', 'r', 'b', 'title', 'bc', 'wood']) I[k] = await loadImage(img[k]);
     const t = Math.max(I.tl.height, I.tr.height, I.title.height);
     const l = Math.max(I.tl.width, I.l.width, I.bc.width);
     const r = Math.max(I.tr.width, I.r.width, I.bc.width);
@@ -87,10 +87,14 @@
           g.drawImage(im, 0, 0, Math.min(im.width, w - xx), Math.min(im.height, h - yy), x + xx, y + yy,
             Math.min(im.width, w - xx), Math.min(im.height, h - yy));
     };
-    tile(I.title, l, 0, M, I.title.height);
-    tile(I.l, 0, t, I.l.width, N);
-    tile(I.r, c.width - I.r.width, t, I.r.width, N);
-    tile(I.b, l, c.height - I.b.height, M, I.b.height);
+    const W = c.width, H = c.height;
+    // wood between the bars and the content, as in the game where the content starts right at the bars
+    tile(I.wood, I.l.width, I.title.height, W - I.l.width - I.r.width, H - I.title.height - I.b.height);
+    // bars from corner to corner (the bottom corners are narrower than the top ones)
+    tile(I.title, I.tl.width, 0, W - I.tl.width - I.tr.width, I.title.height);
+    tile(I.l, 0, I.tl.height, I.l.width, H - I.tl.height - I.bc.height);
+    tile(I.r, W - I.r.width, I.tr.height, I.r.width, H - I.tr.height - I.bc.height);
+    tile(I.b, I.bc.width, H - I.b.height, W - 2 * I.bc.width, I.b.height);
     g.drawImage(I.tl, 0, 0);
     g.drawImage(I.tr, c.width - I.tr.width, 0);
     g.drawImage(I.bc, 0, c.height - I.bc.height);
@@ -120,7 +124,7 @@
         const u = fetch1(spec);
         if (u) { t.img[k] = u; added = true; }
       }
-      if (!t.frame && ['tl', 'tr', 'l', 'r', 'b', 'title', 'bc'].every(k => t.img[k])) {
+      if (!t.frame && ['tl', 'tr', 'l', 'r', 'b', 'title', 'bc', 'wood'].every(k => t.img[k])) {
         t.frame = await composeFrame(t.img);
         added = true;
       }
@@ -150,7 +154,7 @@
     const u = k => img[k] ? 'url(' + img[k] + ')' : 'none';
     const box = 'html.rt section:not(#stats),html.rt .card,html.rt .panel,html.rt details.eco,html.rt .preview,html.rt .waiting';
     let s = ''
-      + 'html.rt{color-scheme:dark;--ink:#f8f0a8;--muted:#d8c48a;--gold:#ffff00;--line:#000;--bg:#2b1b0c;--panel:#5a3c1c;--panel2:#4a2f14;'
+      + 'html.rt{color-scheme:dark;--ink:#f8f0a8;--muted:#f4e6bc;--gold:#ffff00;--line:#000;--bg:#2b1b0c;--panel:#5a3c1c;--panel2:#4a2f14;'
       + '--rt-text:#f8f0a8}'
       + 'html.rt body{background:#1c1208 ' + (img.wood ? u('wood') : '') + ';'
       + 'font-family:Verdana,Tahoma,"DejaVu Sans",sans-serif;color:var(--ink);text-shadow:1px 1px 0 #000}'
@@ -179,6 +183,8 @@
       + 'html.rt table th{background:#0004;color:#ffff00;border-bottom:1px solid #0008}'
       + 'html.rt table td{border-bottom:1px solid #0005}'
       + 'html.rt .muted,html.rt small,html.rt p.note{color:var(--muted)}'
+      // dark text on a coloured label (priorities, states of the chains): no black shadow, it blurs the letters
+      + 'html.rt .tag,html.rt .chain .state,html.rt ol.prio li::before,html.rt .range button[aria-pressed=true]{text-shadow:none}'
       // buttons as Window::draw3D: texture of the colour, raised edges
       + 'html.rt button,html.rt select,html.rt .btn{border-radius:0;color:#ffff00;text-shadow:1px 1px 0 #000;'
       + 'background:#6e6e6e ' + u('grey') + ';border:2px solid;border-color:#ffffff60 #00000090 #00000090 #ffffff60}'
